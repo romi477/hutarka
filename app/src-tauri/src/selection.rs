@@ -40,42 +40,70 @@ pub fn open_accessibility_settings() {
         .status();
 }
 
-/// Where a selection was read: the frontmost app and its focused window.
-/// Replace pastes only while both are still in front.
-pub struct Origin {
+/// Where text came from or will be pasted: the frontmost app, its focused
+/// window and its focused element. Replace and dictation paste only while it
+/// is unchanged.
+pub struct Target {
     pid: i32,
     window: Option<CFRetained<AXUIElement>>,
+    element: Option<CFRetained<AXUIElement>>,
 }
 
 // SAFETY: an AXUIElement is an immutable reference to a UI element, usable
-// from any thread; Origin only compares it.
-unsafe impl Send for Origin {}
+// from any thread; Target only compares it.
+unsafe impl Send for Target {}
+unsafe impl Sync for Target {}
 
-impl Origin {
-    /// Same app, and the same window when both windows are known.
-    pub fn same_place(&self, now: &Origin) -> bool {
-        self.pid == now.pid
-            && match (&self.window, &now.window) {
-                (Some(then), Some(now)) => **then == **now,
-                _ => true,
-            }
+impl Target {
+    /// Same app; the same window when both are known; the same focused
+    /// element when it was known at the start (unknown now counts as moved).
+    pub fn same(&self, now: &Target) -> bool {
+        let window = match (&self.window, &now.window) {
+            (Some(then), Some(now)) => **then == **now,
+            _ => true,
+        };
+        let element = match (&self.element, &now.element) {
+            (Some(then), Some(now)) => **then == **now,
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        self.pid == now.pid && window && element
     }
-}
 
-/// The frontmost (active) app and its focused window. The popup is a
-/// non-activating panel, so it never counts as frontmost; None when Hutarka
-/// itself is in front (its own window cannot be pasted into).
-pub fn current_origin() -> Option<Origin> {
-    let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
-    let pid = app.processIdentifier();
-    if pid == std::process::id() as i32 {
-        return None;
+    /// The frontmost (active) app with its focused window and element. The
+    /// popup and the dictation panel are non-activating, so they never count
+    /// as frontmost; None when Hutarka itself is in front (its own window
+    /// cannot be pasted into).
+    pub fn capture() -> Option<Target> {
+        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        let pid = app.processIdentifier();
+        if pid == std::process::id() as i32 {
+            return None;
+        }
+        // SAFETY: returns a new reference to the app's element.
+        let element = unsafe { AXUIElement::new_application(pid) };
+        let window =
+            attribute(&element, "AXFocusedWindow").and_then(|w| w.downcast::<AXUIElement>().ok());
+        let focused = attribute(&element, "AXFocusedUIElement")
+            .and_then(|e| e.downcast::<AXUIElement>().ok());
+        Some(Target {
+            pid,
+            window,
+            element: focused,
+        })
     }
-    // SAFETY: returns a new reference to the app's element.
-    let element = unsafe { AXUIElement::new_application(pid) };
-    let window =
-        attribute(&element, "AXFocusedWindow").and_then(|w| w.downcast::<AXUIElement>().ok());
-    Some(Origin { pid, window })
+
+    /// Application elements of made-up numbers stand in for windows and
+    /// elements: equal exactly when built from the same number.
+    #[cfg(test)]
+    pub fn for_test(pid: i32, window: Option<i32>, element: Option<i32>) -> Target {
+        let ax = |n: Option<i32>| n.map(|n| unsafe { AXUIElement::new_application(n) });
+        Target {
+            pid,
+            window: ax(window),
+            element: ax(element),
+        }
+    }
 }
 
 fn clipboard_changed(sentinel: &str, now: Option<&str>) -> bool {
@@ -148,22 +176,34 @@ fn copy_selection(app: &AppHandle) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn origin(pid: i32, window: Option<i32>) -> Origin {
-        // Application elements of made-up pids stand in for windows: equal
-        // exactly when built from the same pid.
-        Origin {
-            pid,
-            window: window.map(|w| unsafe { AXUIElement::new_application(w) }),
-        }
+    fn target(pid: i32, window: Option<i32>, element: Option<i32>) -> Target {
+        Target::for_test(pid, window, element)
     }
 
     #[test]
     fn replace_needs_the_same_app_and_window() {
-        assert!(origin(10, Some(1)).same_place(&origin(10, Some(1))));
-        assert!(!origin(10, Some(1)).same_place(&origin(11, Some(1))));
-        assert!(!origin(10, Some(1)).same_place(&origin(10, Some(2))));
+        assert!(target(10, Some(1), None).same(&target(10, Some(1), None)));
+        assert!(!target(10, Some(1), None).same(&target(11, Some(1), None)));
+        assert!(!target(10, Some(1), None).same(&target(10, Some(2), None)));
         // A window AX does not expose: the app decides.
-        assert!(origin(10, None).same_place(&origin(10, Some(2))));
+        assert!(target(10, None, None).same(&target(10, Some(2), None)));
+    }
+
+    #[test]
+    fn target_with_changed_element_is_not_the_same() {
+        let start = target(10, Some(1), Some(100));
+        assert!(start.same(&target(10, Some(1), Some(100))));
+        assert!(!start.same(&target(10, Some(1), Some(101))));
+        // Known at the start, unknown now: not the same.
+        assert!(!start.same(&target(10, Some(1), None)));
+    }
+
+    #[test]
+    fn target_without_elements_falls_back_to_window() {
+        assert!(target(10, Some(1), None).same(&target(10, Some(1), None)));
+        assert!(!target(10, Some(1), None).same(&target(10, Some(2), None)));
+        // Unknown at the start: app and window decide.
+        assert!(target(10, Some(1), None).same(&target(10, Some(1), Some(5))));
     }
 
     #[test]

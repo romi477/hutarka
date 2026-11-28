@@ -75,6 +75,7 @@ pub fn save_mode(app: AppHandle, mode: Mode) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_mode(app: AppHandle, id: String) -> Result<(), String> {
+    crate::dictation::coordinator::cancel_mode(&app, &id);
     save_settings(&app, |s| s.delete_mode(&id))?;
     rewatch(&app);
     Ok(())

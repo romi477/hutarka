@@ -11,7 +11,7 @@ use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::journal::{LookupRecord, append_lookup, journal_root};
-use crate::selection::{Origin, SelectionError, current_origin, read_selection};
+use crate::selection::{SelectionError, Target, read_selection};
 use crate::session::Sessions;
 use crate::settings::{self, Settings, build_request};
 use crate::translator::{Kind, Lang, TextError, kind_for, prepare_text};
@@ -66,8 +66,9 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     snapshot: Mutex<Snapshot>,
     task: Mutex<Option<JoinHandle<()>>>,
-    /// App and window of the last selection read: Replace pastes only there.
-    origin: Mutex<Option<Origin>>,
+    /// App, window and focused element of the last selection read: Replace
+    /// pastes only there.
+    origin: Mutex<Option<Target>>,
     /// One HTTP client per API key, reused so a lookup skips the TCP and TLS
     /// handshake with the API.
     client: Mutex<Option<(String, Client)>>,
@@ -141,7 +142,7 @@ impl AppState {
     }
 
     /// The client for `key`: the kept one, or a new one when the key changed.
-    fn client_for(&self, key: &str) -> Result<Client, hutarka_llm::Error> {
+    pub(crate) fn client_for(&self, key: &str) -> Result<Client, hutarka_llm::Error> {
         let mut slot = self
             .client
             .lock()
@@ -194,7 +195,7 @@ pub fn trigger(app: &AppHandle) {
             Ok(raw) => match prepare_text(&raw) {
                 Ok(text) => {
                     if let Ok(mut origin) = state.origin.lock() {
-                        *origin = current_origin();
+                        *origin = Target::capture();
                     }
                     let kind = kind_for(&text, settings.explain);
                     popup::show_near_cursor(&app);
@@ -537,7 +538,7 @@ pub fn replace_result(app: AppHandle) -> Result<(), String> {
         .origin
         .lock()
         .ok()
-        .and_then(|origin| Some(origin.as_ref()?.same_place(&current_origin()?)))
+        .and_then(|origin| Some(origin.as_ref()?.same(&Target::capture()?)))
         .unwrap_or(false);
     if !same {
         log::info!("replace refused: the selection's app or window is no longer in front");

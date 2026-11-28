@@ -3,23 +3,20 @@
 mod clipboard_lock;
 mod commands;
 mod dictation;
-#[allow(dead_code)] // parts of the Handy API unused until T8
+#[allow(dead_code)] // Handy's streaming API and device listing, kept unused
 pub mod engine_supervisor;
 mod journal;
 mod keys;
 mod lookup;
-#[allow(dead_code)] // `entry`/`path_of` callers arrive in T8 (coordinator)
 mod models;
 mod paste;
 mod pasteboard;
 mod popup;
-#[allow(dead_code)] // wired into dictation in T8
 mod recorder;
 mod selection;
 mod session;
 mod settings;
 mod settings_file;
-#[allow(dead_code)] // wired into dictation in T8
 mod speech;
 mod translator;
 mod tray;
@@ -91,6 +88,10 @@ pub fn run() {
             commands::list_models,
             commands::download_model,
             commands::delete_model,
+            dictation::coordinator::cancel_dictation,
+            dictation::coordinator::retry_dictation,
+            dictation::coordinator::paste_raw,
+            dictation::coordinator::copy_raw,
             commands::delete_mode,
         ])
         .setup(|app| {
@@ -105,6 +106,8 @@ pub fn run() {
             if let Err(e) = register_hotkey(handle, &hotkey) {
                 log::error!("cannot register hotkey {hotkey}: {e}");
             }
+            let models_dir = app.path().app_data_dir()?.join("models");
+            app.manage(dictation::coordinator::Dictation::new(models_dir));
             dictation::start(handle, &app.state::<AppState>().settings().modes);
             Ok(())
         })

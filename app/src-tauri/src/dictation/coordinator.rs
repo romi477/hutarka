@@ -1,0 +1,761 @@
+//! One dictation at a time: record while the mode's key is double-tapped,
+//! recognize with the local model, run the mode's prompt, paste.
+//!
+//! Key actions arrive on the key listener's thread and are handed to one
+//! coordinator thread, so the listener never waits for the microphone.
+//! Recognition and the prompt run on a thread of their own; every result
+//! carries its dictation id and is dropped when that dictation was cancelled.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+use super::keys_tap;
+use super::mode::Mode;
+use super::trigger::Action;
+use crate::journal::{self, DictationRecord, DictationStatus};
+use crate::lookup::AppState;
+use crate::recorder::Mic;
+use crate::selection::{self, Target};
+use crate::speech::{LocalEngine, SpeechEngine, SpeechError};
+
+/// Dictations kept in memory for the menu.
+const KEEP: usize = 20;
+/// A loaded model is unloaded after this long without a dictation.
+pub const IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
+
+/// What the feedback panel shows. Sent to the panel as is.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PanelState {
+    Hidden,
+    Recording {
+        mode: String,
+        started_ms: u64,
+    },
+    Transcribing {
+        mode: String,
+    },
+    Correcting {
+        mode: String,
+    },
+    /// Pasted into the field: shown briefly.
+    Pasted {
+        mode: String,
+    },
+    /// On the clipboard only.
+    Copied {
+        mode: String,
+    },
+    Error {
+        mode: String,
+        message: String,
+        /// The audio is kept: Retry recognition.
+        retry: bool,
+        /// The prompt failed: Paste raw / Copy raw.
+        raw: bool,
+        /// A button to settings: "speech", "microphone", "accessibility".
+        settings: Option<String>,
+    },
+}
+
+// One value lives for the whole app: the size difference costs nothing.
+#[allow(clippy::large_enum_variant)]
+enum Phase {
+    Idle,
+    Recording {
+        id: u64,
+        mode: Mode,
+        mic: Mic,
+        target: Option<Target>,
+        started: Instant,
+    },
+    Processing {
+        id: u64,
+        mode_id: String,
+    },
+    /// Recognition failed; the audio waits for Retry recognition.
+    Failed {
+        id: u64,
+        mode: Mode,
+        pcm: Vec<f32>,
+        target: Option<Target>,
+    },
+    /// The prompt failed; the raw text waits for Paste raw / Copy raw.
+    PromptFailed {
+        raw: String,
+        target: Option<Target>,
+    },
+}
+
+impl Phase {
+    /// The id a recognition or prompt result must carry to be used.
+    fn processing_id(&self) -> Option<u64> {
+        match self {
+            Phase::Processing { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
+}
+
+pub struct Dictation {
+    phase: Mutex<Phase>,
+    next_id: AtomicU64,
+    last: Mutex<VecDeque<DictationRecord>>,
+    engine: Arc<LocalEngine>,
+    actions: OnceLock<Sender<Action>>,
+}
+
+impl Dictation {
+    pub fn new(models_dir: std::path::PathBuf) -> Self {
+        let today = chrono::Local::now().date_naive();
+        let last = journal::recent_dictations(&journal::journal_root(), today, KEEP);
+        Dictation {
+            phase: Mutex::new(Phase::Idle),
+            next_id: AtomicU64::new(1),
+            last: Mutex::new(last.into()),
+            engine: Arc::new(LocalEngine::new(models_dir)),
+            actions: OnceLock::new(),
+        }
+    }
+
+    /// The newest dictations, newest first.
+    #[allow(dead_code)] // the tray menu reads it from T10
+    pub fn recent(&self) -> Vec<DictationRecord> {
+        self.last
+            .lock()
+            .map(|l| l.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn unload_if_idle(&self) {
+        self.engine.unload_if_idle(IDLE_UNLOAD);
+    }
+}
+
+/// Paste only into the place the dictation started in, when both are known.
+pub(crate) fn should_paste(start: Option<&Target>, now: Option<&Target>) -> bool {
+    matches!((start, now), (Some(start), Some(now)) if start.same(now))
+}
+
+/// The text to paste, the text for History, and the error, from the raw
+/// recognition and the prompt's outcome (`Ok(raw)` when there is no prompt).
+fn finish(raw: &str, llm: Result<String, String>) -> (Option<String>, String, Option<String>) {
+    match llm {
+        Ok(text) => (Some(text.clone()), text, None),
+        Err(e) => (None, raw.to_string(), Some(e)),
+    }
+}
+
+fn remember(last: &mut VecDeque<DictationRecord>, record: DictationRecord) {
+    last.push_front(record);
+    last.truncate(KEEP);
+}
+
+/// Starts the coordinator thread and returns the handler for the key
+/// listener.
+pub fn spawn(app: &AppHandle) -> impl Fn(Action) + Send + Sync + 'static {
+    let (tx, rx) = mpsc::channel::<Action>();
+    let handle = app.clone();
+    std::thread::Builder::new()
+        .name("dictation".into())
+        .spawn(move || {
+            for action in rx {
+                on_action(&handle, action);
+            }
+        })
+        .ok();
+    let state = app.state::<Dictation>();
+    let _ = state.actions.set(tx.clone());
+    let tx = Mutex::new(tx);
+    move |action| {
+        if let Ok(tx) = tx.lock() {
+            let _ = tx.send(action);
+        }
+    }
+}
+
+/// Sends an action to the coordinator thread (from the panel, a timer or
+/// the recording limit).
+pub fn send(app: &AppHandle, action: Action) {
+    if let Some(tx) = app.state::<Dictation>().actions.get() {
+        let _ = tx.send(action);
+    }
+}
+
+fn show(app: &AppHandle, state: PanelState) {
+    log::info!("dictation panel: {state:?}");
+    let _ = app;
+}
+
+fn set_listener(recording_key: Option<u16>, busy: bool) {
+    keys_tap::set_recording(recording_key);
+    keys_tap::set_busy(busy);
+}
+
+pub fn on_action(app: &AppHandle, action: Action) {
+    match action {
+        Action::Start(key) => start(app, key),
+        Action::Stop => stop(app),
+        Action::Cancel => cancel(app),
+    }
+}
+
+fn start(app: &AppHandle, key: u16) {
+    let dictation = app.state::<Dictation>();
+    let Ok(mut phase) = dictation.phase.lock() else {
+        return;
+    };
+    if matches!(*phase, Phase::Recording { .. } | Phase::Processing { .. }) {
+        log::info!("dictation: trigger ignored, one is already running");
+        return;
+    }
+    let settings = app.state::<AppState>().settings();
+    let Some(mode) = settings.modes.into_iter().find(|m| m.key.key_code() == key) else {
+        set_listener(None, false);
+        return;
+    };
+    let models_dir = dictation_models_dir(app);
+    if !crate::models::path_of(&models_dir, mode.model).is_file() {
+        log::warn!("dictation: model {:?} is not downloaded", mode.model);
+        set_listener(None, false);
+        *phase = Phase::Idle;
+        show(
+            app,
+            PanelState::Error {
+                mode: mode.name.clone(),
+                message: format!(
+                    "{} is not downloaded",
+                    crate::models::entry(mode.model).name
+                ),
+                retry: false,
+                raw: false,
+                settings: Some("speech".into()),
+            },
+        );
+        return;
+    }
+    let id = dictation.next_id.fetch_add(1, Ordering::SeqCst);
+    let target = Target::capture();
+    let limit_app = app.clone();
+    let mic = match Mic::start(move || {
+        log::info!("dictation {id}: five-minute limit reached");
+        send(&limit_app, Action::Stop);
+    }) {
+        Ok(mic) => mic,
+        Err(e) => {
+            log::warn!("dictation {id}: {e}");
+            set_listener(None, false);
+            *phase = Phase::Idle;
+            let settings = matches!(e, crate::recorder::RecordError::PermissionDenied)
+                .then(|| "microphone".to_string());
+            show(
+                app,
+                PanelState::Error {
+                    mode: mode.name.clone(),
+                    message: e.to_string(),
+                    retry: false,
+                    raw: false,
+                    settings,
+                },
+            );
+            return;
+        }
+    };
+    log::info!("dictation {id}: recording, mode {}", mode.id);
+    set_listener(Some(key), true);
+    // Load the model while the user speaks.
+    let engine = dictation.engine.clone();
+    let model = mode.model;
+    std::thread::spawn(move || engine.preload(model));
+    show(
+        app,
+        PanelState::Recording {
+            mode: mode.name.clone(),
+            started_ms: chrono::Local::now().timestamp_millis() as u64,
+        },
+    );
+    *phase = Phase::Recording {
+        id,
+        mode,
+        mic,
+        target,
+        started: Instant::now(),
+    };
+}
+
+fn stop(app: &AppHandle) {
+    let stopped_at = Instant::now();
+    let dictation = app.state::<Dictation>();
+    let Ok(mut phase) = dictation.phase.lock() else {
+        return;
+    };
+    let Phase::Recording {
+        id,
+        mode,
+        mic,
+        target,
+        started,
+    } = std::mem::replace(&mut *phase, Phase::Idle)
+    else {
+        return;
+    };
+    keys_tap::set_recording(None);
+    let rec_ms = started.elapsed().as_millis() as u64;
+    let pcm = match mic.stop() {
+        Ok(pcm) => pcm,
+        Err(e) => {
+            log::warn!("dictation {id}: {e}");
+            keys_tap::set_busy(false);
+            show(
+                app,
+                PanelState::Error {
+                    mode: mode.name.clone(),
+                    message: e.to_string(),
+                    retry: false,
+                    raw: false,
+                    settings: None,
+                },
+            );
+            return;
+        }
+    };
+    *phase = Phase::Processing {
+        id,
+        mode_id: mode.id.clone(),
+    };
+    drop(phase);
+    show(
+        app,
+        PanelState::Transcribing {
+            mode: mode.name.clone(),
+        },
+    );
+    let handle = app.clone();
+    std::thread::spawn(move || process(&handle, id, mode, pcm, target, stopped_at, rec_ms));
+}
+
+fn cancel(app: &AppHandle) {
+    let dictation = app.state::<Dictation>();
+    let Ok(mut phase) = dictation.phase.lock() else {
+        return;
+    };
+    match std::mem::replace(&mut *phase, Phase::Idle) {
+        Phase::Recording { id, mic, .. } => {
+            mic.cancel();
+            log::info!("dictation {id}: cancelled while recording");
+        }
+        Phase::Processing { id, .. } => log::info!("dictation {id}: cancelled"),
+        Phase::Failed { .. } | Phase::PromptFailed { .. } | Phase::Idle => {}
+    }
+    set_listener(None, false);
+    show(app, PanelState::Hidden);
+}
+
+/// Cancels a running dictation of mode `mode_id` (the mode is being deleted).
+pub fn cancel_mode(app: &AppHandle, mode_id: &str) {
+    let running = app
+        .state::<Dictation>()
+        .phase
+        .lock()
+        .map(|p| match &*p {
+            Phase::Recording { mode, .. } => mode.id == mode_id,
+            Phase::Processing { mode_id: m, .. } => m == mode_id,
+            _ => false,
+        })
+        .unwrap_or(false);
+    if running {
+        cancel(app);
+    }
+}
+
+/// Retry recognition after it failed, with the kept audio.
+pub fn retry_recognition(app: &AppHandle) {
+    let dictation = app.state::<Dictation>();
+    let Ok(mut phase) = dictation.phase.lock() else {
+        return;
+    };
+    let Phase::Failed {
+        id,
+        mode,
+        pcm,
+        target,
+    } = std::mem::replace(&mut *phase, Phase::Idle)
+    else {
+        return;
+    };
+    *phase = Phase::Processing {
+        id,
+        mode_id: mode.id.clone(),
+    };
+    drop(phase);
+    keys_tap::set_busy(true);
+    show(
+        app,
+        PanelState::Transcribing {
+            mode: mode.name.clone(),
+        },
+    );
+    let rec_ms = (pcm.len() as u64 * 1000) / crate::recorder::RATE as u64;
+    let handle = app.clone();
+    std::thread::spawn(move || process(&handle, id, mode, pcm, target, Instant::now(), rec_ms));
+}
+
+/// Paste raw / Copy raw after the prompt failed.
+pub fn use_raw(app: &AppHandle, paste: bool) -> Result<(), String> {
+    let dictation = app.state::<Dictation>();
+    let Ok(mut phase) = dictation.phase.lock() else {
+        return Ok(());
+    };
+    let Phase::PromptFailed { raw, target, .. } = std::mem::replace(&mut *phase, Phase::Idle)
+    else {
+        return Ok(());
+    };
+    drop(phase);
+    keys_tap::set_busy(false);
+    let pasted = deliver(app, &raw, paste.then_some(target).flatten().as_ref())?;
+    if pasted || !paste {
+        show(app, PanelState::Hidden);
+    } else {
+        show(
+            app,
+            PanelState::Copied {
+                mode: String::new(),
+            },
+        );
+    }
+    Ok(())
+}
+
+fn dictation_models_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("models"))
+        .unwrap_or_default()
+}
+
+/// Is `id` still the dictation being processed?
+fn current(app: &AppHandle, id: u64) -> bool {
+    app.state::<Dictation>()
+        .phase
+        .lock()
+        .map(|p| p.processing_id() == Some(id))
+        .unwrap_or(false)
+}
+
+/// Puts `text` on the clipboard and pastes it when `target` is still where
+/// the cursor is. True when pasted.
+fn deliver(app: &AppHandle, text: &str, target: Option<&Target>) -> Result<bool, String> {
+    let now = Target::capture();
+    if target.is_some() && selection::accessibility_trusted() && should_paste(target, now.as_ref())
+    {
+        crate::paste::paste_text(app, text)?;
+        Ok(true)
+    } else {
+        crate::paste::copy_text(app, text)?;
+        Ok(false)
+    }
+}
+
+fn process(
+    app: &AppHandle,
+    id: u64,
+    mode: Mode,
+    pcm: Vec<f32>,
+    target: Option<Target>,
+    stopped_at: Instant,
+    rec_ms: u64,
+) {
+    let dictation = app.state::<Dictation>();
+    let engine = dictation.engine.clone();
+    let model_was_loaded = engine.is_loaded(mode.model);
+    let asr_started = Instant::now();
+    let recognized = engine.transcribe(mode.model, pcm.clone(), mode.language);
+    let asr_ms = asr_started.elapsed().as_millis() as u64;
+    if !current(app, id) {
+        log::info!("dictation {id}: late recognition result dropped");
+        return;
+    }
+    let raw = match recognized {
+        Ok(raw) => raw,
+        Err(e) => {
+            log::warn!("dictation {id}: recognition failed after {asr_ms} ms: {e}");
+            let empty = matches!(e, SpeechError::Empty);
+            let missing = matches!(e, SpeechError::ModelMissing(_));
+            if let Ok(mut phase) = dictation.phase.lock() {
+                *phase = if empty || missing {
+                    Phase::Idle
+                } else {
+                    Phase::Failed {
+                        id,
+                        mode: mode.clone(),
+                        pcm,
+                        target,
+                    }
+                };
+            }
+            keys_tap::set_busy(!(empty || missing));
+            show(
+                app,
+                PanelState::Error {
+                    mode: mode.name.clone(),
+                    message: e.to_string(),
+                    retry: !(empty || missing),
+                    raw: false,
+                    settings: missing.then(|| "speech".to_string()),
+                },
+            );
+            return;
+        }
+    };
+    log::info!(
+        "dictation {id}: recognized {} chars in {asr_ms} ms (model {}loaded)",
+        raw.chars().count(),
+        if model_was_loaded { "" } else { "not " }
+    );
+
+    let (llm, llm_ms) = match &mode.prompt {
+        None => (Ok(raw.clone()), None),
+        Some(prompt) => {
+            show(
+                app,
+                PanelState::Correcting {
+                    mode: mode.name.clone(),
+                },
+            );
+            let started = Instant::now();
+            let out = run_prompt(app, prompt, &raw);
+            (out, Some(started.elapsed().as_millis() as u64))
+        }
+    };
+    if !current(app, id) {
+        log::info!("dictation {id}: late prompt result dropped");
+        return;
+    }
+    let (paste, text, error) = finish(&raw, llm);
+    let mut pasted = false;
+    let mut deliver_error = None;
+    if let Some(final_text) = &paste {
+        match deliver(app, final_text, target.as_ref()) {
+            Ok(p) => pasted = p,
+            Err(e) => deliver_error = Some(e),
+        }
+    }
+    let stop_to_paste_ms = stopped_at.elapsed().as_millis() as u64;
+    let error = error.or(deliver_error);
+    log::info!(
+        "dictation {id}: rec {rec_ms} ms, asr {asr_ms} ms, llm {llm_ms:?} ms, stop to paste \
+         {stop_to_paste_ms} ms, warm {model_was_loaded}, pasted {pasted}"
+    );
+    let record = DictationRecord {
+        ts: chrono::Local::now().to_rfc3339(),
+        kind: "dictation".into(),
+        status: if error.is_some() {
+            DictationStatus::Error
+        } else {
+            DictationStatus::Ok
+        },
+        mode: mode.name.clone(),
+        language: mode.language,
+        raw: raw.clone(),
+        text,
+        model: serde_json::to_value(mode.model)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default(),
+        llm_model: mode.prompt.as_ref().map(|p| p.model.clone()),
+        rec_ms,
+        asr_ms,
+        llm_ms,
+        stop_to_paste_ms,
+        model_was_loaded,
+        error: error.clone(),
+    };
+    if let Err(e) = journal::append_dictation(
+        &journal::journal_root(),
+        &record,
+        chrono::Local::now().date_naive(),
+    ) {
+        log::error!("cannot write the dictation journal: {e}");
+    }
+    if let Ok(mut last) = dictation.last.lock() {
+        remember(&mut last, record);
+    }
+    let Ok(mut phase) = dictation.phase.lock() else {
+        return;
+    };
+    if phase.processing_id() != Some(id) {
+        return;
+    }
+    match (&paste, error) {
+        (None, Some(message)) => {
+            *phase = Phase::PromptFailed { raw, target };
+            drop(phase);
+            show(
+                app,
+                PanelState::Error {
+                    mode: mode.name.clone(),
+                    message,
+                    retry: false,
+                    raw: true,
+                    settings: None,
+                },
+            );
+        }
+        (_, Some(message)) => {
+            *phase = Phase::Idle;
+            drop(phase);
+            keys_tap::set_busy(false);
+            show(
+                app,
+                PanelState::Error {
+                    mode: mode.name.clone(),
+                    message,
+                    retry: false,
+                    raw: false,
+                    settings: None,
+                },
+            );
+        }
+        (_, None) => {
+            *phase = Phase::Idle;
+            drop(phase);
+            keys_tap::set_busy(false);
+            show(
+                app,
+                if pasted {
+                    PanelState::Pasted {
+                        mode: mode.name.clone(),
+                    }
+                } else {
+                    PanelState::Copied {
+                        mode: mode.name.clone(),
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// One request with the mode's prompt as the system prompt.
+fn run_prompt(
+    app: &AppHandle,
+    prompt: &crate::settings::PromptSpec,
+    raw: &str,
+) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let key = state.settings().api_key.trim().to_string();
+    if key.is_empty() {
+        return Err("No Anthropic API key".into());
+    }
+    let client = state.client_for(&key).map_err(|e| e.to_string())?;
+    let mut req = hutarka_llm::Request::new(&prompt.model, &prompt.system, raw);
+    req.effort = prompt.effort;
+    tauri::async_runtime::block_on(client.complete(&req))
+        .map(|t| t.trim().to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn cancel_dictation(app: AppHandle) {
+    send(&app, Action::Cancel);
+}
+
+#[tauri::command]
+pub fn retry_dictation(app: AppHandle) {
+    retry_recognition(&app);
+}
+
+#[tauri::command]
+pub fn paste_raw(app: AppHandle) -> Result<(), String> {
+    use_raw(&app, true)
+}
+
+#[tauri::command]
+pub fn copy_raw(app: AppHandle) -> Result<(), String> {
+    use_raw(&app, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::translator::Lang;
+
+    fn record(text: &str) -> DictationRecord {
+        DictationRecord {
+            ts: String::new(),
+            kind: "dictation".into(),
+            status: DictationStatus::Ok,
+            mode: "Russian".into(),
+            language: Lang::Ru,
+            raw: text.into(),
+            text: text.into(),
+            model: String::new(),
+            llm_model: None,
+            rec_ms: 0,
+            asr_ms: 0,
+            llm_ms: None,
+            stop_to_paste_ms: 0,
+            model_was_loaded: false,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn should_paste_needs_both_targets_and_the_same_place() {
+        // Pid 0 never matches the made-up targets; capture is not used here.
+        let a = Target::for_test(10, Some(1), Some(100));
+        let b = Target::for_test(10, Some(1), Some(100));
+        let moved = Target::for_test(10, Some(1), Some(101));
+        assert!(should_paste(Some(&a), Some(&b)));
+        assert!(!should_paste(Some(&a), Some(&moved)));
+        assert!(!should_paste(None, Some(&b)));
+        assert!(!should_paste(Some(&a), None));
+        assert!(!should_paste(None, None));
+    }
+
+    #[test]
+    fn late_result_of_cancelled_dictation_is_dropped() {
+        let running = Phase::Processing {
+            id: 7,
+            mode_id: "russian".into(),
+        };
+        assert_eq!(running.processing_id(), Some(7));
+        // Cancelled: back to Idle, so dictation 7's result has no home.
+        assert_eq!(Phase::Idle.processing_id(), None);
+        let next = Phase::Processing {
+            id: 8,
+            mode_id: "russian".into(),
+        };
+        assert_ne!(next.processing_id(), Some(7));
+    }
+
+    #[test]
+    fn last_keeps_twenty_newest() {
+        let mut last = VecDeque::new();
+        for i in 0..25 {
+            remember(&mut last, record(&i.to_string()));
+        }
+        assert_eq!(last.len(), 20);
+        assert_eq!(last.front().map(|r| r.text.as_str()), Some("24"));
+        assert_eq!(last.back().map(|r| r.text.as_str()), Some("5"));
+    }
+
+    #[test]
+    fn prompt_failure_keeps_raw_for_history() {
+        let (paste, text, error) = finish("привет мир", Err("timeout".into()));
+        assert_eq!(paste, None);
+        assert_eq!(text, "привет мир");
+        assert_eq!(error.as_deref(), Some("timeout"));
+
+        let (paste, text, error) = finish("привет мир", Ok("Привет, мир.".into()));
+        assert_eq!(paste.as_deref(), Some("Привет, мир."));
+        assert_eq!(text, "Привет, мир.");
+        assert_eq!(error, None);
+    }
+}
