@@ -67,12 +67,22 @@ pub fn set_default_target(app: AppHandle, lang: Lang) -> Result<(), String> {
 /// Adds a dictation mode or replaces the one with its id.
 #[tauri::command]
 pub fn save_mode(app: AppHandle, mode: Mode) -> Result<(), String> {
-    save_settings(&app, |s| s.save_mode(mode))
+    save_settings(&app, |s| s.save_mode(mode))?;
+    rewatch(&app);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn delete_mode(app: AppHandle, id: String) -> Result<(), String> {
-    save_settings(&app, |s| s.delete_mode(&id))
+    save_settings(&app, |s| s.delete_mode(&id))?;
+    rewatch(&app);
+    Ok(())
+}
+
+/// The key listener follows the saved modes.
+fn rewatch(app: &AppHandle) {
+    let modes = app.state::<AppState>().settings().modes;
+    crate::dictation::keys_tap::set_watched(crate::dictation::watched_keys(&modes));
 }
 
 /// Switches the translator hotkey. On a bad or taken shortcut, or a failed

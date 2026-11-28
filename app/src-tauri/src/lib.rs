@@ -94,6 +94,7 @@ pub fn run() {
             if let Err(e) = register_hotkey(handle, &hotkey) {
                 log::error!("cannot register hotkey {hotkey}: {e}");
             }
+            dictation::start(handle, &app.state::<AppState>().settings().modes);
             Ok(())
         })
         .build(tauri::generate_context!());

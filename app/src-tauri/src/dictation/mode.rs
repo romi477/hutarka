@@ -21,7 +21,6 @@ pub enum TriggerKey {
 
 impl TriggerKey {
     /// macOS virtual key code.
-    #[allow(dead_code)] // the key listener (next task) uses it
     pub fn key_code(self) -> u16 {
         match self {
             TriggerKey::RightCommand => 54,
