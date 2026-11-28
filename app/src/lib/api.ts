@@ -136,3 +136,28 @@ export const dictationPanel = {
   copyRaw: () => invoke("copy_raw"),
   settings: (section: string) => invoke("panel_settings", { section }),
 };
+
+/** One line of ~/Hutarka/dictations (Rust `DictationRecord`). */
+export interface DictationRecord {
+  ts: string;
+  kind: string;
+  status: "ok" | "error";
+  mode: string;
+  language: Lang;
+  raw: string;
+  text: string;
+  model: string;
+  llm_model: string | null;
+  rec_ms: number;
+  asr_ms: number;
+  llm_ms: number | null;
+  stop_to_paste_ms: number;
+  model_was_loaded: boolean;
+  error: string | null;
+}
+
+export const history = {
+  list: (limit: number) => invoke<DictationRecord[]>("history_list", { limit }),
+  copy: (text: string) => invoke("history_copy", { text }),
+  onReload: (cb: () => void): Promise<UnlistenFn> => listen("history:reload", () => cb()),
+};

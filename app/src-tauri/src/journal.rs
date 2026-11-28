@@ -41,7 +41,6 @@ pub fn append_lookup(
     append_line(&root.join("lookups"), rec, date)
 }
 
-#[allow(dead_code)] // used from T8
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DictationStatus {
@@ -49,7 +48,6 @@ pub enum DictationStatus {
     Error,
 }
 
-#[allow(dead_code)] // used from T8
 /// One dictation: the recognized text, the final text after the mode's
 /// prompt, and the timings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -78,7 +76,6 @@ pub struct DictationRecord {
     pub error: Option<String>,
 }
 
-#[allow(dead_code)] // used from T8
 /// Appends one line to `root/dictations/YYYY-MM-DD.jsonl`; returns its path.
 pub fn append_dictation(
     root: &Path,
@@ -88,7 +85,6 @@ pub fn append_dictation(
     append_line(&root.join("dictations"), rec, date)
 }
 
-#[allow(dead_code)] // used from T8
 /// The newest `limit` dictations, newest first, from today's file back
 /// through the last 30 days. Lines that do not parse are skipped.
 pub fn recent_dictations(
@@ -118,7 +114,6 @@ pub fn recent_dictations(
     out
 }
 
-#[allow(dead_code)] // used from T8
 /// The newest successful dictation.
 pub fn last_ok(records: &[DictationRecord]) -> Option<&DictationRecord> {
     records.iter().find(|r| r.status == DictationStatus::Ok)

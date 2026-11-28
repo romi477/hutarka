@@ -125,7 +125,6 @@ impl Dictation {
     }
 
     /// The newest dictations, newest first.
-    #[allow(dead_code)] // the tray menu reads it from T10
     pub fn recent(&self) -> Vec<DictationRecord> {
         self.last
             .lock()
@@ -587,6 +586,7 @@ fn process(
     if let Ok(mut last) = dictation.last.lock() {
         remember(&mut last, record);
     }
+    crate::tray::refresh(app);
     let Ok(mut phase) = dictation.phase.lock() else {
         return;
     };

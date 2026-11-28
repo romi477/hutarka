@@ -89,6 +89,8 @@ pub fn run() {
             commands::list_models,
             commands::download_model,
             commands::delete_model,
+            commands::history_list,
+            commands::history_copy,
             dictation::coordinator::cancel_dictation,
             dictation::coordinator::retry_dictation,
             dictation::coordinator::paste_raw,
@@ -104,14 +106,14 @@ pub fn run() {
             let settings = settings::load(handle);
             let hotkey = settings.hotkey.clone();
             app.manage(AppState::new(settings));
+            let models_dir = app.path().app_data_dir()?.join("models");
+            app.manage(dictation::coordinator::Dictation::new(models_dir));
             popup::create(handle)?;
             panel::create(handle)?;
             tray::build(handle)?;
             if let Err(e) = register_hotkey(handle, &hotkey) {
                 log::error!("cannot register hotkey {hotkey}: {e}");
             }
-            let models_dir = app.path().app_data_dir()?.join("models");
-            app.manage(dictation::coordinator::Dictation::new(models_dir));
             dictation::start(handle, &app.state::<AppState>().settings().modes);
             Ok(())
         })

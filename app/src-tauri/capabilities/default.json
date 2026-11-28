@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Windows of the Hutarka app",
-  "windows": ["popup", "settings", "panel"],
+  "windows": ["popup", "settings", "panel", "history"],
   "permissions": ["core:default", "core:window:allow-start-dragging", "clipboard-manager:allow-write-text"]
 }

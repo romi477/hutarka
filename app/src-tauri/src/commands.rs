@@ -83,6 +83,7 @@ pub fn delete_mode(app: AppHandle, id: String) -> Result<(), String> {
 
 /// The key listener follows the saved modes.
 fn rewatch(app: &AppHandle) {
+    crate::tray::refresh(app);
     let modes = app.state::<AppState>().settings().modes;
     crate::dictation::keys_tap::set_watched(crate::dictation::watched_keys(&modes));
 }
@@ -224,4 +225,16 @@ pub fn delete_model(app: AppHandle, id: SpeechModelId) -> Result<(), String> {
     }
     let _ = app.emit("models:changed", ());
     Ok(())
+}
+
+/// Dictations for the History window, newest first.
+#[tauri::command]
+pub fn history_list(limit: usize) -> Vec<crate::journal::DictationRecord> {
+    let today = chrono::Local::now().date_naive();
+    crate::journal::recent_dictations(&crate::journal::journal_root(), today, limit.min(1000))
+}
+
+#[tauri::command]
+pub fn history_copy(app: AppHandle, text: String) -> Result<(), String> {
+    crate::paste::copy_text(&app, &text)
 }

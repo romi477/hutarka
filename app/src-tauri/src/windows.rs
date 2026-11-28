@@ -1,8 +1,10 @@
-//! Ordinary app windows (Settings). The popup panel lives in `popup.rs`.
+//! Ordinary app windows (Settings, History). The popup and the dictation
+//! panel live in `popup.rs` and `panel.rs`.
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const SETTINGS: &str = "settings";
+const HISTORY: &str = "history";
 
 /// Shows the Settings window, creating it on first use. `section` selects a
 /// pane ("general", "translator", "audio", "speech").
@@ -29,5 +31,31 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) {
             let _ = window.set_focus();
         }
         Err(e) => log::error!("cannot open Settings: {e}"),
+    }
+}
+
+/// Shows the History window, creating it on first use; an open one reloads
+/// its list.
+pub fn open_history(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(HISTORY) {
+        let _ = window.emit("history:reload", ());
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(
+        app,
+        HISTORY,
+        WebviewUrl::App("src/history/index.html".into()),
+    )
+    .title("Hutarka History")
+    .inner_size(720.0, 640.0)
+    .min_inner_size(480.0, 360.0)
+    .build();
+    match built {
+        Ok(window) => {
+            let _ = window.set_focus();
+        }
+        Err(e) => log::error!("cannot open History: {e}"),
     }
 }
