@@ -1,10 +1,11 @@
-//! Append-only JSONL journal of translator lookups in `~/Hutarka/lookups/`.
+//! Append-only JSONL journals in `~/Hutarka`: translator lookups in
+//! `lookups/`, dictations in `dictations/`.
 
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::translator::{Kind, Lang};
 
@@ -37,8 +38,98 @@ pub fn append_lookup(
     rec: &LookupRecord,
     date: chrono::NaiveDate,
 ) -> std::io::Result<PathBuf> {
-    let dir = root.join("lookups");
-    std::fs::create_dir_all(&dir)?;
+    append_line(&root.join("lookups"), rec, date)
+}
+
+#[allow(dead_code)] // used from T8
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DictationStatus {
+    Ok,
+    Error,
+}
+
+#[allow(dead_code)] // used from T8
+/// One dictation: the recognized text, the final text after the mode's
+/// prompt, and the timings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DictationRecord {
+    /// RFC 3339, local time.
+    pub ts: String,
+    /// Always "dictation".
+    pub kind: String,
+    pub status: DictationStatus,
+    /// The mode's name.
+    pub mode: String,
+    /// The spoken language.
+    pub language: Lang,
+    /// What speech recognition heard.
+    pub raw: String,
+    /// The final text (equal to `raw` without a prompt or after an error).
+    pub text: String,
+    /// The speech model id.
+    pub model: String,
+    pub llm_model: Option<String>,
+    pub rec_ms: u64,
+    pub asr_ms: u64,
+    pub llm_ms: Option<u64>,
+    pub stop_to_paste_ms: u64,
+    pub model_was_loaded: bool,
+    pub error: Option<String>,
+}
+
+#[allow(dead_code)] // used from T8
+/// Appends one line to `root/dictations/YYYY-MM-DD.jsonl`; returns its path.
+pub fn append_dictation(
+    root: &Path,
+    rec: &DictationRecord,
+    date: chrono::NaiveDate,
+) -> std::io::Result<PathBuf> {
+    append_line(&root.join("dictations"), rec, date)
+}
+
+#[allow(dead_code)] // used from T8
+/// The newest `limit` dictations, newest first, from today's file back
+/// through the last 30 days. Lines that do not parse are skipped.
+pub fn recent_dictations(
+    root: &Path,
+    today: chrono::NaiveDate,
+    limit: usize,
+) -> Vec<DictationRecord> {
+    let dir = root.join("dictations");
+    let mut out = Vec::new();
+    for back in 0..=30 {
+        if out.len() >= limit {
+            break;
+        }
+        let Some(date) = today.checked_sub_days(chrono::Days::new(back)) else {
+            break;
+        };
+        let path = dir.join(format!("{}.jsonl", date.format("%Y-%m-%d")));
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let day = content
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<DictationRecord>(line).ok());
+        out.extend(day.take(limit - out.len()));
+    }
+    out
+}
+
+#[allow(dead_code)] // used from T8
+/// The newest successful dictation.
+pub fn last_ok(records: &[DictationRecord]) -> Option<&DictationRecord> {
+    records.iter().find(|r| r.status == DictationStatus::Ok)
+}
+
+fn append_line(
+    dir: &Path,
+    rec: &impl Serialize,
+    date: chrono::NaiveDate,
+) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.jsonl", date.format("%Y-%m-%d")));
     let mut line = serde_json::to_string(rec)?;
     line.push('\n');
@@ -87,6 +178,91 @@ mod tests {
         assert_eq!(lines[0]["to"], "ru");
         assert_eq!(lines[1]["text"], "gain");
         assert_eq!(lines[1]["ms"], 812);
+    }
+
+    fn dictation(text: &str, status: DictationStatus) -> DictationRecord {
+        DictationRecord {
+            ts: "2026-11-27T14:30:00+01:00".into(),
+            kind: "dictation".into(),
+            status,
+            mode: "Russian".into(),
+            language: Lang::Ru,
+            raw: text.into(),
+            text: text.into(),
+            model: "gigaam-v3-e2e-rnnt".into(),
+            llm_model: Some("claude-haiku-5-5".into()),
+            rec_ms: 3000,
+            asr_ms: 200,
+            llm_ms: Some(600),
+            stop_to_paste_ms: 850,
+            model_was_loaded: true,
+            error: None,
+        }
+    }
+
+    fn day(d: u32) -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(2026, 11, d).unwrap()
+    }
+
+    #[test]
+    fn append_then_recent_returns_newest_first() {
+        let root = tempfile::tempdir().unwrap();
+        let ok = DictationStatus::Ok;
+        let path = append_dictation(root.path(), &dictation("a", ok), day(26)).unwrap();
+        append_dictation(root.path(), &dictation("b", ok), day(26)).unwrap();
+        append_dictation(root.path(), &dictation("c", ok), day(27)).unwrap();
+        assert_eq!(path, root.path().join("dictations/2026-11-26.jsonl"));
+        let texts: Vec<String> = recent_dictations(root.path(), day(27), 10)
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        assert_eq!(texts, ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn recent_skips_a_broken_line() {
+        let root = tempfile::tempdir().unwrap();
+        let ok = DictationStatus::Ok;
+        let path = append_dictation(root.path(), &dictation("a", ok), day(27)).unwrap();
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"{not json\n").unwrap();
+        append_dictation(root.path(), &dictation("b", ok), day(27)).unwrap();
+        let texts: Vec<String> = recent_dictations(root.path(), day(27), 10)
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        assert_eq!(texts, ["b", "a"]);
+    }
+
+    #[test]
+    fn recent_respects_the_limit() {
+        let root = tempfile::tempdir().unwrap();
+        for t in ["a", "b", "c"] {
+            append_dictation(root.path(), &dictation(t, DictationStatus::Ok), day(27)).unwrap();
+        }
+        let texts: Vec<String> = recent_dictations(root.path(), day(27), 2)
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        assert_eq!(texts, ["c", "b"]);
+    }
+
+    #[test]
+    fn recent_ignores_days_older_than_30() {
+        let root = tempfile::tempdir().unwrap();
+        append_dictation(root.path(), &dictation("old", DictationStatus::Ok), day(1)).unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        assert!(recent_dictations(root.path(), today, 10).is_empty());
+    }
+
+    #[test]
+    fn last_ok_skips_error_lines() {
+        let records = [
+            dictation("failed", DictationStatus::Error),
+            dictation("good", DictationStatus::Ok),
+        ];
+        assert_eq!(last_ok(&records).map(|r| r.text.as_str()), Some("good"));
+        assert_eq!(last_ok(&records[..1]), None);
     }
 
     #[test]
