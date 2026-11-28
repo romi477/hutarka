@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
+use crate::dictation::mode::{Mode, normalize_modes};
 use crate::settings_file::{self, Loaded};
 use crate::translator::{Kind, Lang, render};
 
@@ -50,6 +51,8 @@ pub struct Settings {
     /// twice, exactly one default (see `normalize`).
     pub targets: Vec<Target>,
     pub prompts: Prompts,
+    /// Dictation modes, in Settings order. No id and no key twice.
+    pub modes: Vec<Mode>,
 }
 
 impl Default for Settings {
@@ -73,6 +76,7 @@ struct DefaultFile {
     /// Earlier shipped Word and Explain prompts, replaced on load when stored
     /// unedited.
     previous_prompts: PreviousPrompts,
+    modes: Vec<Mode>,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +122,7 @@ fn shipped() -> &'static Shipped {
                 explain: f.explain,
                 targets,
                 prompts: f.prompts,
+                modes: f.modes,
             },
             template,
             previous_templates: f.previous_translate_templates,
@@ -267,6 +272,40 @@ impl Settings {
         Ok(())
     }
 
+    /// Saves a dictation mode: replaces the one with its id, or adds it at
+    /// the end. A key another mode uses is refused.
+    pub fn save_mode(&mut self, mode: Mode) -> Result<(), String> {
+        if mode.id.trim().is_empty() || mode.name.trim().is_empty() {
+            return Err("A mode needs a name".into());
+        }
+        if let Some(other) = self
+            .modes
+            .iter()
+            .find(|m| m.key == mode.key && m.id != mode.id)
+        {
+            return Err(format!(
+                "{} is already used by {}",
+                mode.key.label(),
+                other.name
+            ));
+        }
+        match self.modes.iter_mut().find(|m| m.id == mode.id) {
+            Some(slot) => *slot = mode,
+            None => self.modes.push(mode),
+        }
+        Ok(())
+    }
+
+    pub fn delete_mode(&mut self, id: &str) -> Result<(), String> {
+        let i = self
+            .modes
+            .iter()
+            .position(|m| m.id == id)
+            .ok_or_else(|| format!("No mode {id}"))?;
+        self.modes.remove(i);
+        Ok(())
+    }
+
     pub fn set_default_target(&mut self, lang: Lang) -> Result<(), String> {
         if !self.targets.iter().any(|t| t.lang == lang) {
             return Err(format!("{} is not in the list", lang.name()));
@@ -293,6 +332,7 @@ pub struct SettingsView {
     pub explain: bool,
     pub targets: Vec<Target>,
     pub prompts: Prompts,
+    pub modes: Vec<Mode>,
     /// Every language a card can have, in list order.
     pub languages: Vec<Lang>,
 }
@@ -313,6 +353,7 @@ impl From<&Settings> for SettingsView {
             explain: s.explain,
             targets: s.targets.clone(),
             prompts: s.prompts.clone(),
+            modes: s.modes.clone(),
             languages: Lang::ALL.to_vec(),
         }
     }
@@ -433,6 +474,25 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         Some(_) => bad.push("targets".into()),
     }
     s.targets = normalize(std::mem::take(&mut s.targets));
+    match obj.get("modes") {
+        None => {}
+        Some(Value::Array(modes)) => {
+            s.modes = normalize_modes(
+                modes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, m)| {
+                        let parsed = serde_json::from_value::<Mode>(m.clone()).ok();
+                        if parsed.is_none() {
+                            bad.push(format!("modes[{i}]"));
+                        }
+                        parsed
+                    })
+                    .collect(),
+            );
+        }
+        Some(_) => bad.push("modes".into()),
+    }
     match obj.get("prompts") {
         None => {}
         Some(Value::Object(prompts)) => {
@@ -513,6 +573,76 @@ mod tests {
 
     fn langs(targets: &[Target]) -> Vec<(Lang, bool)> {
         targets.iter().map(|t| (t.lang, t.default)).collect()
+    }
+
+    #[test]
+    fn defaults_have_three_modes() {
+        use crate::dictation::mode::{SpeechModelId, TriggerKey};
+        let m = &defaults().modes;
+        let got: Vec<(&str, TriggerKey)> = m.iter().map(|m| (m.id.as_str(), m.key)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("english", TriggerKey::RightCommand),
+                ("russian", TriggerKey::RightOption),
+                ("belarusian", TriggerKey::Fn)
+            ]
+        );
+        assert!(m.iter().all(|m| m.model == SpeechModelId::GigaamV3E2eRnnt
+            && m.language == Lang::Ru
+            && m.prompt.is_some()));
+    }
+
+    #[test]
+    fn save_mode_refuses_a_key_used_by_another_mode() {
+        let mut s = defaults().clone();
+        let mut new = s.modes[1].clone();
+        new.id = "second".into();
+        new.name = "Second".into();
+        let err = s.save_mode(new).unwrap_err();
+        assert!(err.contains("Right ⌥"), "{err}");
+        let mut russian = s.modes[1].clone();
+        russian.name = "Plain Russian".into();
+        s.save_mode(russian).expect("replacing itself");
+        assert_eq!(s.modes[1].name, "Plain Russian");
+        assert_eq!(s.modes.len(), 3);
+    }
+
+    #[test]
+    fn save_mode_adds_a_new_mode_at_the_end_and_delete_removes_it() {
+        use crate::dictation::mode::TriggerKey;
+        let mut s = defaults().clone();
+        let mut new = s.modes[0].clone();
+        new.id = "raw".into();
+        new.key = TriggerKey::RightShift;
+        new.prompt = None;
+        s.save_mode(new).expect("save");
+        assert_eq!(s.modes.last().map(|m| m.id.as_str()), Some("raw"));
+        s.delete_mode("raw").expect("delete");
+        assert_eq!(s.modes.len(), 3);
+        assert!(s.delete_mode("raw").is_err());
+    }
+
+    #[test]
+    fn missing_modes_field_gives_defaults() {
+        let mut stored = serde_json::to_value(defaults()).expect("value");
+        stored.as_object_mut().unwrap().remove("modes");
+        let (s, bad) = from_stored(stored);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.modes, defaults().modes);
+    }
+
+    #[test]
+    fn stored_modes_drop_a_broken_entry_and_duplicate_keys() {
+        let mut stored = serde_json::to_value(defaults()).expect("value");
+        let english = stored["modes"][0].clone();
+        let mut dup = stored["modes"][1].clone();
+        dup["id"] = "dup".into();
+        stored["modes"] = json!([english, {"id": 5}, stored["modes"][1].clone(), dup]);
+        let (s, bad) = from_stored(stored);
+        assert_eq!(bad, vec!["modes[1]".to_string()]);
+        let ids: Vec<&str> = s.modes.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["english", "russian"]);
     }
 
     #[test]

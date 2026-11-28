@@ -2,6 +2,7 @@
 
 mod clipboard_lock;
 mod commands;
+mod dictation;
 mod journal;
 mod keys;
 mod lookup;
@@ -78,6 +79,8 @@ pub fn run() {
             commands::remove_target,
             commands::set_default_target,
             commands::set_hotkey,
+            commands::save_mode,
+            commands::delete_mode,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);

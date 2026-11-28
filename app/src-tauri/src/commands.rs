@@ -5,6 +5,7 @@ use std::str::FromStr;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
+use crate::dictation::mode::Mode;
 use crate::lookup::{AppState, save_settings};
 use crate::settings::{PromptId, PromptSpec, SettingsView, default_prompt};
 use crate::translator::Lang;
@@ -61,6 +62,17 @@ pub fn remove_target(app: AppHandle, lang: Lang) -> Result<(), String> {
 #[tauri::command]
 pub fn set_default_target(app: AppHandle, lang: Lang) -> Result<(), String> {
     save_settings(&app, |s| s.set_default_target(lang))
+}
+
+/// Adds a dictation mode or replaces the one with its id.
+#[tauri::command]
+pub fn save_mode(app: AppHandle, mode: Mode) -> Result<(), String> {
+    save_settings(&app, |s| s.save_mode(mode))
+}
+
+#[tauri::command]
+pub fn delete_mode(app: AppHandle, id: String) -> Result<(), String> {
+    save_settings(&app, |s| s.delete_mode(&id))
 }
 
 /// Switches the translator hotkey. On a bad or taken shortcut, or a failed
