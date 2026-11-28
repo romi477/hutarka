@@ -90,13 +90,11 @@ Keys are side-specific: Right ⌥ does not react to Left ⌥, and a key used in 
 
 What happens:
 
-1. **Recording.** A short sound (Tink), the menu bar icon shows 🔴 with the recording time, and a small panel at the bottom of the screen shows the mode and a timer. macOS shows its orange microphone dot. The microphone is open only while recording. A dictation stops by itself after five minutes.
-2. **Stop.** Tap the key once (sound: Pop). The menu bar shows ⏳; the panel says Transcribing…, then Applying the prompt…. Recognition runs on this Mac with GigaAM v3 (Russian); the model loads while you speak and is unloaded after 15 minutes without dictation.
-3. **Paste.** The final text goes on the clipboard and stays there. Hutarka presses ⌘V only if the app, the window and the field you were in when recording started are still in front; otherwise the panel says "Copied — press ⌘V to paste". Without the Accessibility permission the text is only copied.
+1. **Recording.** A short sound (Tink); the menu bar icon turns red and pulses, with the recording time next to it. macOS shows its orange microphone dot. The microphone is open only while recording. A dictation stops by itself after five minutes.
+2. **Stop.** Tap the key once (sound: Pop). The menu bar icon turns cyan and pulses while the text is recognized and the prompt runs. Recognition runs on this Mac with GigaAM v3 (Russian); the model loads while you speak and is unloaded after 15 minutes without dictation.
+3. **Paste.** The final text goes on the clipboard and stays there. Hutarka presses ⌘V only if the app, the window and the field you were in when recording started are still in front; otherwise "⌘V" shows next to the menu bar icon for a moment: the text is on the clipboard, paste it yourself. Without the Accessibility permission the text is only copied.
 
-**Esc** cancels at any moment (recording, recognizing, correcting); nothing is pasted, and the next dictation can start at once. While a dictation runs, Esc goes to Hutarka only, not to the app in front. The × on the panel does the same.
-
-**When something fails**, the panel stays with the message until Esc or × (sound: Basso):
+**Esc** cancels at any moment (recording, recognizing, correcting); nothing is pasted, and the next dictation can start at once. While a dictation runs, Esc goes to Hutarka only, not to the app in front. **When something fails**, a small panel at the bottom of the screen shows the message until Esc or its × (sound: Basso). It is the only time dictation shows a window:
 
 - recognition failed: **Retry recognition** runs it again on the same audio, which is kept in memory until the panel closes (never written to disk);
 - the prompt failed (network, no key): **Paste raw** or **Copy raw** use the recognized text as it is;

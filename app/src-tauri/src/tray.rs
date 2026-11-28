@@ -13,7 +13,7 @@ use crate::windows;
 /// Dictations in the Recent submenu.
 const RECENT: usize = 5;
 
-const TRAY_ICON: &[u8] = include_bytes!("../icons/tray.png");
+pub const TRAY_ICON: &[u8] = include_bytes!("../icons/tray.png");
 
 /// Menu label for a dictation: its first line, at most 40 characters.
 fn recent_label(text: &str) -> String {

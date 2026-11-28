@@ -1,5 +1,6 @@
-//! The dictation status panel: a small non-activating NSPanel at the bottom
-//! center of the screen with the mouse. It never becomes key, so the field
+//! The dictation error panel: a small non-activating NSPanel at the bottom
+//! center of the screen with the mouse, shown only when a dictation fails
+//! (progress is on the menu bar icon). It never becomes key, so the field
 //! the text will be pasted into keeps the keyboard; its buttons take clicks
 //! without focusing it. Setup follows `popup.rs` (Handy's `overlay.rs`, MIT).
 
@@ -7,8 +8,6 @@
 #![allow(clippy::unused_unit)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, WebviewUrl,
@@ -22,16 +21,11 @@ use crate::dictation::coordinator::PanelState;
 pub const LABEL: &str = "panel";
 /// Window size: the card plus room for its shadow.
 const WIDTH: f64 = 380.0;
-const HEIGHT: f64 = 76.0;
-const ERROR_HEIGHT: f64 = 132.0;
+const HEIGHT: f64 = 132.0;
 /// Distance from the bottom of the work area (above the Dock), in points.
 const GAP: f64 = 80.0;
-const PASTED_FOR: Duration = Duration::from_millis(1200);
-const COPIED_FOR: Duration = Duration::from_millis(2500);
 
 static STATE: Mutex<PanelState> = Mutex::new(PanelState::Hidden);
-/// Bumped on every change; a pending auto-hide checks it is still current.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 tauri_panel! {
     panel!(DictationPanel {
@@ -80,6 +74,12 @@ fn bottom_center(area: (f64, f64, f64, f64), size: (f64, f64), gap: f64) -> (f64
     (x, y)
 }
 
+/// Progress is shown by the menu bar icon; the panel comes up only for an
+/// error, which needs its buttons.
+fn visible(state: &PanelState) -> bool {
+    matches!(state, PanelState::Error { .. })
+}
+
 pub fn snapshot() -> PanelState {
     STATE
         .lock()
@@ -87,44 +87,28 @@ pub fn snapshot() -> PanelState {
         .unwrap_or(PanelState::Hidden)
 }
 
-/// Shows `state` (Hidden hides the panel). Pasted and Copied hide by
-/// themselves after a moment.
+/// Shows `state` if it is an error; anything else hides the panel.
 pub fn show(app: &AppHandle, state: PanelState) {
+    let state = if visible(&state) {
+        state
+    } else {
+        PanelState::Hidden
+    };
     if let Ok(mut s) = STATE.lock() {
         *s = state.clone();
     }
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = app.emit_to(LABEL, "panel:state", &state);
-    let hide_after = match &state {
-        PanelState::Pasted { .. } => Some(PASTED_FOR),
-        PanelState::Copied { .. } => Some(COPIED_FOR),
-        _ => None,
-    };
     if matches!(state, PanelState::Hidden) {
         hide(app);
         return;
     }
-    let height = if matches!(state, PanelState::Error { .. }) {
-        ERROR_HEIGHT
-    } else {
-        HEIGHT
-    };
-    place(app, height);
+    place(app, HEIGHT);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Ok(panel) = handle.get_webview_panel(LABEL) {
             panel.show();
         }
     });
-    if let Some(after) = hide_after {
-        let handle = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(after);
-            if GENERATION.load(Ordering::SeqCst) == generation {
-                show(&handle, PanelState::Hidden);
-            }
-        });
-    }
 }
 
 fn hide(app: &AppHandle) {
@@ -196,6 +180,25 @@ pub fn panel_settings(app: AppHandle, section: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_errors_show_the_panel() {
+        assert!(!visible(&PanelState::Recording {
+            mode: "Russian".into(),
+            started_ms: 0
+        }));
+        assert!(!visible(&PanelState::Copied {
+            mode: "Russian".into()
+        }));
+        assert!(!visible(&PanelState::Hidden));
+        assert!(visible(&PanelState::Error {
+            mode: "Russian".into(),
+            message: "x".into(),
+            retry: true,
+            raw: false,
+            settings: None,
+        }));
+    }
 
     #[test]
     fn panel_sits_centered_above_the_bottom_of_the_work_area() {

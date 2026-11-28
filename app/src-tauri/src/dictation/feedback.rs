@@ -1,7 +1,8 @@
 //! What tells the user a dictation is running without looking at a window:
-//! a system sound when recording starts, stops or fails, and a title next to
-//! the menu bar icon (a red dot with the recording time, an hourglass while
-//! the text is being recognized and corrected).
+//! a system sound when recording starts, stops or fails, and the menu bar
+//! icon itself: red and pulsing with the recording time next to it while
+//! recording, cyan and pulsing while the text is recognized and corrected,
+//! "⌘V" for a moment when the text was only copied.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use objc2_foundation::NSString;
 use tauri::AppHandle;
+use tauri::image::Image;
 
 use super::coordinator::PanelState;
 
@@ -48,15 +50,92 @@ pub fn cue(previous: &PanelState, state: &PanelState) -> Option<Sound> {
     }
 }
 
+/// How the menu bar icon looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// The normal template icon.
+    Idle,
+    /// Red, pulsing.
+    Recording,
+    /// Cyan, pulsing.
+    Processing,
+}
+
+pub fn look(state: &PanelState) -> Look {
+    match state {
+        PanelState::Recording { .. } => Look::Recording,
+        PanelState::Transcribing { .. } | PanelState::Correcting { .. } => Look::Processing,
+        _ => Look::Idle,
+    }
+}
+
+/// `rgba` recolored to `rgb`, its alpha scaled by `alpha`: the template
+/// icon's shape in a color.
+fn tint(rgba: &[u8], rgb: [u8; 3], alpha: f32) -> Vec<u8> {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| {
+            let a = (px[3] as f32 * alpha).round().clamp(0.0, 255.0) as u8;
+            [rgb[0], rgb[1], rgb[2], a]
+        })
+        .collect()
+}
+
 /// The text next to the menu bar icon; None shows the icon alone.
 pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
     match state {
         PanelState::Recording { .. } => {
-            Some(format!("🔴 {}:{:02}", elapsed_secs / 60, elapsed_secs % 60))
+            Some(format!("{}:{:02}", elapsed_secs / 60, elapsed_secs % 60))
         }
-        PanelState::Transcribing { .. } | PanelState::Correcting { .. } => Some("⏳".into()),
+        // Not pasted: the text waits on the clipboard.
+        PanelState::Copied { .. } => Some("⌘V".into()),
         _ => None,
     }
+}
+
+const RED: [u8; 3] = [255, 59, 48];
+const CYAN: [u8; 3] = [50, 173, 230];
+/// Alpha of the dim half of a pulse.
+const DIM: f32 = 0.35;
+const TICK: Duration = Duration::from_millis(250);
+/// The pulse changes every this many ticks.
+const PULSE_TICKS: u32 = 2;
+const COPIED_FOR: Duration = Duration::from_millis(2500);
+
+/// The template icon's pixels, decoded once.
+fn icon_pixels() -> Option<&'static (Vec<u8>, u32, u32)> {
+    static PIXELS: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    PIXELS
+        .get_or_init(|| {
+            Image::from_bytes(crate::tray::TRAY_ICON)
+                .ok()
+                .map(|i| (i.rgba().to_vec(), i.width(), i.height()))
+        })
+        .as_ref()
+}
+
+fn set_look(app: &AppHandle, look: Look, bright: bool) {
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    let color = match look {
+        Look::Idle => {
+            if let Ok(icon) = Image::from_bytes(crate::tray::TRAY_ICON) {
+                let _ = tray.set_icon(Some(icon));
+            }
+            let _ = tray.set_icon_as_template(true);
+            return;
+        }
+        Look::Recording => RED,
+        Look::Processing => CYAN,
+    };
+    let Some((rgba, width, height)) = icon_pixels() else {
+        return;
+    };
+    let pixels = tint(rgba, color, if bright { 1.0 } else { DIM });
+    let _ = tray.set_icon_as_template(false);
+    let _ = tray.set_icon(Some(Image::new_owned(pixels, *width, *height)));
 }
 
 fn play(sound: Sound) {
@@ -84,17 +163,36 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
         let _ = app.run_on_main_thread(move || play(sound));
     }
     set_title(app, tray_title(state, 0));
-    if matches!(state, PanelState::Recording { .. }) {
+    let shape = look(state);
+    set_look(app, shape, true);
+    if shape != Look::Idle {
+        // Pulse the icon; while recording, count the seconds.
         let handle = app.clone();
         let state = state.clone();
         let started = Instant::now();
         std::thread::spawn(move || {
+            let mut ticks: u32 = 0;
             loop {
-                std::thread::sleep(Duration::from_millis(250));
+                std::thread::sleep(TICK);
                 if GENERATION.load(Ordering::SeqCst) != generation {
                     break;
                 }
-                set_title(&handle, tray_title(&state, started.elapsed().as_secs()));
+                ticks += 1;
+                if ticks.is_multiple_of(PULSE_TICKS) {
+                    set_look(&handle, shape, (ticks / PULSE_TICKS).is_multiple_of(2));
+                }
+                if shape == Look::Recording {
+                    set_title(&handle, tray_title(&state, started.elapsed().as_secs()));
+                }
+            }
+        });
+    }
+    if matches!(state, PanelState::Copied { .. }) {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(COPIED_FOR);
+            if GENERATION.load(Ordering::SeqCst) == generation {
+                set_title(&handle, None);
             }
         });
     }
@@ -146,15 +244,38 @@ mod tests {
     }
 
     #[test]
-    fn tray_shows_the_recording_time_then_an_hourglass() {
-        assert_eq!(tray_title(&recording(), 5).as_deref(), Some("🔴 0:05"));
-        assert_eq!(tray_title(&recording(), 75).as_deref(), Some("🔴 1:15"));
-        assert_eq!(tray_title(&transcribing(), 0).as_deref(), Some("⏳"));
+    fn tray_shows_flat_seconds_while_recording() {
+        assert_eq!(tray_title(&recording(), 5).as_deref(), Some("0:05"));
+        assert_eq!(tray_title(&recording(), 75).as_deref(), Some("1:15"));
+        assert_eq!(tray_title(&transcribing(), 0), None);
+        assert_eq!(tray_title(&PanelState::Hidden, 0), None);
+        assert_eq!(tray_title(&error(), 0), None);
+        let copied = PanelState::Copied {
+            mode: "Russian".into(),
+        };
+        assert_eq!(tray_title(&copied, 0).as_deref(), Some("⌘V"));
+    }
+
+    #[test]
+    fn icon_is_red_while_recording_and_cyan_while_processing() {
+        assert_eq!(look(&recording()), Look::Recording);
+        assert_eq!(look(&transcribing()), Look::Processing);
         let correcting = PanelState::Correcting {
             mode: "Russian".into(),
         };
-        assert_eq!(tray_title(&correcting, 0).as_deref(), Some("⏳"));
-        assert_eq!(tray_title(&PanelState::Hidden, 0), None);
-        assert_eq!(tray_title(&error(), 0), None);
+        assert_eq!(look(&correcting), Look::Processing);
+        assert_eq!(look(&PanelState::Hidden), Look::Idle);
+        assert_eq!(look(&error()), Look::Idle);
+    }
+
+    #[test]
+    fn tint_keeps_the_shape_and_scales_its_alpha() {
+        // Two pixels: opaque black and fully transparent.
+        let rgba = [0, 0, 0, 255, 0, 0, 0, 0];
+        assert_eq!(
+            tint(&rgba, [255, 59, 48], 1.0),
+            vec![255, 59, 48, 255, 255, 59, 48, 0]
+        );
+        assert_eq!(tint(&rgba, [255, 59, 48], 0.4)[3], 102);
     }
 }
