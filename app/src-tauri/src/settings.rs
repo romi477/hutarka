@@ -799,7 +799,8 @@ mod tests {
             .chain([template])
         {
             assert!(
-                prompt.contains("nothing else") || prompt.contains("нічога больш"),
+                prompt.contains("one version, no notes")
+                    || prompt.contains("адзін варыянт, без заўваг"),
                 "{prompt}"
             );
             assert!(prompt.contains("5.5"), "numbers as spoken: {prompt}");
