@@ -1,0 +1,46 @@
+//! Local speech models: a small catalog pinned from Handy's `catalog.json`
+//! (MIT), stored in `<app data>/models/`.
+
+use std::path::{Path, PathBuf};
+
+use crate::dictation::mode::SpeechModelId;
+
+#[derive(Debug, Clone, Copy)]
+pub struct CatalogEntry {
+    pub id: SpeechModelId,
+    pub name: &'static str,
+    pub repository: &'static str,
+    pub revision: &'static str,
+    pub file: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+pub const CATALOG: [CatalogEntry; 2] = [
+    CatalogEntry {
+        id: SpeechModelId::GigaamV3E2eRnnt,
+        name: "GigaAM v3 (Russian)",
+        repository: "handy-computer/gigaam-v3-e2e-rnnt-gguf",
+        revision: "f719d70812344f4d0fb8c11c0887b190501a7465",
+        file: "gigaam-v3-e2e-rnnt-Q8_0.gguf",
+        size: 273_724_832,
+        sha256: "78d63b47723b7f8d78c6113a6ef983b5a86e2a86f6c273e1f5cb6967b1c4467a",
+    },
+    CatalogEntry {
+        id: SpeechModelId::WhisperLargeV3Turbo,
+        name: "Whisper Large v3 Turbo (many languages)",
+        repository: "handy-computer/whisper-large-v3-turbo-gguf",
+        revision: "5eaf945c7978e564bae5b28a5b1639dd93c2bfb1",
+        file: "whisper-large-v3-turbo-Q8_0.gguf",
+        size: 886_381_760,
+        sha256: "b2e30cc286bc9f3aba4db9099fc7403543497c05ce7100d0d83091ddfd25a183",
+    },
+];
+
+pub fn entry(id: SpeechModelId) -> &'static CatalogEntry {
+    CATALOG.iter().find(|e| e.id == id).unwrap_or(&CATALOG[0])
+}
+
+pub fn path_of(models_dir: &Path, id: SpeechModelId) -> PathBuf {
+    models_dir.join(entry(id).file)
+}

@@ -25,6 +25,9 @@ serde_json = "1"
 log = "0.4"
 chrono = "0.4"
 objc2-core-foundation = { version = "0.3", features = ["CFString", "CFBase", "CFMachPort", "CFRunLoop"] }
+# Speech recognition (GGUF models, Metal), run in a worker process.
+libc = "0.2"
+transcribe-cpp = { version = "0.4.2", default-features = false, features = ["serde", "metal"] }
 objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes"] }
 enigo = "0.6"
 objc2 = "0.6"

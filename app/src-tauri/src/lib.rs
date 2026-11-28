@@ -3,9 +3,13 @@
 mod clipboard_lock;
 mod commands;
 mod dictation;
+#[allow(dead_code)] // parts of the Handy API unused until T8
+pub mod engine_supervisor;
 mod journal;
 mod keys;
 mod lookup;
+#[allow(dead_code)] // used from T5 (download) and T8 (coordinator)
+mod models;
 mod paste;
 mod pasteboard;
 mod popup;
@@ -13,6 +17,8 @@ mod selection;
 mod session;
 mod settings;
 mod settings_file;
+#[allow(dead_code)] // wired into dictation in T8
+mod speech;
 mod translator;
 mod tray;
 mod windows;

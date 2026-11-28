@@ -4,7 +4,7 @@ Hutarka copies code patterns and image assets from these projects.
 
 ## Handy
 
-https://github.com/cjpais/Handy — the tray and NSPanel patterns in `app/src-tauri/src/tray.rs` and `popup.rs`. (The app and menu bar icons are Hutarka's own.)
+https://github.com/cjpais/Handy — the tray and NSPanel patterns in `app/src-tauri/src/tray.rs` and `popup.rs`; the transcribe.cpp worker process in `app/src-tauri/src/engine_supervisor/`. (The app and menu bar icons are Hutarka's own.)
 
 ```
 MIT License
