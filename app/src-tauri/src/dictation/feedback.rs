@@ -1,8 +1,9 @@
 //! What tells the user a dictation is running without looking at a window:
 //! a system sound when recording starts, stops or fails, and the menu bar
-//! icon itself: red and pulsing with the recording time next to it while
-//! recording, cyan and pulsing while the text is recognized and corrected,
-//! "⌘V" for a moment when the text was only copied.
+//! icon itself in the brand cyan: pulsing with the recording time next to it
+//! while recording, pulsing twice as fast while the text is recognized and
+//! corrected, "⌘V" for a moment when the text was only copied. A steady cyan
+//! icon is left for long meeting recordings.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,9 +56,9 @@ pub fn cue(previous: &PanelState, state: &PanelState) -> Option<Sound> {
 pub enum Look {
     /// The normal template icon.
     Idle,
-    /// Red, pulsing.
-    Recording,
     /// Cyan, pulsing.
+    Recording,
+    /// Cyan, pulsing twice as fast.
     Processing,
 }
 
@@ -94,13 +95,17 @@ pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
     }
 }
 
-const RED: [u8; 3] = [255, 59, 48];
 const CYAN: [u8; 3] = [50, 173, 230];
 /// Alpha of the dim half of a pulse.
 const DIM: f32 = 0.35;
 const TICK: Duration = Duration::from_millis(250);
-/// The pulse changes every this many ticks.
-const PULSE_TICKS: u32 = 2;
+/// Ticks per half of a pulse.
+fn pulse_ticks(look: Look) -> u32 {
+    match look {
+        Look::Processing => 1,
+        _ => 2,
+    }
+}
 const COPIED_FOR: Duration = Duration::from_millis(2500);
 
 /// The template icon's pixels, decoded once.
@@ -127,8 +132,7 @@ fn set_look(app: &AppHandle, look: Look, bright: bool) {
             let _ = tray.set_icon_as_template(true);
             return;
         }
-        Look::Recording => RED,
-        Look::Processing => CYAN,
+        Look::Recording | Look::Processing => CYAN,
     };
     let Some((rgba, width, height)) = icon_pixels() else {
         return;
@@ -178,8 +182,9 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
                     break;
                 }
                 ticks += 1;
-                if ticks.is_multiple_of(PULSE_TICKS) {
-                    set_look(&handle, shape, (ticks / PULSE_TICKS).is_multiple_of(2));
+                let half = pulse_ticks(shape);
+                if ticks.is_multiple_of(half) {
+                    set_look(&handle, shape, (ticks / half).is_multiple_of(2));
                 }
                 if shape == Look::Recording {
                     set_title(&handle, tray_title(&state, started.elapsed().as_secs()));
@@ -257,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn icon_is_red_while_recording_and_cyan_while_processing() {
+    fn icon_pulses_while_recording_and_faster_while_processing() {
         assert_eq!(look(&recording()), Look::Recording);
         assert_eq!(look(&transcribing()), Look::Processing);
         let correcting = PanelState::Correcting {
@@ -266,6 +271,7 @@ mod tests {
         assert_eq!(look(&correcting), Look::Processing);
         assert_eq!(look(&PanelState::Hidden), Look::Idle);
         assert_eq!(look(&error()), Look::Idle);
+        assert!(pulse_ticks(Look::Processing) < pulse_ticks(Look::Recording));
     }
 
     #[test]
