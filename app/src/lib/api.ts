@@ -92,7 +92,71 @@ export interface SettingsView {
   };
   /** Every language a card can have, in list order. */
   languages: Lang[];
+  modes: Mode[];
 }
+
+export type TriggerKey =
+  | "right_command"
+  | "left_command"
+  | "right_option"
+  | "left_option"
+  | "right_control"
+  | "right_shift"
+  | "fn";
+
+export const TRIGGER_KEYS: { key: TriggerKey; label: string }[] = [
+  { key: "right_command", label: "Right ⌘" },
+  { key: "left_command", label: "Left ⌘" },
+  { key: "right_option", label: "Right ⌥" },
+  { key: "left_option", label: "Left ⌥" },
+  { key: "right_control", label: "Right ⌃" },
+  { key: "right_shift", label: "Right ⇧" },
+  { key: "fn", label: "Fn" },
+];
+
+export type SpeechModelId = "gigaam-v3-e2e-rnnt" | "whisper-large-v3-turbo";
+
+/** A dictation mode: double-tap `key`, speak `language`, run `prompt`. */
+export interface Mode {
+  id: string;
+  name: string;
+  key: TriggerKey;
+  language: Lang;
+  model: SpeechModelId;
+  prompt: PromptSpec | null;
+}
+
+export type ModelStatus =
+  | { state: "missing" }
+  | { state: "downloading"; done: number }
+  | { state: "ready" };
+
+export interface ModelInfo {
+  id: SpeechModelId;
+  name: string;
+  size: number;
+  status: ModelStatus;
+}
+
+export interface SpeechPermissions {
+  microphone: "granted" | "denied" | "not_determined";
+  input_monitoring: boolean;
+  accessibility: boolean;
+}
+
+export const speech = {
+  saveMode: (mode: Mode) => invoke("save_mode", { mode }),
+  deleteMode: (id: string) => invoke("delete_mode", { id }),
+  models: () => invoke<ModelInfo[]>("list_models"),
+  download: (id: SpeechModelId) => invoke("download_model", { id }),
+  deleteModel: (id: SpeechModelId) => invoke("delete_model", { id }),
+  onModelsChanged: (cb: () => void): Promise<UnlistenFn> => listen("models:changed", () => cb()),
+  onProgress: (cb: (p: { id: SpeechModelId; done: number; size: number }) => void): Promise<UnlistenFn> =>
+    listen<{ id: SpeechModelId; done: number; size: number }>("models:progress", (e) => cb(e.payload)),
+  permissions: () => invoke<SpeechPermissions>("speech_permissions"),
+  openPrivacy: (kind: "microphone" | "input_monitoring" | "accessibility") =>
+    invoke("open_privacy", { kind }),
+};
 
 export const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];
 

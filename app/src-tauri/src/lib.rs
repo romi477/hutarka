@@ -90,6 +90,8 @@ pub fn run() {
             commands::download_model,
             commands::delete_model,
             commands::history_list,
+            commands::speech_permissions,
+            commands::open_privacy,
             commands::history_copy,
             dictation::coordinator::cancel_dictation,
             dictation::coordinator::retry_dictation,

@@ -238,3 +238,46 @@ pub fn history_list(limit: usize) -> Vec<crate::journal::DictationRecord> {
 pub fn history_copy(app: AppHandle, text: String) -> Result<(), String> {
     crate::paste::copy_text(&app, &text)
 }
+
+#[derive(serde::Serialize)]
+pub struct SpeechPermissions {
+    microphone: &'static str,
+    input_monitoring: bool,
+    accessibility: bool,
+}
+
+/// What Settings › Speech shows in its permissions row. The microphone is
+/// "granted", "denied" or "not_determined" (asked on the first recording).
+#[tauri::command]
+pub fn speech_permissions() -> SpeechPermissions {
+    use handy_recorder::Permission;
+    SpeechPermissions {
+        microphone: match handy_recorder::permission_status() {
+            Permission::Granted => "granted",
+            Permission::Denied => "denied",
+            _ => "not_determined",
+        },
+        input_monitoring: crate::dictation::keys_tap::input_monitoring_granted(),
+        accessibility: crate::selection::accessibility_trusted(),
+    }
+}
+
+/// Opens the System Settings privacy pane for `kind`: "microphone",
+/// "input_monitoring" or "accessibility". Input Monitoring is also asked
+/// for, so Hutarka appears in its list.
+#[tauri::command]
+pub fn open_privacy(kind: String) {
+    let pane = match kind.as_str() {
+        "microphone" => "Privacy_Microphone",
+        "input_monitoring" => {
+            crate::dictation::keys_tap::request_input_monitoring();
+            "Privacy_ListenEvent"
+        }
+        _ => "Privacy_Accessibility",
+    };
+    let _ = std::process::Command::new("open")
+        .arg(format!(
+            "x-apple.systempreferences:com.apple.preference.security?{pane}"
+        ))
+        .status();
+}
