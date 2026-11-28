@@ -781,6 +781,18 @@ mod tests {
     }
 
     #[test]
+    fn shipped_translator_prompts_are_written_for_a_developer() {
+        let d = defaults();
+        for prompt in [
+            &translate_default(Lang::En).system,
+            &d.prompts.word.system,
+            &d.prompts.explain.system,
+        ] {
+            assert!(prompt.contains("software developer"), "{prompt}");
+        }
+    }
+
+    #[test]
     fn old_shipped_word_and_explain_prompts_get_the_new_ones() {
         let mut stored = serde_json::to_value(defaults()).expect("value");
         stored["prompts"]["word"]["system"] = shipped().previous_word[0].clone().into();
