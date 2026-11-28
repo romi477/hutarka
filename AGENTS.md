@@ -4,7 +4,7 @@ Guidance for AI coding assistants working in this repository. See `README.md` fo
 
 ## Status
 
-Step 01 done: the `hutarka` CLI and the `hutarka-llm` crate (`crates/`). Step 02 done: the app (`app/`) with the selection translator: menu bar icon, popup, Settings (General with hotkey and key, Translation with target languages and prompts, empty Audio capture and Speech), lookup journal. No dictation or meetings yet.
+Step 01 done: the `hutarka` CLI and the `hutarka-llm` crate (`crates/`). Step 02 done: the app (`app/`) with the selection translator: menu bar icon, popup, Settings (General with hotkey and key, Translation with target languages and prompts, empty Audio capture), lookup journal. Step 04 done: dictation (`app/src-tauri/src/dictation/`): double-tap key listener, GigaAM via the transcribe-cpp worker, mode prompts, paste with a target check, status panel, tray recent dictations, History window, Settings › Speech. No meetings yet.
 
 ```bash
 cargo test --workspace

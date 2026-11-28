@@ -10,7 +10,8 @@ This folder documents what exists and works today. Plans and design notes are no
 |---|---|---|
 | `hutarka` CLI: send text to an LLM with an explicit prompt, or translate it | available | [cli.md](cli.md) |
 | Hutarka app: selection translator (menu bar, popup, editable prompts) | available | [app.md](app.md) |
-| Hutarka app: dictation modes, meeting capture | not built yet | — |
+| Hutarka app: dictation (double-tap a key, local speech recognition, prompt, paste; history) | available | [app.md](app.md#dictation) |
+| Hutarka app: meeting capture | not built yet | — |
 
 ## Requirements
 

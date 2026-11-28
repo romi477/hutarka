@@ -1,8 +1,11 @@
 # Hutarka app
 
-A menu bar app. Today it does one thing: the **selection translator**. Select text in any app, press the hotkey, and a small popup near the mouse shows the translation, streamed as it arrives.
+A menu bar app with two features:
 
-Dictation modes and meeting capture are not built yet.
+- the **selection translator**: select text in any app, press the hotkey, and a small popup near the mouse shows the translation, streamed as it arrives;
+- **dictation**: double-tap a key, speak, tap it again, and the text is recognized on this Mac, corrected or translated by the mode's prompt, and pasted where the cursor is.
+
+Meeting capture is not built yet.
 
 ## Install
 
@@ -37,6 +40,7 @@ The app has no Dock icon. It lives in the menu bar.
 
 1. **API key.** Menu bar icon › Settings… › General: paste the Anthropic key and press Save. Settings then shows only its last six characters, to tell which key is saved. It is stored in the app's settings (`~/Library/Application Support/dev.hutarka.app/settings.json`, readable only by you), never in `~/Hutarka`. If that file is ever damaged, Hutarka starts with defaults and keeps the damaged copy next to it as `settings.json.broken-<date>`.
 2. **Accessibility.** The first lookup asks for it: System Settings › Privacy & Security › Accessibility, turn Hutarka on, then press the hotkey again. It is needed to read the selection and to paste.
+3. **For dictation**: Settings › Speech. Download the GigaAM v3 model (274 MB), allow **Input Monitoring** (hears the double-tap; restart Hutarka after allowing it) and the **Microphone** (asked on the first dictation). Each permission shows its state there with a button to System Settings.
 
 ## Translating a selection
 
@@ -72,6 +76,40 @@ Popup keys:
 
 The header holds the target language, the Explain and Pin checkboxes, the model with the time the answer took, and the close button.
 
+## Dictation
+
+**Double-tap** a mode's key (press and release it twice quickly, nothing else in between), speak, then **tap it once** to stop. Shipped modes, all for Russian speech:
+
+| Mode | Key | What it pastes |
+|---|---|---|
+| English | double-tap Right ⌘ | the speech translated into English (IT context) |
+| Russian | double-tap Right ⌥ | the speech in Russian with recognition errors and punctuation fixed |
+| Belarusian | double-tap Fn | the speech in Belarusian |
+
+Keys are side-specific: Right ⌥ does not react to Left ⌥, and a key used in a combination (⌥←, ⌘C) is not a tap. Change keys, prompts and models in Settings › Speech.
+
+What happens:
+
+1. **Recording.** A short sound (Tink), the menu bar icon shows 🔴 with the recording time, and a small panel at the bottom of the screen shows the mode and a timer. macOS shows its orange microphone dot. The microphone is open only while recording. A dictation stops by itself after five minutes.
+2. **Stop.** Tap the key once (sound: Pop). The menu bar shows ⏳; the panel says Transcribing…, then Applying the prompt…. Recognition runs on this Mac with GigaAM v3 (Russian); the model loads while you speak and is unloaded after 15 minutes without dictation.
+3. **Paste.** The final text goes on the clipboard and stays there. Hutarka presses ⌘V only if the app, the window and the field you were in when recording started are still in front; otherwise the panel says "Copied — press ⌘V to paste". Without the Accessibility permission the text is only copied.
+
+**Esc** cancels at any moment (recording, recognizing, correcting); nothing is pasted, and the next dictation can start at once. While a dictation runs, Esc goes to Hutarka only, not to the app in front. The × on the panel does the same.
+
+**When something fails**, the panel stays with the message (sound: Basso):
+
+- recognition failed: **Retry recognition** runs it again on the same audio, which is kept in memory until the panel closes (never written to disk);
+- the prompt failed (network, no key): **Paste raw** or **Copy raw** use the recognized text as it is;
+- the model is not downloaded, or the microphone is not allowed: a button opens the right settings.
+
+**History.** Every dictation is added to `~/Hutarka/dictations/<date>.jsonl`: the final text, the raw recognition, the mode and the timings. In the menu bar menu:
+
+- **Paste last dictation**, **Copy last dictation**: the last successful one;
+- **Recent dictations**: the last five, click copies;
+- **History…**: a window with all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with Copy and Copy raw.
+
+The menu also lists the modes with their keys.
+
 ## Settings
 
 Menu bar › Settings… (⌘,).
@@ -81,7 +119,8 @@ Menu bar › Settings… (⌘,).
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language…** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
-- **Audio capture** and **Speech**: empty until meeting recording and dictation are built.
+- **Speech**: the permissions dictation needs, the speech models (Download with progress, Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it.
+- **Audio capture**: empty until meeting recording is built.
 
 When a new version ships different default prompts, a prompt you never edited switches to the new text by itself; an edited prompt is kept as it is. To get the new default for an edited prompt, press Reset to default on it.
 
@@ -92,6 +131,8 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 | What | Where |
 |---|---|
 | Lookups (one JSON line per finished answer: time, target language `to`, mode, text, result, model, ms) | `~/Hutarka/lookups/YYYY-MM-DD.jsonl` |
+| Dictations (one JSON line each: time, status, mode, language, raw and final text, models, recording/recognition/prompt ms, stop-to-paste ms) | `~/Hutarka/dictations/YYYY-MM-DD.jsonl` |
+| Speech models | `~/Library/Application Support/dev.hutarka.app/models/` |
 | Settings and API key | `~/Library/Application Support/dev.hutarka.app/settings.json` |
 | Log (never contains the key or the selected text) | `~/Library/Logs/dev.hutarka.app/Hutarka.log` |
 
@@ -104,10 +145,14 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
   ```
 
 - **"No Anthropic API key".** Settings › General, save the key.
+- **A double-tap does nothing.** Settings › Speech: Input Monitoring must be allowed, then restart Hutarka. If it shows allowed but keys are still not heard after a rebuild: `tccutil reset ListenEvent dev.hutarka.app`, restart, allow again.
+- **Fn does nothing or opens the emoji picker.** System Settings › Keyboard › "Press 🌐 key to": Do Nothing.
+- **Another dictation app reacts to the same key.** Give the mode another key in Settings › Speech.
 - **The popup opens empty although text is selected (browser, Electron app).** These often hide the selection from Accessibility; Hutarka then copies it with ⌘C. Make sure the text is really selected and the window is focused, or paste the text into the field.
 - **Something else fails.** Look at the log file above.
 
 ## Known limits
 
-- The hotkey is a key combination. Single-key and double-tap triggers come later.
+- The translator hotkey is a key combination; double-tap triggers are for dictation only.
+- Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo can be downloaded and chosen per mode for other languages.
 - Only Anthropic models.
