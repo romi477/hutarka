@@ -86,11 +86,40 @@ enum Phase {
         pcm: Vec<f32>,
         target: Option<Target>,
     },
+    /// The result of `id` is being pasted and written to History.
+    Delivering {
+        id: u64,
+    },
     /// The prompt failed; the raw text waits for Paste raw / Copy raw.
     PromptFailed {
         raw: String,
         target: Option<Target>,
     },
+}
+
+/// Takes dictation `id` from Processing to Delivering: from here on its
+/// result is pasted and written even if Esc comes now. False when `id` was
+/// cancelled or replaced.
+fn claim(phase: &mut Phase, id: u64) -> bool {
+    if phase.processing_id() != Some(id) {
+        return false;
+    }
+    *phase = Phase::Delivering { id };
+    true
+}
+
+/// Everything that changes the dictation's phase, run one at a time on the
+/// coordinator thread. The main thread (Tauri commands) only sends these,
+/// so it never waits for the phase lock while the coordinator waits for it.
+#[derive(Debug, Clone)]
+pub enum Command {
+    Key(Action),
+    /// Retry recognition with the kept audio.
+    Retry,
+    /// Paste raw (`true`) or Copy raw after the prompt failed.
+    Raw(bool),
+    /// The mode is being deleted: cancel its dictation if one runs.
+    CancelMode(String),
 }
 
 impl Phase {
@@ -108,7 +137,7 @@ pub struct Dictation {
     next_id: AtomicU64,
     last: Mutex<VecDeque<DictationRecord>>,
     engine: Arc<LocalEngine>,
-    actions: OnceLock<Sender<Action>>,
+    actions: OnceLock<Sender<Command>>,
 }
 
 impl Dictation {
@@ -159,13 +188,13 @@ fn remember(last: &mut VecDeque<DictationRecord>, record: DictationRecord) {
 /// Starts the coordinator thread and returns the handler for the key
 /// listener.
 pub fn spawn(app: &AppHandle) -> impl Fn(Action) + Send + Sync + 'static {
-    let (tx, rx) = mpsc::channel::<Action>();
+    let (tx, rx) = mpsc::channel::<Command>();
     let handle = app.clone();
     std::thread::Builder::new()
         .name("dictation".into())
         .spawn(move || {
-            for action in rx {
-                on_action(&handle, action);
+            for command in rx {
+                run(&handle, command);
             }
         })
         .ok();
@@ -174,16 +203,16 @@ pub fn spawn(app: &AppHandle) -> impl Fn(Action) + Send + Sync + 'static {
     let tx = Mutex::new(tx);
     move |action| {
         if let Ok(tx) = tx.lock() {
-            let _ = tx.send(action);
+            let _ = tx.send(Command::Key(action));
         }
     }
 }
 
-/// Sends an action to the coordinator thread (from the panel, a timer or
+/// Sends a command to the coordinator thread (from the panel, Settings or
 /// the recording limit).
-pub fn send(app: &AppHandle, action: Action) {
+pub fn send(app: &AppHandle, command: Command) {
     if let Some(tx) = app.state::<Dictation>().actions.get() {
-        let _ = tx.send(action);
+        let _ = tx.send(command);
     }
 }
 
@@ -198,11 +227,14 @@ fn set_listener(recording_key: Option<u16>, busy: bool) {
     keys_tap::set_busy(busy);
 }
 
-pub fn on_action(app: &AppHandle, action: Action) {
-    match action {
-        Action::Start(key) => start(app, key),
-        Action::Stop => stop(app),
-        Action::Cancel => cancel(app),
+fn run(app: &AppHandle, command: Command) {
+    match command {
+        Command::Key(Action::Start(key)) => start(app, key),
+        Command::Key(Action::Stop) => stop(app),
+        Command::Key(Action::Cancel) => cancel(app),
+        Command::Retry => retry_recognition(app),
+        Command::Raw(paste) => use_raw(app, paste),
+        Command::CancelMode(id) => cancel_mode(app, &id),
     }
 }
 
@@ -211,7 +243,10 @@ fn start(app: &AppHandle, key: u16) {
     let Ok(mut phase) = dictation.phase.lock() else {
         return;
     };
-    if matches!(*phase, Phase::Recording { .. } | Phase::Processing { .. }) {
+    if matches!(
+        *phase,
+        Phase::Recording { .. } | Phase::Processing { .. } | Phase::Delivering { .. }
+    ) {
         log::info!("dictation: trigger ignored, one is already running");
         return;
     }
@@ -223,7 +258,8 @@ fn start(app: &AppHandle, key: u16) {
     let models_dir = dictation_models_dir(app);
     if !crate::models::path_of(&models_dir, mode.model).is_file() {
         log::warn!("dictation: model {:?} is not downloaded", mode.model);
-        set_listener(None, false);
+        // Busy while the error panel is up, so Esc closes it.
+        set_listener(None, true);
         *phase = Phase::Idle;
         show(
             app,
@@ -245,12 +281,12 @@ fn start(app: &AppHandle, key: u16) {
     let limit_app = app.clone();
     let mic = match Mic::start(move || {
         log::info!("dictation {id}: five-minute limit reached");
-        send(&limit_app, Action::Stop);
+        send(&limit_app, Command::Key(Action::Stop));
     }) {
         Ok(mic) => mic,
         Err(e) => {
             log::warn!("dictation {id}: {e}");
-            set_listener(None, false);
+            set_listener(None, true);
             *phase = Phase::Idle;
             let settings = matches!(e, crate::recorder::RecordError::PermissionDenied)
                 .then(|| "microphone".to_string());
@@ -311,7 +347,7 @@ fn stop(app: &AppHandle) {
         Ok(pcm) => pcm,
         Err(e) => {
             log::warn!("dictation {id}: {e}");
-            keys_tap::set_busy(false);
+            keys_tap::set_busy(true);
             show(
                 app,
                 PanelState::Error {
@@ -351,6 +387,7 @@ fn cancel(app: &AppHandle) {
             log::info!("dictation {id}: cancelled while recording");
         }
         Phase::Processing { id, .. } => log::info!("dictation {id}: cancelled"),
+        Phase::Delivering { id } => log::info!("dictation {id}: already pasting, panel closed"),
         Phase::Failed { .. } | Phase::PromptFailed { .. } | Phase::Idle => {}
     }
     set_listener(None, false);
@@ -358,7 +395,7 @@ fn cancel(app: &AppHandle) {
 }
 
 /// Cancels a running dictation of mode `mode_id` (the mode is being deleted).
-pub fn cancel_mode(app: &AppHandle, mode_id: &str) {
+fn cancel_mode(app: &AppHandle, mode_id: &str) {
     let running = app
         .state::<Dictation>()
         .phase
@@ -375,7 +412,7 @@ pub fn cancel_mode(app: &AppHandle, mode_id: &str) {
 }
 
 /// Retry recognition after it failed, with the kept audio.
-pub fn retry_recognition(app: &AppHandle) {
+fn retry_recognition(app: &AppHandle) {
     let dictation = app.state::<Dictation>();
     let Ok(mut phase) = dictation.phase.lock() else {
         return;
@@ -407,29 +444,39 @@ pub fn retry_recognition(app: &AppHandle) {
 }
 
 /// Paste raw / Copy raw after the prompt failed.
-pub fn use_raw(app: &AppHandle, paste: bool) -> Result<(), String> {
+fn use_raw(app: &AppHandle, paste: bool) {
     let dictation = app.state::<Dictation>();
     let Ok(mut phase) = dictation.phase.lock() else {
-        return Ok(());
+        return;
     };
-    let Phase::PromptFailed { raw, target, .. } = std::mem::replace(&mut *phase, Phase::Idle)
-    else {
-        return Ok(());
+    let Phase::PromptFailed { raw, target } = std::mem::replace(&mut *phase, Phase::Idle) else {
+        return;
     };
     drop(phase);
     keys_tap::set_busy(false);
-    let pasted = deliver(app, &raw, paste.then_some(target).flatten().as_ref())?;
-    if pasted || !paste {
-        show(app, PanelState::Hidden);
-    } else {
-        show(
+    match deliver(app, &raw, paste.then_some(target).flatten().as_ref()) {
+        Ok(true) => show(app, PanelState::Hidden),
+        Ok(false) if !paste => show(app, PanelState::Hidden),
+        Ok(false) => show(
             app,
             PanelState::Copied {
                 mode: String::new(),
             },
-        );
+        ),
+        Err(e) => {
+            log::error!("dictation: {e}");
+            show(
+                app,
+                PanelState::Error {
+                    mode: String::new(),
+                    message: e,
+                    retry: false,
+                    raw: false,
+                    settings: None,
+                },
+            );
+        }
     }
-    Ok(())
 }
 
 fn dictation_models_dir(app: &AppHandle) -> std::path::PathBuf {
@@ -487,19 +534,26 @@ fn process(
             log::warn!("dictation {id}: recognition failed after {asr_ms} ms: {e}");
             let empty = matches!(e, SpeechError::Empty);
             let missing = matches!(e, SpeechError::ModelMissing(_));
-            if let Ok(mut phase) = dictation.phase.lock() {
-                *phase = if empty || missing {
-                    Phase::Idle
-                } else {
-                    Phase::Failed {
-                        id,
-                        mode: mode.clone(),
-                        pcm,
-                        target,
-                    }
-                };
+            let Ok(mut phase) = dictation.phase.lock() else {
+                return;
+            };
+            // Cancelled meanwhile, or a new dictation began: leave it alone.
+            if phase.processing_id() != Some(id) {
+                return;
             }
-            keys_tap::set_busy(!(empty || missing));
+            *phase = if empty || missing {
+                Phase::Idle
+            } else {
+                Phase::Failed {
+                    id,
+                    mode: mode.clone(),
+                    pcm,
+                    target,
+                }
+            };
+            drop(phase);
+            // An error panel is up either way: Esc closes it.
+            keys_tap::set_busy(true);
             show(
                 app,
                 PanelState::Error {
@@ -533,7 +587,12 @@ fn process(
             (out, Some(started.elapsed().as_millis() as u64))
         }
     };
-    if !current(app, id) {
+    let claimed = dictation
+        .phase
+        .lock()
+        .map(|mut p| claim(&mut p, id))
+        .unwrap_or(false);
+    if !claimed {
         log::info!("dictation {id}: late prompt result dropped");
         return;
     }
@@ -590,7 +649,8 @@ fn process(
     let Ok(mut phase) = dictation.phase.lock() else {
         return;
     };
-    if phase.processing_id() != Some(id) {
+    // Esc while pasting closed the panel: nothing left to show.
+    if !matches!(*phase, Phase::Delivering { id: d } if d == id) {
         return;
     }
     match (&paste, error) {
@@ -611,7 +671,7 @@ fn process(
         (_, Some(message)) => {
             *phase = Phase::Idle;
             drop(phase);
-            keys_tap::set_busy(false);
+            keys_tap::set_busy(true);
             show(
                 app,
                 PanelState::Error {
@@ -664,22 +724,22 @@ fn run_prompt(
 
 #[tauri::command]
 pub fn cancel_dictation(app: AppHandle) {
-    send(&app, Action::Cancel);
+    send(&app, Command::Key(Action::Cancel));
 }
 
 #[tauri::command]
 pub fn retry_dictation(app: AppHandle) {
-    retry_recognition(&app);
+    send(&app, Command::Retry);
 }
 
 #[tauri::command]
-pub fn paste_raw(app: AppHandle) -> Result<(), String> {
-    use_raw(&app, true)
+pub fn paste_raw(app: AppHandle) {
+    send(&app, Command::Raw(true));
 }
 
 #[tauri::command]
-pub fn copy_raw(app: AppHandle) -> Result<(), String> {
-    use_raw(&app, false)
+pub fn copy_raw(app: AppHandle) {
+    send(&app, Command::Raw(false));
 }
 
 #[cfg(test)]
@@ -734,6 +794,20 @@ mod tests {
             mode_id: "russian".into(),
         };
         assert_ne!(next.processing_id(), Some(7));
+    }
+
+    #[test]
+    fn claim_takes_only_its_own_processing_dictation() {
+        let mut phase = Phase::Processing {
+            id: 7,
+            mode_id: "russian".into(),
+        };
+        assert!(!claim(&mut phase, 6));
+        assert!(claim(&mut phase, 7));
+        assert!(matches!(phase, Phase::Delivering { id: 7 }));
+        // Claimed once: a second claim (or a cancelled one) gets nothing.
+        assert!(!claim(&mut phase, 7));
+        assert!(!claim(&mut Phase::Idle, 7));
     }
 
     #[test]

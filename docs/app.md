@@ -96,7 +96,7 @@ What happens:
 
 **Esc** cancels at any moment (recording, recognizing, correcting); nothing is pasted, and the next dictation can start at once. While a dictation runs, Esc goes to Hutarka only, not to the app in front. The × on the panel does the same.
 
-**When something fails**, the panel stays with the message (sound: Basso):
+**When something fails**, the panel stays with the message until Esc or × (sound: Basso):
 
 - recognition failed: **Retry recognition** runs it again on the same audio, which is kept in memory until the panel closes (never written to disk);
 - the prompt failed (network, no key): **Paste raw** or **Copy raw** use the recognized text as it is;

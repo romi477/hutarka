@@ -178,7 +178,10 @@ pub fn panel_snapshot() -> PanelState {
 #[tauri::command]
 pub fn panel_settings(app: AppHandle, section: String) {
     show(&app, PanelState::Hidden);
-    crate::dictation::coordinator::send(&app, crate::dictation::trigger::Action::Cancel);
+    crate::dictation::coordinator::send(
+        &app,
+        crate::dictation::coordinator::Command::Key(crate::dictation::trigger::Action::Cancel),
+    );
     match section.as_str() {
         "microphone" => {
             let _ = std::process::Command::new("open")

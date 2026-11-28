@@ -77,6 +77,11 @@ pub fn set_recording(key: Option<u16>) {
 
 pub fn set_busy(busy: bool) {
     BUSY.store(busy, Ordering::SeqCst);
+    if let Ok(mut listener) = LISTENER.lock()
+        && let Some(l) = listener.as_mut()
+    {
+        l.detector.set_busy(busy);
+    }
 }
 
 /// Starts the listener thread. Err when the tap cannot be created (no

@@ -24,7 +24,7 @@ pub enum Action {
     Start(u16),
     /// One tap of the recording key.
     Stop,
-    /// Esc while recording.
+    /// Esc while a dictation is up (recording, processing, error panel).
     Cancel,
 }
 
@@ -32,6 +32,8 @@ pub enum Action {
 pub struct Detector {
     watched: Vec<u16>,
     recording: Option<u16>,
+    /// A dictation is up after recording: Esc cancels it.
+    busy: bool,
     /// The watched key held now: (key, pressed at, voided by another event).
     press: Option<(u16, Duration, bool)>,
     /// The last lone tap: (key, released at).
@@ -43,6 +45,7 @@ impl Detector {
         Detector {
             watched,
             recording: None,
+            busy: false,
             press: None,
             last_tap: None,
         }
@@ -61,9 +64,14 @@ impl Detector {
         self.last_tap = None;
     }
 
+    /// A dictation is processing or shows an error: Esc cancels it.
+    pub fn set_busy(&mut self, busy: bool) {
+        self.busy = busy;
+    }
+
     pub fn feed(&mut self, ev: KeyEvent, at: Duration) -> Option<Action> {
         match ev {
-            KeyEvent::Down(ESCAPE) if self.recording.is_some() => {
+            KeyEvent::Down(ESCAPE) if self.recording.is_some() || self.busy => {
                 self.press = None;
                 self.last_tap = None;
                 Some(Action::Cancel)
@@ -264,11 +272,21 @@ mod tests {
     }
 
     #[test]
-    fn escape_cancels_only_while_recording() {
+    fn escape_cancels_only_while_a_dictation_is_up() {
         let mut d = detector();
         assert!(run(&mut d, &[(Down(ESC), 0)]).is_empty());
         d.set_recording(Some(RCMD));
         assert_eq!(run(&mut d, &[(Down(ESC), 10)]), vec![Action::Cancel]);
+    }
+
+    #[test]
+    fn escape_cancels_while_busy_after_recording_stopped() {
+        let mut d = detector();
+        // Transcribing, correcting, or an error panel: not recording, busy.
+        d.set_busy(true);
+        assert_eq!(run(&mut d, &[(Down(ESC), 0)]), vec![Action::Cancel]);
+        d.set_busy(false);
+        assert!(run(&mut d, &[(Down(ESC), 10)]).is_empty());
     }
 
     #[test]

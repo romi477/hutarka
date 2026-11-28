@@ -88,6 +88,16 @@ pub static DOWNLOADS: std::sync::Mutex<Option<HashMap<SpeechModelId, u64>>> =
     std::sync::Mutex::new(None);
 
 pub const HUGGING_FACE: &str = "https://huggingface.co";
+/// A download that receives nothing for this long fails.
+pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The HTTP client for model downloads.
+pub fn download_client(read_timeout: std::time::Duration) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(read_timeout)
+        .build()
+}
 
 /// Download `entry` into `models_dir`: stream to `<file>.part`, hash while
 /// writing, check size and sha256, then rename. On any failure no file is left.
@@ -295,6 +305,31 @@ mod tests {
         .await
         .unwrap_err();
         assert!(err.contains("incomplete"), "{err}");
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn stalled_download_times_out_and_leaves_no_file() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(BODY)
+                    .set_delay(std::time::Duration::from_secs(3)),
+            )
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let entry = test_entry("00", BODY.len() as u64);
+        let client = download_client(std::time::Duration::from_millis(200)).unwrap();
+        let started = std::time::Instant::now();
+        let err = download(&client, &server.uri(), dir.path(), &entry, |_| {})
+            .await
+            .unwrap_err();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{err}"
+        );
         assert!(leftovers(dir.path()).is_empty());
     }
 

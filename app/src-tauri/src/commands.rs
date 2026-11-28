@@ -75,7 +75,10 @@ pub fn save_mode(app: AppHandle, mode: Mode) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_mode(app: AppHandle, id: String) -> Result<(), String> {
-    crate::dictation::coordinator::cancel_mode(&app, &id);
+    crate::dictation::coordinator::send(
+        &app,
+        crate::dictation::coordinator::Command::CancelMode(id.clone()),
+    );
     save_settings(&app, |s| s.delete_mode(&id))?;
     rewatch(&app);
     Ok(())
@@ -184,10 +187,8 @@ pub async fn download_model(app: AppHandle, id: SpeechModelId) -> Result<(), Str
     }
     let _ = app.emit("models:changed", ());
     let entry = models::entry(id);
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("download failed: {e}"));
+    let client =
+        models::download_client(models::READ_TIMEOUT).map_err(|e| format!("download failed: {e}"));
     let mut last = std::time::Instant::now();
     let result = match client {
         Ok(client) => {
