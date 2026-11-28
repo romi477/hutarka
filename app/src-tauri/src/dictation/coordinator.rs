@@ -191,6 +191,7 @@ pub fn send(app: &AppHandle, action: Action) {
 fn show(app: &AppHandle, state: PanelState) {
     log::info!("dictation panel: {state:?}");
     super::feedback::apply(app, &state);
+    crate::panel::show(app, state);
 }
 
 fn set_listener(recording_key: Option<u16>, busy: bool) {

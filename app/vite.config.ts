@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "path";
 
-// Two pages: the translator popup and the Settings window.
+// Pages: the translator popup, the dictation panel and the Settings window.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": resolve(__dirname, "./src") } },
@@ -11,6 +11,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: resolve(__dirname, "src/popup/index.html"),
+        panel: resolve(__dirname, "src/panel/index.html"),
         settings: resolve(__dirname, "src/settings/index.html"),
       },
     },

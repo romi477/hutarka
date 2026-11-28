@@ -9,6 +9,7 @@ mod journal;
 mod keys;
 mod lookup;
 mod models;
+mod panel;
 mod paste;
 mod pasteboard;
 mod popup;
@@ -92,6 +93,8 @@ pub fn run() {
             dictation::coordinator::retry_dictation,
             dictation::coordinator::paste_raw,
             dictation::coordinator::copy_raw,
+            panel::panel_snapshot,
+            panel::panel_settings,
             commands::delete_mode,
         ])
         .setup(|app| {
@@ -102,6 +105,7 @@ pub fn run() {
             let hotkey = settings.hotkey.clone();
             app.manage(AppState::new(settings));
             popup::create(handle)?;
+            panel::create(handle)?;
             tray::build(handle)?;
             if let Err(e) = register_hotkey(handle, &hotkey) {
                 log::error!("cannot register hotkey {hotkey}: {e}");

@@ -108,3 +108,31 @@ export const settings = {
   onSection: (cb: (section: string) => void): Promise<UnlistenFn> =>
     listen<string>("settings:section", (e) => cb(e.payload)),
 };
+
+/** What the dictation panel shows (Rust `PanelState`). */
+export type PanelState =
+  | { state: "hidden" }
+  | { state: "recording"; mode: string; started_ms: number }
+  | { state: "transcribing"; mode: string }
+  | { state: "correcting"; mode: string }
+  | { state: "pasted"; mode: string }
+  | { state: "copied"; mode: string }
+  | {
+      state: "error";
+      mode: string;
+      message: string;
+      retry: boolean;
+      raw: boolean;
+      settings: string | null;
+    };
+
+export const dictationPanel = {
+  snapshot: () => invoke<PanelState>("panel_snapshot"),
+  onState: (cb: (s: PanelState) => void): Promise<UnlistenFn> =>
+    listen<PanelState>("panel:state", (e) => cb(e.payload)),
+  cancel: () => invoke("cancel_dictation"),
+  retry: () => invoke("retry_dictation"),
+  pasteRaw: () => invoke("paste_raw"),
+  copyRaw: () => invoke("copy_raw"),
+  settings: (section: string) => invoke("panel_settings", { section }),
+};
