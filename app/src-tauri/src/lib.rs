@@ -13,6 +13,8 @@ mod models;
 mod paste;
 mod pasteboard;
 mod popup;
+#[allow(dead_code)] // wired into dictation in T8
+mod recorder;
 mod selection;
 mod session;
 mod settings;
