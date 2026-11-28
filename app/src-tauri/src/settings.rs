@@ -788,6 +788,25 @@ mod tests {
     }
 
     #[test]
+    fn shipped_mode_prompts_allow_only_the_text() {
+        let d = defaults();
+        let template = &shipped().mode_template.system;
+        for prompt in d
+            .modes
+            .iter()
+            .filter_map(|m| m.prompt.as_ref())
+            .map(|p| &p.system)
+            .chain([template])
+        {
+            assert!(
+                prompt.contains("nothing else") || prompt.contains("нічога больш"),
+                "{prompt}"
+            );
+            assert!(prompt.contains("5.5"), "numbers as spoken: {prompt}");
+        }
+    }
+
+    #[test]
     fn new_modes_start_from_the_shipped_mode_template() {
         let view = SettingsView::from(defaults());
         let file: Value = serde_json::from_str(DEFAULTS_JSON).expect("defaults");
