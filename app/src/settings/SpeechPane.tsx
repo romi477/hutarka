@@ -453,7 +453,7 @@ export function SpeechPane({
                 setAdded(m);
                 setSelected(m.id);
               }}
-              className="btn mt-1.5 h-[26px] rounded-md px-2.5 text-left text-[12px]"
+              className="btn mt-1.5 h-[26px] rounded-md px-2.5 text-[12px]"
             >
               Add mode
             </button>
