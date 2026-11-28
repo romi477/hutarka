@@ -87,17 +87,18 @@ The header holds the target language, the Explain and Pin checkboxes, the model 
 | Russian | double-tap Right ⌥ | the speech in Russian with recognition errors and punctuation fixed |
 | Belarusian | double-tap Fn | the speech in Belarusian |
 
-Keys are side-specific: Right ⌥ does not react to Left ⌥, and a key used in a combination (⌥←, ⌘C) is not a tap. Change keys, prompts and models in Settings › Speech.
+Keys are side-specific: Right ⌥ does not react to Left ⌥, and a key used in a combination (⌥←, ⌘C) or pressed while another modifier is held (Shift + Right ⌘) is not a tap. Change keys, prompts and models in Settings › Speech.
 
 What happens:
 
 1. **Recording.** A short sound (Tink); the menu bar icon turns cyan and pulses, with the recording time next to it. macOS shows its orange microphone dot. The microphone is open only while recording. A dictation stops by itself after five minutes.
 2. **Stop.** Tap the key once (sound: Pop). While the text is recognized and the prompt runs, the menu bar icon fills with cyan from the bottom, like a jar, over and over. Recognition runs on this Mac with GigaAM v3 (Russian); the model loads while you speak and is unloaded after 15 minutes without dictation.
-3. **Paste.** The final text goes on the clipboard and stays there. Hutarka presses ⌘V only if the app, the window and the field you were in when recording started are still in front; otherwise "⌘V" shows next to the menu bar icon for a moment: the text is on the clipboard, paste it yourself. Without the Accessibility permission the text is only copied.
+3. **Paste.** The final text goes on the clipboard and stays there. Hutarka presses ⌘V only if the app, the window and the field you were in when recording started are still in front (an app that does not tell macOS which window is in front counts as changed); otherwise "⌘V" shows next to the menu bar icon for a moment: the text is on the clipboard, paste it yourself. Without the Accessibility permission the text is only copied.
 
-**Esc** cancels at any moment (recording, recognizing, correcting); nothing is pasted, and the next dictation can start at once. While a dictation runs, Esc goes to Hutarka only, not to the app in front. **When something fails**, a small panel at the bottom of the screen shows the message until Esc or its × (sound: Basso). It is the only time dictation shows a window:
+**Esc** cancels at any moment (recording, recognizing, correcting); nothing is pasted, and the next dictation can start at once (a long recording being recognized stops within its current 30-second piece). While a dictation runs, Esc goes to Hutarka only, not to the app in front. **When something fails**, a small panel at the bottom of the screen shows the message until Esc or its × (sound: Basso). It is the only time dictation shows a window:
 
 - recognition failed: **Retry recognition** runs it again on the same audio, which is kept in memory until the panel closes (never written to disk);
+- the microphone was disconnected mid-recording: the recording stops and nothing is pasted; **Retry recognition** recognizes the part recorded before the disconnect;
 - the prompt failed (network, no key): **Paste raw** or **Copy raw** use the recognized text as it is;
 - the model is not downloaded, or the microphone is not allowed: a button opens the right settings.
 
@@ -105,7 +106,7 @@ What happens:
 
 - **Paste last dictation**, **Copy last dictation**: the last successful one;
 - **Recent dictations**: the last five, click copies;
-- **History…**: a window with all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with Copy and Copy raw.
+- **History…**: a window with all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with Copy and Copy raw. It shows the newest 200; **Show older** at the bottom adds the next 200, back to the first dictation.
 
 The menu also lists the modes with their keys.
 
@@ -118,7 +119,7 @@ Menu bar › Settings… (⌘,).
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language…** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
-- **Speech**: the permissions dictation needs, the speech models (Download with progress, Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it.
+- **Speech**: the permissions dictation needs, the speech models (Download with progress, Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms).
 - **Audio capture**: empty until meeting recording is built.
 
 When a new version ships different default prompts, a prompt you never edited switches to the new text by itself; an edited prompt is kept as it is. To get the new default for an edited prompt, press Reset to default on it.

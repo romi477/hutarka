@@ -230,9 +230,8 @@ pub fn delete_model(app: AppHandle, id: SpeechModelId) -> Result<(), String> {
 
 /// Dictations for the History window, newest first.
 #[tauri::command]
-pub fn history_list(limit: usize) -> Vec<crate::journal::DictationRecord> {
-    let today = chrono::Local::now().date_naive();
-    crate::journal::recent_dictations(&crate::journal::journal_root(), today, limit.min(1000))
+pub fn history_list(skip: usize, limit: usize) -> Vec<crate::journal::DictationRecord> {
+    crate::journal::recent_dictations(&crate::journal::journal_root(), skip, limit.min(1000))
 }
 
 #[tauri::command]

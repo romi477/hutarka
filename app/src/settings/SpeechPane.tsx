@@ -13,9 +13,6 @@ import {
   type SpeechPermissions,
 } from "@/lib/api";
 
-const NEW_PROMPT =
-  "The text is speech recognition output and may contain recognition errors. Fix wrong words, endings and punctuation; do not rephrase or add anything. Output only the text.";
-
 const selectStyle = { background: "var(--field)", borderColor: "var(--border)" };
 
 function mb(bytes: number): string {
@@ -133,7 +130,7 @@ function newMode(view: SettingsView): Mode {
     key,
     language: "ru",
     model: "gigaam-v3-e2e-rnnt",
-    prompt: { system: NEW_PROMPT, model: MODELS[0], effort: "low" },
+    prompt: { ...view.mode_template },
   };
 }
 
@@ -156,7 +153,7 @@ function ModeEditor({
   const [draft, setDraft] = useState<Mode>(mode);
   const [status, setStatus] = useState("");
   const [lastPrompt, setLastPrompt] = useState(
-    mode.prompt ?? { system: NEW_PROMPT, model: MODELS[0], effort: "low" as Effort },
+    mode.prompt ?? { ...view.mode_template },
   );
 
   useEffect(() => {

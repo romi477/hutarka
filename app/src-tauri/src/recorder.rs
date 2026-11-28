@@ -1,7 +1,7 @@
 //! Microphone recording for dictation: the default input device, 16 kHz mono,
 //! kept in memory. The microphone is open only while a dictation records.
 
-use handy_recorder::{AudioChunk, ErrorKind, Recorder, RecorderConfig, Sink};
+use handy_recorder::{AudioChunk, EndReason, ErrorKind, Recorder, RecorderConfig, Sink};
 
 pub const RATE: usize = 16_000;
 /// A dictation stops itself after five minutes.
@@ -56,6 +56,14 @@ impl std::fmt::Display for RecordError {
     }
 }
 
+/// What a stopped recording gives back.
+pub struct Recorded {
+    pub samples: Vec<f32>,
+    /// The microphone failed (unplugged, for example) before the stop: the
+    /// samples are only the start of what was said.
+    pub interrupted: bool,
+}
+
 /// A running recording. Dropping it discards the audio.
 pub struct Mic {
     recorder: Recorder<LimitSink>,
@@ -63,12 +71,18 @@ pub struct Mic {
 
 impl Mic {
     /// Opens the default microphone and starts recording. `on_limit` runs once
-    /// when the five-minute limit is reached, on a recorder thread; it should
-    /// hand off to whoever calls [`Mic::stop`].
-    pub fn start(on_limit: impl FnOnce() + Send + 'static) -> Result<Mic, RecordError> {
-        let recorder = Recorder::open_with_failure_handler(RecorderConfig::speech(), |error| {
-            log::warn!("microphone failed: {error}");
-        })?;
+    /// when the five-minute limit is reached, `on_failure` once when the
+    /// microphone fails mid-recording; both on a recorder thread, so they
+    /// should hand off to whoever calls [`Mic::stop`].
+    pub fn start(
+        on_limit: impl FnOnce() + Send + 'static,
+        on_failure: impl FnOnce() + Send + 'static,
+    ) -> Result<Mic, RecordError> {
+        let recorder =
+            Recorder::open_with_failure_handler(RecorderConfig::speech(), move |error| {
+                log::warn!("microphone failed: {error}");
+                on_failure();
+            })?;
         log::info!("recording from {}", recorder.info().device.name);
         let sink = LimitSink {
             samples: Vec::with_capacity(RATE * 30),
@@ -82,9 +96,10 @@ impl Mic {
     }
 
     /// Stops and returns the samples. Audio captured before a microphone
-    /// failure is still returned.
-    pub fn stop(self) -> Result<Vec<f32>, RecordError> {
+    /// failure is still returned, marked as interrupted.
+    pub fn stop(self) -> Result<Recorded, RecordError> {
         let stopped = self.recorder.stop()?;
+        let interrupted = matches!(stopped.end_reason, EndReason::RecorderFailed(_));
         if !stopped.is_complete() {
             log::warn!(
                 "recording incomplete: {:?}, {} frames dropped",
@@ -97,7 +112,10 @@ impl Mic {
         if let Err(e) = self.recorder.close() {
             log::warn!("closing the microphone failed: {e}");
         }
-        Ok(samples)
+        Ok(Recorded {
+            samples,
+            interrupted,
+        })
     }
 
     /// Stops and throws the audio away.

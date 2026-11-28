@@ -38,6 +38,18 @@ fn side_mask(key: u16) -> Option<u64> {
     })
 }
 
+/// Every side-specific modifier bit.
+const ALL_SIDES: [u16; 9] = [55, 54, 58, 61, 59, 62, 56, 60, 63];
+
+/// Is a modifier other than `key` itself held, per the event's `flags`?
+fn other_modifier_held(key: u16, flags: u64) -> bool {
+    ALL_SIDES
+        .iter()
+        .filter(|&&k| k != key)
+        .filter_map(|&k| side_mask(k))
+        .any(|bit| flags & bit != 0)
+}
+
 struct Listener {
     detector: Detector,
     started: Instant,
@@ -191,9 +203,13 @@ unsafe extern "C-unwind" fn callback(
     // SAFETY: macOS passes a valid event for the duration of the callback.
     let ev = unsafe { event.as_ref() };
     let code = CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventKeycode) as u16;
+    let flags = CGEvent::flags(Some(ev)).0;
     let key_event = match kind {
         CGEventType::FlagsChanged => match side_mask(code) {
-            Some(bit) if CGEvent::flags(Some(ev)).0 & bit != 0 => KeyEvent::Down(code),
+            Some(bit) if flags & bit != 0 && other_modifier_held(code, flags) => {
+                KeyEvent::Chord(code)
+            }
+            Some(bit) if flags & bit != 0 => KeyEvent::Down(code),
             Some(_) => KeyEvent::Up(code),
             None => KeyEvent::Other,
         },
@@ -214,4 +230,23 @@ unsafe extern "C-unwind" fn callback(
         return ptr::null_mut();
     }
     pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_held_modifier_is_seen_but_the_key_itself_is_not() {
+        let rcmd = side_mask(54).expect("right command");
+        let lshift = side_mask(56).expect("left shift");
+        assert!(!other_modifier_held(54, rcmd));
+        assert!(other_modifier_held(54, rcmd | lshift));
+        // Left ⌘ is another key than Right ⌘.
+        assert!(other_modifier_held(
+            54,
+            rcmd | side_mask(55).expect("left command")
+        ));
+        assert!(!other_modifier_held(63, CGEventFlags::MaskSecondaryFn.0));
+    }
 }

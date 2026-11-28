@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { history, type DictationRecord } from "@/lib/api";
 
-const LIMIT = 200;
+/** Dictations per page. */
+const PAGE = 200;
 
 function day(ts: string): string {
   const d = new Date(ts);
@@ -73,17 +74,34 @@ function Entry({ r }: { r: DictationRecord }) {
 
 export function History() {
   const [records, setRecords] = useState<DictationRecord[] | null>(null);
+  const [more, setMore] = useState(false);
   const [error, setError] = useState("");
+  // How many are shown, so a reload keeps the older pages already opened.
+  const shown = useRef(PAGE);
 
   const load = useCallback(() => {
+    const want = shown.current;
     history
-      .list(LIMIT)
+      .list(0, want + 1)
       .then((r) => {
-        setRecords(r);
+        setRecords(r.slice(0, want));
+        setMore(r.length > want);
         setError("");
       })
       .catch((e) => setError(String(e)));
   }, []);
+
+  const loadOlder = () => {
+    const have = records?.length ?? 0;
+    history
+      .list(have, PAGE + 1)
+      .then((r) => {
+        setRecords((prev) => [...(prev ?? []), ...r.slice(0, PAGE)]);
+        setMore(r.length > PAGE);
+        shown.current = have + Math.min(r.length, PAGE);
+      })
+      .catch((e) => setError(String(e)));
+  };
 
   useEffect(() => {
     load();
@@ -129,6 +147,13 @@ export function History() {
             ))}
           </section>
         ))}
+        {more && (
+          <div className="flex justify-center py-4">
+            <button type="button" onClick={loadOlder} className="btn h-7 rounded-md px-3 text-[12px]">
+              Show older
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -76,6 +76,8 @@ struct DefaultFile {
     /// Earlier shipped Word and Explain prompts, replaced on load when stored
     /// unedited.
     previous_prompts: PreviousPrompts,
+    /// The prompt a new mode, or a mode given a prompt, starts with.
+    mode_template: PromptSpec,
     modes: Vec<Mode>,
 }
 
@@ -97,6 +99,7 @@ struct Shipped {
     previous_templates: Vec<String>,
     previous_word: Vec<String>,
     previous_explain: Vec<String>,
+    mode_template: PromptSpec,
 }
 
 /// The embedded file is checked by the tests, so a broken one is a build bug.
@@ -128,6 +131,7 @@ fn shipped() -> &'static Shipped {
             previous_templates: f.previous_translate_templates,
             previous_word: f.previous_prompts.word,
             previous_explain: f.previous_prompts.explain,
+            mode_template: f.mode_template,
         }
     })
 }
@@ -333,6 +337,8 @@ pub struct SettingsView {
     pub targets: Vec<Target>,
     pub prompts: Prompts,
     pub modes: Vec<Mode>,
+    /// The prompt Settings › Speech starts a new mode's prompt with.
+    pub mode_template: PromptSpec,
     /// Every language a card can have, in list order.
     pub languages: Vec<Lang>,
 }
@@ -354,6 +360,7 @@ impl From<&Settings> for SettingsView {
             targets: s.targets.clone(),
             prompts: s.prompts.clone(),
             modes: s.modes.clone(),
+            mode_template: shipped().mode_template.clone(),
             languages: Lang::ALL.to_vec(),
         }
     }
@@ -778,6 +785,17 @@ mod tests {
         assert!(bad.is_empty());
         assert_eq!(s.targets[0].prompt, translate_default(Lang::En));
         assert_eq!(s.targets[1].prompt.system, "my Russian prompt");
+    }
+
+    #[test]
+    fn new_modes_start_from_the_shipped_mode_template() {
+        let view = SettingsView::from(defaults());
+        let file: Value = serde_json::from_str(DEFAULTS_JSON).expect("defaults");
+        assert_eq!(
+            serde_json::to_value(&view.mode_template).expect("value"),
+            file["mode_template"]
+        );
+        assert!(view.mode_template.system.contains("anglicisms"));
     }
 
     #[test]

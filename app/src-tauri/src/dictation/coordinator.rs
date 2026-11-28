@@ -120,10 +120,45 @@ pub enum Command {
     Raw(bool),
     /// The mode is being deleted: cancel its dictation if one runs.
     CancelMode(String),
+    /// Recording `id` reached the five-minute limit.
+    LimitReached(u64),
+    /// The microphone of recording `id` failed.
+    MicLost(u64),
+}
+
+/// What a stopped recording leads to.
+#[derive(Debug, PartialEq, Eq)]
+enum StopOutcome {
+    Process,
+    /// The microphone failed mid-phrase: an error, never a pasted result;
+    /// `retry` when some audio is there to recognize on request.
+    MicLost {
+        retry: bool,
+    },
+}
+
+fn stop_outcome(interrupted: bool, samples: usize) -> StopOutcome {
+    if interrupted {
+        StopOutcome::MicLost { retry: samples > 0 }
+    } else {
+        StopOutcome::Process
+    }
+}
+
+/// Is recording `id` the one running (`current` is its id, if any)?
+fn is_recording(current: Option<u64>, id: u64) -> bool {
+    current == Some(id)
 }
 
 impl Phase {
     /// The id a recognition or prompt result must carry to be used.
+    fn recording_id(&self) -> Option<u64> {
+        match self {
+            Phase::Recording { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
+
     fn processing_id(&self) -> Option<u64> {
         match self {
             Phase::Processing { id, .. } => Some(*id),
@@ -142,8 +177,7 @@ pub struct Dictation {
 
 impl Dictation {
     pub fn new(models_dir: std::path::PathBuf) -> Self {
-        let today = chrono::Local::now().date_naive();
-        let last = journal::recent_dictations(&journal::journal_root(), today, KEEP);
+        let last = journal::recent_dictations(&journal::journal_root(), 0, KEEP);
         Dictation {
             phase: Mutex::new(Phase::Idle),
             next_id: AtomicU64::new(1),
@@ -230,11 +264,23 @@ fn set_listener(recording_key: Option<u16>, busy: bool) {
 fn run(app: &AppHandle, command: Command) {
     match command {
         Command::Key(Action::Start(key)) => start(app, key),
-        Command::Key(Action::Stop) => stop(app),
+        Command::Key(Action::Stop) => stop(app, false),
         Command::Key(Action::Cancel) => cancel(app),
         Command::Retry => retry_recognition(app),
         Command::Raw(paste) => use_raw(app, paste),
         Command::CancelMode(id) => cancel_mode(app, &id),
+        Command::LimitReached(id) | Command::MicLost(id) => {
+            let running = app
+                .state::<Dictation>()
+                .phase
+                .lock()
+                .map(|p| p.recording_id())
+                .unwrap_or(None);
+            // A late signal of an earlier recording must not stop a new one.
+            if is_recording(running, id) {
+                stop(app, matches!(command, Command::MicLost(_)));
+            }
+        }
     }
 }
 
@@ -279,10 +325,14 @@ fn start(app: &AppHandle, key: u16) {
     let id = dictation.next_id.fetch_add(1, Ordering::SeqCst);
     let target = Target::capture();
     let limit_app = app.clone();
-    let mic = match Mic::start(move || {
-        log::info!("dictation {id}: five-minute limit reached");
-        send(&limit_app, Command::Key(Action::Stop));
-    }) {
+    let lost_app = app.clone();
+    let mic = match Mic::start(
+        move || {
+            log::info!("dictation {id}: five-minute limit reached");
+            send(&limit_app, Command::LimitReached(id));
+        },
+        move || send(&lost_app, Command::MicLost(id)),
+    ) {
         Ok(mic) => mic,
         Err(e) => {
             log::warn!("dictation {id}: {e}");
@@ -325,7 +375,8 @@ fn start(app: &AppHandle, key: u16) {
     };
 }
 
-fn stop(app: &AppHandle) {
+/// Stops the recording; `lost` when the microphone is known to have failed.
+fn stop(app: &AppHandle, lost: bool) {
     let stopped_at = Instant::now();
     let dictation = app.state::<Dictation>();
     let Ok(mut phase) = dictation.phase.lock() else {
@@ -343,8 +394,8 @@ fn stop(app: &AppHandle) {
     };
     keys_tap::set_recording(None);
     let rec_ms = started.elapsed().as_millis() as u64;
-    let pcm = match mic.stop() {
-        Ok(pcm) => pcm,
+    let recorded = match mic.stop() {
+        Ok(recorded) => recorded,
         Err(e) => {
             log::warn!("dictation {id}: {e}");
             keys_tap::set_busy(true);
@@ -361,6 +412,33 @@ fn stop(app: &AppHandle) {
             return;
         }
     };
+    let pcm = recorded.samples;
+    if let StopOutcome::MicLost { retry } = stop_outcome(lost || recorded.interrupted, pcm.len()) {
+        log::warn!("dictation {id}: microphone lost after {rec_ms} ms");
+        *phase = if retry {
+            Phase::Failed {
+                id,
+                mode: mode.clone(),
+                pcm,
+                target,
+            }
+        } else {
+            Phase::Idle
+        };
+        drop(phase);
+        keys_tap::set_busy(true);
+        show(
+            app,
+            PanelState::Error {
+                mode: mode.name.clone(),
+                message: "The microphone was disconnected; the recording stopped".into(),
+                retry,
+                raw: false,
+                settings: None,
+            },
+        );
+        return;
+    }
     *phase = Phase::Processing {
         id,
         mode_id: mode.id.clone(),
@@ -522,7 +600,9 @@ fn process(
     let engine = dictation.engine.clone();
     let model_was_loaded = engine.is_loaded(mode.model);
     let asr_started = Instant::now();
-    let recognized = engine.transcribe(mode.model, pcm.clone(), mode.language);
+    let recognized = engine.transcribe(mode.model, pcm.clone(), mode.language, &|| {
+        !current(app, id)
+    });
     let asr_ms = asr_started.elapsed().as_millis() as u64;
     if !current(app, id) {
         log::info!("dictation {id}: late recognition result dropped");
@@ -832,5 +912,23 @@ mod tests {
         assert_eq!(paste.as_deref(), Some("Привет, мир."));
         assert_eq!(text, "Привет, мир.");
         assert_eq!(error, None);
+    }
+
+    #[test]
+    fn microphone_lost_mid_recording_is_an_error_not_a_result() {
+        assert_eq!(stop_outcome(false, 16_000), StopOutcome::Process);
+        // Lost with audio: Retry recognition can use what was recorded.
+        assert_eq!(
+            stop_outcome(true, 16_000),
+            StopOutcome::MicLost { retry: true }
+        );
+        assert_eq!(stop_outcome(true, 0), StopOutcome::MicLost { retry: false });
+    }
+
+    #[test]
+    fn only_the_running_recording_reacts_to_its_limit_or_loss() {
+        assert!(is_recording(Some(7), 7));
+        assert!(!is_recording(Some(8), 7));
+        assert!(!is_recording(None, 7));
     }
 }

@@ -93,6 +93,8 @@ export interface SettingsView {
   /** Every language a card can have, in list order. */
   languages: Lang[];
   modes: Mode[];
+  /** The prompt a new mode, or a mode given a prompt, starts with. */
+  mode_template: PromptSpec;
 }
 
 export type TriggerKey =
@@ -221,7 +223,8 @@ export interface DictationRecord {
 }
 
 export const history = {
-  list: (limit: number) => invoke<DictationRecord[]>("history_list", { limit }),
+  /** Newest first: `skip` newest left out, then up to `limit`. */
+  list: (skip: number, limit: number) => invoke<DictationRecord[]>("history_list", { skip, limit }),
   copy: (text: string) => invoke("history_copy", { text }),
   onReload: (cb: () => void): Promise<UnlistenFn> => listen("history:reload", () => cb()),
 };

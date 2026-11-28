@@ -26,6 +26,8 @@ pub enum SpeechError {
     ModelMissing(SpeechModelId),
     Engine(String),
     Empty,
+    /// The caller gave up (Esc) before all pieces were recognized.
+    Cancelled,
 }
 
 impl std::fmt::Display for SpeechError {
@@ -36,6 +38,7 @@ impl std::fmt::Display for SpeechError {
             }
             SpeechError::Engine(e) => write!(f, "recognition failed: {e}"),
             SpeechError::Empty => write!(f, "no speech recognized"),
+            SpeechError::Cancelled => write!(f, "recognition cancelled"),
         }
     }
 }
@@ -44,12 +47,32 @@ pub trait SpeechEngine: Send + Sync {
     /// Starts loading `model` in the background (called when recording
     /// starts, so it is ready when recording stops).
     fn preload(&self, model: SpeechModelId);
+    /// `cancelled` is asked between pieces of long audio; true stops the
+    /// work with [`SpeechError::Cancelled`].
     fn transcribe(
         &self,
         model: SpeechModelId,
         pcm: Vec<f32>,
         language: Lang,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<String, SpeechError>;
+}
+
+/// Recognizes `pieces` one by one with `run_one`, asking `cancelled` before
+/// each, so a cancelled dictation frees the engine after the current piece.
+fn run_pieces(
+    pieces: Vec<Range<usize>>,
+    mut cancelled: impl FnMut() -> bool,
+    mut run_one: impl FnMut(Range<usize>) -> Result<String, SpeechError>,
+) -> Result<Vec<String>, SpeechError> {
+    let mut texts = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        if cancelled() {
+            return Err(SpeechError::Cancelled);
+        }
+        texts.push(run_one(piece)?);
+    }
+    Ok(texts)
 }
 
 /// transcribe-cpp in a worker process; one model loaded at a time.
@@ -143,6 +166,7 @@ impl SpeechEngine for LocalEngine {
         model: SpeechModelId,
         pcm: Vec<f32>,
         language: Lang,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<String, SpeechError> {
         let mut state = self
             .state
@@ -162,18 +186,16 @@ impl SpeechEngine for LocalEngine {
         } else {
             chunks(&pcm)
         };
-        let mut texts = Vec::with_capacity(pieces.len());
-        for piece in pieces {
-            let transcript = self
-                .supervisor
+        let texts = run_pieces(pieces, cancelled, |piece| {
+            self.supervisor
                 .transcribe(pcm[piece].to_vec(), run.clone())
+                .map(|t| t.text)
                 .map_err(|e| {
                     // A crashed worker loses the model: load again next time.
                     state.model = None;
                     SpeechError::Engine(e.to_string())
-                })?;
-            texts.push(transcript.text);
-        }
+                })
+        })?;
         state.last_used = Some(Instant::now());
         let text = join(texts);
         if text.is_empty() {
@@ -255,11 +277,41 @@ mod tests {
     }
 
     #[test]
+    fn cancel_stops_before_the_next_piece() {
+        let mut ran = 0;
+        let mut checks = 0;
+        let out = run_pieces(
+            vec![0..1, 1..2, 2..3],
+            || {
+                checks += 1;
+                checks > 1
+            },
+            |_| {
+                ran += 1;
+                Ok(String::from("кусок"))
+            },
+        );
+        assert!(matches!(out, Err(SpeechError::Cancelled)));
+        assert_eq!(ran, 1);
+    }
+
+    #[test]
+    fn uncancelled_pieces_all_run() {
+        let out = run_pieces(vec![0..1, 1..2], || false, |r| Ok(r.start.to_string()));
+        assert_eq!(out.expect("texts"), vec!["0", "1"]);
+    }
+
+    #[test]
     fn local_engine_reports_missing_model() {
         let dir = std::env::temp_dir().join(format!("hutarka-models-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let engine = LocalEngine::new(dir);
-        match engine.transcribe(SpeechModelId::GigaamV3E2eRnnt, vec![0.0; 1600], Lang::Ru) {
+        match engine.transcribe(
+            SpeechModelId::GigaamV3E2eRnnt,
+            vec![0.0; 1600],
+            Lang::Ru,
+            &|| false,
+        ) {
             Err(SpeechError::ModelMissing(SpeechModelId::GigaamV3E2eRnnt)) => {}
             other => panic!("{other:?}"),
         }
@@ -277,7 +329,7 @@ mod tests {
         let engine = LocalEngine::new(dir);
         let started = std::time::Instant::now();
         let text = engine
-            .transcribe(SpeechModelId::GigaamV3E2eRnnt, pcm, Lang::Ru)
+            .transcribe(SpeechModelId::GigaamV3E2eRnnt, pcm, Lang::Ru, &|| false)
             .expect("text");
         eprintln!("{} ms: {text}", started.elapsed().as_millis());
         assert!(!text.trim().is_empty());

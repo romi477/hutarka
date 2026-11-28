@@ -85,31 +85,45 @@ pub fn append_dictation(
     append_line(&root.join("dictations"), rec, date)
 }
 
-/// The newest `limit` dictations, newest first, from today's file back
-/// through the last 30 days. Lines that do not parse are skipped.
-pub fn recent_dictations(
-    root: &Path,
-    today: chrono::NaiveDate,
-    limit: usize,
-) -> Vec<DictationRecord> {
-    let dir = root.join("dictations");
+/// Dictations newest first, from every day file: `skip` newest left out,
+/// then up to `limit`. Lines that do not parse are skipped.
+pub fn recent_dictations(root: &Path, skip: usize, limit: usize) -> Vec<DictationRecord> {
+    let Ok(entries) = std::fs::read_dir(root.join("dictations")) else {
+        return Vec::new();
+    };
+    // Day files are named YYYY-MM-DD.jsonl: by name is by date.
+    let mut days: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "jsonl")
+                && p.file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
+        })
+        .collect();
+    days.sort_unstable_by(|a, b| b.cmp(a));
     let mut out = Vec::new();
-    for back in 0..=30 {
+    let mut skipped = 0;
+    for path in days {
         if out.len() >= limit {
             break;
         }
-        let Some(date) = today.checked_sub_days(chrono::Days::new(back)) else {
-            break;
-        };
-        let path = dir.join(format!("{}.jsonl", date.format("%Y-%m-%d")));
         let Ok(content) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let day = content
+        for record in content
             .lines()
             .rev()
-            .filter_map(|line| serde_json::from_str::<DictationRecord>(line).ok());
-        out.extend(day.take(limit - out.len()));
+            .filter_map(|line| serde_json::from_str::<DictationRecord>(line).ok())
+        {
+            if skipped < skip {
+                skipped += 1;
+            } else if out.len() < limit {
+                out.push(record);
+            } else {
+                break;
+            }
+        }
     }
     out
 }
@@ -207,7 +221,7 @@ mod tests {
         append_dictation(root.path(), &dictation("b", ok), day(26)).unwrap();
         append_dictation(root.path(), &dictation("c", ok), day(27)).unwrap();
         assert_eq!(path, root.path().join("dictations/2026-11-26.jsonl"));
-        let texts: Vec<String> = recent_dictations(root.path(), day(27), 10)
+        let texts: Vec<String> = recent_dictations(root.path(), 0, 10)
             .into_iter()
             .map(|r| r.text)
             .collect();
@@ -222,7 +236,7 @@ mod tests {
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(b"{not json\n").unwrap();
         append_dictation(root.path(), &dictation("b", ok), day(27)).unwrap();
-        let texts: Vec<String> = recent_dictations(root.path(), day(27), 10)
+        let texts: Vec<String> = recent_dictations(root.path(), 0, 10)
             .into_iter()
             .map(|r| r.text)
             .collect();
@@ -235,7 +249,7 @@ mod tests {
         for t in ["a", "b", "c"] {
             append_dictation(root.path(), &dictation(t, DictationStatus::Ok), day(27)).unwrap();
         }
-        let texts: Vec<String> = recent_dictations(root.path(), day(27), 2)
+        let texts: Vec<String> = recent_dictations(root.path(), 0, 2)
             .into_iter()
             .map(|r| r.text)
             .collect();
@@ -243,11 +257,38 @@ mod tests {
     }
 
     #[test]
-    fn recent_ignores_days_older_than_30() {
+    fn recent_reaches_days_older_than_30() {
         let root = tempfile::tempdir().unwrap();
         append_dictation(root.path(), &dictation("old", DictationStatus::Ok), day(1)).unwrap();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
-        assert!(recent_dictations(root.path(), today, 10).is_empty());
+        let older = chrono::NaiveDate::from_ymd_opt(2025, 1, 2).unwrap();
+        append_dictation(root.path(), &dictation("older", DictationStatus::Ok), older).unwrap();
+        let texts: Vec<String> = recent_dictations(root.path(), 0, 10)
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        assert_eq!(texts, ["old", "older"]);
+    }
+
+    #[test]
+    fn the_201st_dictation_is_on_the_next_page() {
+        let root = tempfile::tempdir().unwrap();
+        for i in 0..201 {
+            let date = day(1 + (i / 70) as u32);
+            append_dictation(
+                root.path(),
+                &dictation(&i.to_string(), DictationStatus::Ok),
+                date,
+            )
+            .unwrap();
+        }
+        let first = recent_dictations(root.path(), 0, 200);
+        assert_eq!(first.len(), 200);
+        assert_eq!(first[0].text, "200");
+        let next = recent_dictations(root.path(), 200, 200);
+        assert_eq!(
+            next.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["0"]
+        );
     }
 
     #[test]

@@ -55,12 +55,13 @@ unsafe impl Send for Target {}
 unsafe impl Sync for Target {}
 
 impl Target {
-    /// Same app; the same window when both are known; the same focused
+    /// Same app; the same window, which must be known at both ends; the same focused
     /// element when it was known at the start (unknown now counts as moved).
     pub fn same(&self, now: &Target) -> bool {
+        // A window unknown at either end could be any window of the app.
         let window = match (&self.window, &now.window) {
             (Some(then), Some(now)) => **then == **now,
-            _ => true,
+            _ => false,
         };
         let element = match (&self.element, &now.element) {
             (Some(then), Some(now)) => **then == **now,
@@ -185,8 +186,12 @@ mod tests {
         assert!(target(10, Some(1), None).same(&target(10, Some(1), None)));
         assert!(!target(10, Some(1), None).same(&target(11, Some(1), None)));
         assert!(!target(10, Some(1), None).same(&target(10, Some(2), None)));
-        // A window AX does not expose: the app decides.
-        assert!(target(10, None, None).same(&target(10, Some(2), None)));
+        // A window AX does not tell, at either end: not the same, so the
+        // text is only copied.
+        assert!(!target(10, None, None).same(&target(10, Some(2), None)));
+        assert!(!target(10, Some(1), None).same(&target(10, None, None)));
+        assert!(!target(10, Some(1), Some(100)).same(&target(10, None, Some(100))));
+        assert!(!target(10, None, None).same(&target(10, None, None)));
     }
 
     #[test]

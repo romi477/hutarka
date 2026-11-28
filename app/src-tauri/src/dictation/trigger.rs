@@ -12,6 +12,9 @@ const ESCAPE: u16 = 53;
 pub enum KeyEvent {
     /// A key went down (modifiers from flagsChanged, others from keyDown).
     Down(u16),
+    /// A key went down while another modifier was held (Shift with Right ⌘):
+    /// part of a combination, never a tap.
+    Chord(u16),
     /// A watched modifier went up.
     Up(u16),
     /// A mouse click, or anything else that makes a press not a lone tap.
@@ -85,7 +88,12 @@ impl Detector {
                 self.press = Some((key, at, false));
                 None
             }
-            KeyEvent::Down(_) | KeyEvent::Other => {
+            KeyEvent::Chord(key) if self.watched.contains(&key) || self.recording == Some(key) => {
+                self.void();
+                self.press = Some((key, at, true));
+                None
+            }
+            KeyEvent::Down(_) | KeyEvent::Chord(_) | KeyEvent::Other => {
                 self.void();
                 None
             }
@@ -152,7 +160,7 @@ mod tests {
         Detector::new(vec![RCMD, ROPT])
     }
 
-    use KeyEvent::{Down, Other, Up};
+    use KeyEvent::{Chord, Down, Other, Up};
 
     #[test]
     fn double_tap_starts() {
@@ -324,5 +332,33 @@ mod tests {
             ],
         );
         assert_eq!(got, vec![Action::Start(RCMD)]);
+    }
+
+    #[test]
+    fn tap_with_another_modifier_held_does_not_start() {
+        let mut d = detector();
+        // Left Shift held through both taps: macOS reports each Right ⌘
+        // press with the Shift flag still set.
+        let held = run(
+            &mut d,
+            &[
+                (Chord(RCMD), 0),
+                (Up(RCMD), 100),
+                (Chord(RCMD), 300),
+                (Up(RCMD), 380),
+            ],
+        );
+        assert!(held.is_empty());
+        // Shift released: a plain double tap starts.
+        let free = run(
+            &mut d,
+            &[
+                (Down(RCMD), 1000),
+                (Up(RCMD), 1100),
+                (Down(RCMD), 1300),
+                (Up(RCMD), 1380),
+            ],
+        );
+        assert_eq!(free, vec![Action::Start(RCMD)]);
     }
 }
