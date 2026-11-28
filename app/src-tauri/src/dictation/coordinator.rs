@@ -190,7 +190,7 @@ pub fn send(app: &AppHandle, action: Action) {
 
 fn show(app: &AppHandle, state: PanelState) {
     log::info!("dictation panel: {state:?}");
-    let _ = app;
+    super::feedback::apply(app, &state);
 }
 
 fn set_listener(recording_key: Option<u16>, busy: bool) {

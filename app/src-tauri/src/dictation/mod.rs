@@ -2,6 +2,7 @@
 //! it, the mode's prompt corrects or translates it, and the text is pasted.
 
 pub mod coordinator;
+pub mod feedback;
 pub mod keys_tap;
 pub mod mode;
 pub mod trigger;
