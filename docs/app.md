@@ -91,7 +91,7 @@ Keys are side-specific: Right ⌥ does not react to Left ⌥, and a key used in 
 What happens:
 
 1. **Recording.** A short sound (Tink); the menu bar icon turns cyan and pulses, with the recording time next to it. macOS shows its orange microphone dot. The microphone is open only while recording. A dictation stops by itself after five minutes.
-2. **Stop.** Tap the key once (sound: Pop). The menu bar icon pulses twice as fast while the text is recognized and the prompt runs. Recognition runs on this Mac with GigaAM v3 (Russian); the model loads while you speak and is unloaded after 15 minutes without dictation.
+2. **Stop.** Tap the key once (sound: Pop). While the text is recognized and the prompt runs, the menu bar icon fills with cyan from the bottom, like a jar, over and over. Recognition runs on this Mac with GigaAM v3 (Russian); the model loads while you speak and is unloaded after 15 minutes without dictation.
 3. **Paste.** The final text goes on the clipboard and stays there. Hutarka presses ⌘V only if the app, the window and the field you were in when recording started are still in front; otherwise "⌘V" shows next to the menu bar icon for a moment: the text is on the clipboard, paste it yourself. Without the Accessibility permission the text is only copied.
 
 **Esc** cancels at any moment (recording, recognizing, correcting); nothing is pasted, and the next dictation can start at once. While a dictation runs, Esc goes to Hutarka only, not to the app in front. **When something fails**, a small panel at the bottom of the screen shows the message until Esc or its × (sound: Basso). It is the only time dictation shows a window:

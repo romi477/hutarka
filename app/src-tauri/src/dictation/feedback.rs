@@ -1,9 +1,9 @@
 //! What tells the user a dictation is running without looking at a window:
 //! a system sound when recording starts, stops or fails, and the menu bar
 //! icon itself in the brand cyan: pulsing with the recording time next to it
-//! while recording, pulsing twice as fast while the text is recognized and
-//! corrected, "⌘V" for a moment when the text was only copied. A steady cyan
-//! icon is left for long meeting recordings.
+//! while recording, filling up from the bottom like a jar while the text is
+//! recognized and corrected, "⌘V" for a moment when the text was only
+//! copied. A steady cyan icon is left for long meeting recordings.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,7 +58,7 @@ pub enum Look {
     Idle,
     /// Cyan, pulsing.
     Recording,
-    /// Cyan, pulsing twice as fast.
+    /// Dim cyan filling up with bright cyan from the bottom, over and over.
     Processing,
 }
 
@@ -83,6 +83,47 @@ fn tint(rgba: &[u8], rgb: [u8; 3], alpha: f32) -> Vec<u8> {
         .collect()
 }
 
+/// `rgba` (`width` pixels wide) in `rgb`: the shape's rows from its bottom
+/// up to `level` (0.0 empty, 1.0 full) opaque, the rest dim, like a jar
+/// filling with water.
+fn fill(rgba: &[u8], width: u32, rgb: [u8; 3], level: f32) -> Vec<u8> {
+    let row = width as usize * 4;
+    let painted = |y: usize| {
+        rgba[y * row..(y + 1) * row]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] > 0)
+    };
+    let rows = rgba.len() / row.max(1);
+    let (Some(top), Some(bottom)) = (
+        (0..rows).find(|&y| painted(y)),
+        (0..rows).rfind(|&y| painted(y)),
+    ) else {
+        return rgba.to_vec();
+    };
+    let height = (bottom - top + 1) as f32;
+    // Rows at or below `cut` are filled.
+    let cut = bottom as f32 + 1.0 - level.clamp(0.0, 1.0) * height;
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .flat_map(|(i, px)| {
+            let y = (i * 4 / row) as f32;
+            let alpha = if y >= cut { 1.0 } else { DIM };
+            let a = (px[3] as f32 * alpha).round().clamp(0.0, 255.0) as u8;
+            [rgb[0], rgb[1], rgb[2], a]
+        })
+        .collect()
+}
+
+/// The fill level of frame `frame` of the filling icon.
+fn fill_level(frame: u32) -> f32 {
+    let frame = frame % (FILL_FRAMES + FILL_HOLD);
+    (frame as f32 / FILL_FRAMES as f32).min(1.0)
+}
+
 /// The text next to the menu bar icon; None shows the icon alone.
 pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
     match state {
@@ -99,13 +140,13 @@ const CYAN: [u8; 3] = [50, 173, 230];
 /// Alpha of the dim half of a pulse.
 const DIM: f32 = 0.35;
 const TICK: Duration = Duration::from_millis(250);
-/// Ticks per half of a pulse.
-fn pulse_ticks(look: Look) -> u32 {
-    match look {
-        Look::Processing => 1,
-        _ => 2,
-    }
-}
+/// The pulse changes every this many ticks.
+const PULSE_TICKS: u32 = 2;
+/// One frame of the filling icon.
+const FILL_FRAME: Duration = Duration::from_millis(80);
+/// Frames from empty to full, then frames it stays full before refilling.
+const FILL_FRAMES: u32 = 12;
+const FILL_HOLD: u32 = 4;
 const COPIED_FOR: Duration = Duration::from_millis(2500);
 
 /// The template icon's pixels, decoded once.
@@ -120,24 +161,26 @@ fn icon_pixels() -> Option<&'static (Vec<u8>, u32, u32)> {
         .as_ref()
 }
 
-fn set_look(app: &AppHandle, look: Look, bright: bool) {
+/// Shows `look` on the tray icon; `frame` picks the pulse half (even is
+/// bright) or the fill level.
+fn set_look(app: &AppHandle, look: Look, frame: u32) {
     let Some(tray) = app.tray_by_id("main") else {
         return;
     };
-    let color = match look {
-        Look::Idle => {
-            if let Ok(icon) = Image::from_bytes(crate::tray::TRAY_ICON) {
-                let _ = tray.set_icon(Some(icon));
-            }
-            let _ = tray.set_icon_as_template(true);
-            return;
+    if look == Look::Idle {
+        if let Ok(icon) = Image::from_bytes(crate::tray::TRAY_ICON) {
+            let _ = tray.set_icon(Some(icon));
         }
-        Look::Recording | Look::Processing => CYAN,
-    };
+        let _ = tray.set_icon_as_template(true);
+        return;
+    }
     let Some((rgba, width, height)) = icon_pixels() else {
         return;
     };
-    let pixels = tint(rgba, color, if bright { 1.0 } else { DIM });
+    let pixels = match look {
+        Look::Processing => fill(rgba, *width, CYAN, fill_level(frame)),
+        _ => tint(rgba, CYAN, if frame.is_multiple_of(2) { 1.0 } else { DIM }),
+    };
     let _ = tray.set_icon_as_template(false);
     let _ = tray.set_icon(Some(Image::new_owned(pixels, *width, *height)));
 }
@@ -168,23 +211,26 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
     }
     set_title(app, tray_title(state, 0));
     let shape = look(state);
-    set_look(app, shape, true);
+    set_look(app, shape, 0);
     if shape != Look::Idle {
-        // Pulse the icon; while recording, count the seconds.
+        // Animate the icon; while recording, count the seconds.
         let handle = app.clone();
         let state = state.clone();
         let started = Instant::now();
+        let (step, per_frame) = match shape {
+            Look::Processing => (FILL_FRAME, 1),
+            _ => (TICK, PULSE_TICKS),
+        };
         std::thread::spawn(move || {
             let mut ticks: u32 = 0;
             loop {
-                std::thread::sleep(TICK);
+                std::thread::sleep(step);
                 if GENERATION.load(Ordering::SeqCst) != generation {
                     break;
                 }
-                ticks += 1;
-                let half = pulse_ticks(shape);
-                if ticks.is_multiple_of(half) {
-                    set_look(&handle, shape, (ticks / half).is_multiple_of(2));
+                ticks = ticks.wrapping_add(1);
+                if ticks.is_multiple_of(per_frame) {
+                    set_look(&handle, shape, ticks / per_frame);
                 }
                 if shape == Look::Recording {
                     set_title(&handle, tray_title(&state, started.elapsed().as_secs()));
@@ -262,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn icon_pulses_while_recording_and_faster_while_processing() {
+    fn icon_pulses_while_recording_and_fills_while_processing() {
         assert_eq!(look(&recording()), Look::Recording);
         assert_eq!(look(&transcribing()), Look::Processing);
         let correcting = PanelState::Correcting {
@@ -271,7 +317,6 @@ mod tests {
         assert_eq!(look(&correcting), Look::Processing);
         assert_eq!(look(&PanelState::Hidden), Look::Idle);
         assert_eq!(look(&error()), Look::Idle);
-        assert!(pulse_ticks(Look::Processing) < pulse_ticks(Look::Recording));
     }
 
     #[test]
@@ -283,5 +328,32 @@ mod tests {
             vec![255, 59, 48, 255, 255, 59, 48, 0]
         );
         assert_eq!(tint(&rgba, [255, 59, 48], 0.4)[3], 102);
+    }
+
+    #[test]
+    fn fill_rises_from_the_bottom_of_the_shape() {
+        // 1 pixel wide, 4 rows: transparent padding, then three opaque rows.
+        let rgba = [0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+        let alphas = |level| -> Vec<u8> {
+            fill(&rgba, 1, CYAN, level)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[3])
+                .collect()
+        };
+        let dim = (255.0 * DIM).round() as u8;
+        assert_eq!(alphas(0.0), vec![0, dim, dim, dim]);
+        assert_eq!(alphas(1.0 / 3.0), vec![0, dim, dim, 255]);
+        assert_eq!(alphas(1.0), vec![0, 255, 255, 255]);
+    }
+
+    #[test]
+    fn fill_level_rises_holds_and_restarts() {
+        assert_eq!(fill_level(0), 0.0);
+        assert_eq!(fill_level(FILL_FRAMES / 2), 0.5);
+        assert_eq!(fill_level(FILL_FRAMES), 1.0);
+        assert_eq!(fill_level(FILL_FRAMES + FILL_HOLD - 1), 1.0);
+        assert_eq!(fill_level(FILL_FRAMES + FILL_HOLD), 0.0);
     }
 }
