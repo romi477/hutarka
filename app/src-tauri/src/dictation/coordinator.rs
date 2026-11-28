@@ -582,6 +582,11 @@ fn deliver(app: &AppHandle, text: &str, target: Option<&Target>) -> Result<bool,
         crate::paste::paste_text(app, text)?;
         Ok(true)
     } else {
+        if let (Some(start), Some(now)) = (target, now.as_ref())
+            && (start.window_unknown() || now.window_unknown())
+        {
+            log::warn!("dictation: the app did not report its front window; copied, not pasted");
+        }
         crate::paste::copy_text(app, text)?;
         Ok(false)
     }

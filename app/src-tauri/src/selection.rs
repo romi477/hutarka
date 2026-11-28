@@ -55,6 +55,11 @@ unsafe impl Send for Target {}
 unsafe impl Sync for Target {}
 
 impl Target {
+    /// The app did not say which window was in front (nothing pastes then).
+    pub fn window_unknown(&self) -> bool {
+        self.window.is_none()
+    }
+
     /// Same app; the same window, which must be known at both ends; the same focused
     /// element when it was known at the start (unknown now counts as moved).
     pub fn same(&self, now: &Target) -> bool {

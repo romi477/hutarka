@@ -198,6 +198,25 @@ fn set_title(app: &AppHandle, title: Option<String>) {
     }
 }
 
+/// Is the change from `previous` to `state` one the running animation goes
+/// on through (recognizing to correcting: the fill keeps rising)?
+fn continues(previous: &PanelState, state: &PanelState) -> bool {
+    look(previous) == Look::Processing && look(state) == Look::Processing
+}
+
+/// Runs `f` on the main thread if `generation` is still the newest state
+/// when it gets there. Every tray change goes through here: the main thread
+/// runs them in order, so a frame of an older state never lands after a
+/// newer state's change.
+fn draw(app: &AppHandle, generation: u64, f: impl FnOnce(&AppHandle) + Send + 'static) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if GENERATION.load(Ordering::SeqCst) == generation {
+            f(&handle);
+        }
+    });
+}
+
 /// Plays the sound for the change to `state` and updates the menu bar
 /// title; while recording, the title counts the seconds.
 pub fn apply(app: &AppHandle, state: &PanelState) {
@@ -205,13 +224,19 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
         .lock()
         .map(|mut shown| std::mem::replace(&mut *shown, state.clone()))
         .unwrap_or(PanelState::Hidden);
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     if let Some(sound) = cue(&previous, state) {
         let _ = app.run_on_main_thread(move || play(sound));
     }
-    set_title(app, tray_title(state, 0));
+    if continues(&previous, state) {
+        return;
+    }
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let shape = look(state);
-    set_look(app, shape, 0);
+    let title = tray_title(state, 0);
+    draw(app, generation, move |app| {
+        set_title(app, title);
+        set_look(app, shape, 0);
+    });
     if shape != Look::Idle {
         // Animate the icon; while recording, count the seconds.
         let handle = app.clone();
@@ -229,12 +254,17 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
                     break;
                 }
                 ticks = ticks.wrapping_add(1);
-                if ticks.is_multiple_of(per_frame) {
-                    set_look(&handle, shape, ticks / per_frame);
-                }
-                if shape == Look::Recording {
-                    set_title(&handle, tray_title(&state, started.elapsed().as_secs()));
-                }
+                let frame = ticks.is_multiple_of(per_frame).then_some(ticks / per_frame);
+                let title = (shape == Look::Recording)
+                    .then(|| tray_title(&state, started.elapsed().as_secs()));
+                draw(&handle, generation, move |app| {
+                    if let Some(frame) = frame {
+                        set_look(app, shape, frame);
+                    }
+                    if let Some(title) = title {
+                        set_title(app, title);
+                    }
+                });
             }
         });
     }
@@ -242,9 +272,7 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
         let handle = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(COPIED_FOR);
-            if GENERATION.load(Ordering::SeqCst) == generation {
-                set_title(&handle, None);
-            }
+            draw(&handle, generation, |app| set_title(app, None));
         });
     }
 }
@@ -355,5 +383,16 @@ mod tests {
         assert_eq!(fill_level(FILL_FRAMES), 1.0);
         assert_eq!(fill_level(FILL_FRAMES + FILL_HOLD - 1), 1.0);
         assert_eq!(fill_level(FILL_FRAMES + FILL_HOLD), 0.0);
+    }
+
+    #[test]
+    fn processing_animation_runs_on_from_recognizing_to_correcting() {
+        let correcting = PanelState::Correcting {
+            mode: "Russian".into(),
+        };
+        assert!(continues(&transcribing(), &correcting));
+        assert!(!continues(&recording(), &transcribing()));
+        assert!(!continues(&correcting, &PanelState::Hidden));
+        assert!(!continues(&PanelState::Hidden, &PanelState::Hidden));
     }
 }

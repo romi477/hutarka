@@ -534,12 +534,25 @@ pub fn replace_result(app: AppHandle) -> Result<(), String> {
     if !snap.from_selection {
         return Ok(());
     }
-    let same = state
+    let now = Target::capture();
+    let (same, unknown) = state
         .origin
         .lock()
         .ok()
-        .and_then(|origin| Some(origin.as_ref()?.same(&Target::capture()?)))
-        .unwrap_or(false);
+        .and_then(|origin| {
+            let (origin, now) = (origin.as_ref()?, now.as_ref()?);
+            Some((
+                origin.same(now),
+                origin.window_unknown() || now.window_unknown(),
+            ))
+        })
+        .unwrap_or((false, false));
+    if !same && unknown {
+        log::info!("replace refused: the app did not report its front window");
+        return Err(
+            "This app does not tell which window is in front. Copy the translation instead.".into(),
+        );
+    }
     if !same {
         log::info!("replace refused: the selection's app or window is no longer in front");
         return Err(

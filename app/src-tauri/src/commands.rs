@@ -228,10 +228,11 @@ pub fn delete_model(app: AppHandle, id: SpeechModelId) -> Result<(), String> {
     Ok(())
 }
 
-/// Dictations for the History window, newest first.
+/// Dictations for the History window, newest first. No cap on `limit`: a
+/// reload asks for every page the window has opened.
 #[tauri::command]
 pub fn history_list(skip: usize, limit: usize) -> Vec<crate::journal::DictationRecord> {
-    crate::journal::recent_dictations(&crate::journal::journal_root(), skip, limit.min(1000))
+    crate::journal::recent_dictations(&crate::journal::journal_root(), skip, limit)
 }
 
 #[tauri::command]
