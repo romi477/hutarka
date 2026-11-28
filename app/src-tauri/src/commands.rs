@@ -2,11 +2,12 @@
 
 use std::str::FromStr;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
-use crate::dictation::mode::Mode;
+use crate::dictation::mode::{Mode, SpeechModelId};
 use crate::lookup::{AppState, save_settings};
+use crate::models::{self, ModelInfo};
 use crate::settings::{PromptId, PromptSpec, SettingsView, default_prompt};
 use crate::translator::Lang;
 
@@ -121,5 +122,105 @@ pub fn set_hotkey(app: AppHandle, hotkey: String) -> Result<(), String> {
         restore_old();
         return Err(e);
     }
+    Ok(())
+}
+
+fn models_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("models"))
+        .map_err(|e| format!("No app data folder: {e}"))
+}
+
+fn downloads() -> std::collections::HashMap<SpeechModelId, u64> {
+    models::DOWNLOADS
+        .lock()
+        .map(|d| d.clone().unwrap_or_default())
+        .unwrap_or_default()
+}
+
+fn set_download(id: SpeechModelId, done: Option<u64>) {
+    if let Ok(mut d) = models::DOWNLOADS.lock() {
+        let map = d.get_or_insert_with(Default::default);
+        match done {
+            Some(done) => {
+                map.insert(id, done);
+            }
+            None => {
+                map.remove(&id);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn list_models(app: AppHandle) -> Result<Vec<ModelInfo>, String> {
+    Ok(models::list(&models_dir(&app)?, &downloads()))
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Progress {
+    id: SpeechModelId,
+    done: u64,
+    size: u64,
+}
+
+/// Downloads a catalog model from Hugging Face. Emits `models:progress`
+/// while it runs and `models:changed` when it starts and ends.
+#[tauri::command]
+pub async fn download_model(app: AppHandle, id: SpeechModelId) -> Result<(), String> {
+    let dir = models_dir(&app)?;
+    {
+        let mut d = models::DOWNLOADS
+            .lock()
+            .map_err(|_| "download state poisoned".to_string())?;
+        let map = d.get_or_insert_with(Default::default);
+        if map.contains_key(&id) {
+            return Err("This model is already downloading".into());
+        }
+        map.insert(id, 0);
+    }
+    let _ = app.emit("models:changed", ());
+    let entry = models::entry(id);
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("download failed: {e}"));
+    let mut last = std::time::Instant::now();
+    let result = match client {
+        Ok(client) => {
+            models::download(&client, models::HUGGING_FACE, &dir, entry, |done| {
+                set_download(id, Some(done));
+                if last.elapsed() >= std::time::Duration::from_millis(200) {
+                    last = std::time::Instant::now();
+                    let size = entry.size;
+                    let _ = app.emit("models:progress", Progress { id, done, size });
+                }
+            })
+            .await
+        }
+        Err(e) => Err(e),
+    };
+    set_download(id, None);
+    let _ = app.emit("models:changed", ());
+    match &result {
+        Ok(()) => log::info!("model {} downloaded", entry.file),
+        Err(e) => log::warn!("model {} download failed: {e}", entry.file),
+    }
+    result
+}
+
+#[tauri::command]
+pub fn delete_model(app: AppHandle, id: SpeechModelId) -> Result<(), String> {
+    if downloads().contains_key(&id) {
+        return Err("This model is downloading".into());
+    }
+    let path = models::path_of(&models_dir(&app)?, id);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Cannot delete the model: {e}")),
+    }
+    let _ = app.emit("models:changed", ());
     Ok(())
 }

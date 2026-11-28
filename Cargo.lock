@@ -1794,6 +1794,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "enigo",
+ "futures-util",
  "hutarka-llm",
  "libc",
  "log",
@@ -1803,8 +1804,10 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-nspanel",
@@ -1812,7 +1815,9 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-log",
  "tempfile",
+ "tokio",
  "transcribe-cpp",
+ "wiremock",
 ]
 
 [[package]]

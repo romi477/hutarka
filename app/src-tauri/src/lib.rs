@@ -8,7 +8,7 @@ pub mod engine_supervisor;
 mod journal;
 mod keys;
 mod lookup;
-#[allow(dead_code)] // used from T5 (download) and T8 (coordinator)
+#[allow(dead_code)] // `entry`/`path_of` callers arrive in T8 (coordinator)
 mod models;
 mod paste;
 mod pasteboard;
@@ -86,6 +86,9 @@ pub fn run() {
             commands::set_default_target,
             commands::set_hotkey,
             commands::save_mode,
+            commands::list_models,
+            commands::download_model,
+            commands::delete_model,
             commands::delete_mode,
         ])
         .setup(|app| {
