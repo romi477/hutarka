@@ -89,6 +89,18 @@ fn is_silence_guess(text: &str) -> bool {
     GUESSES.contains(&words.as_str())
 }
 
+/// A piece cut by the limit whose last words run into the next piece (no
+/// gap longer than this) is joined to it.
+const JOIN_GAP_MS: u64 = 2000;
+
+/// The text ends a sentence: `.`, `?`, `!` or `…`, closing quotes and
+/// brackets aside.
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end()
+        .trim_end_matches(['"', '\'', '»', '”', '’', ')', ']'])
+        .ends_with(['.', '?', '!', '…'])
+}
+
 #[derive(Clone, Copy)]
 struct Timing {
     hold: Duration,
@@ -120,6 +132,9 @@ struct Shared {
     /// The track of the piece being recognized.
     running: Option<Track>,
     held: Vec<Held>,
+    /// Per track: the last words of a piece cut mid-sentence by the limit,
+    /// waiting for the rest in the next piece.
+    unfinished: [Option<Seg>; 2],
     them: Vec<Seg>,
     journal: Journal,
     warned: HashSet<LiveWarning>,
@@ -194,10 +209,11 @@ impl Shared {
     }
 
     /// Recognized lines of one piece: theirs are written at once, mine are
-    /// held for the echo check.
+    /// held for the echo check. A piece cut mid-sentence keeps its last
+    /// words back to join them with the next piece's first.
     fn take_lines(&mut self, chunk: &Chunk, segments: Vec<Segment>, hold: Duration, out: &mut Out) {
         let faint = chunk.clear_ms < MIN_CLEAR_MS;
-        let segs: Vec<Seg> = segments
+        let mut segs: Vec<Seg> = segments
             .into_iter()
             .map(|s| Seg {
                 start_ms: chunk.start_ms + s.start_ms,
@@ -206,7 +222,32 @@ impl Shared {
             })
             .filter(|s| !s.text.is_empty() && !(faint && is_silence_guess(&s.text)))
             .collect();
-        match chunk.track {
+        let i = index(chunk.track);
+        if let Some(head) = self.unfinished[i].take() {
+            match segs.first_mut() {
+                Some(next) if next.start_ms <= head.end_ms + JOIN_GAP_MS => {
+                    next.text = format!("{} {}", head.text, next.text);
+                    next.start_ms = head.start_ms;
+                }
+                _ => segs.insert(0, head),
+            }
+        }
+        if chunk.cut && segs.last().is_some_and(|s| !ends_sentence(&s.text)) {
+            self.unfinished[i] = segs.pop();
+        }
+        self.route(chunk.track, segs, hold, out);
+    }
+
+    /// Words kept back for `track` go out as they are: the rest is not
+    /// coming (its piece failed, or the meeting ends).
+    fn flush_unfinished(&mut self, track: Track, hold: Duration, out: &mut Out) {
+        if let Some(head) = self.unfinished[index(track)].take() {
+            self.route(track, vec![head], hold, out);
+        }
+    }
+
+    fn route(&mut self, track: Track, segs: Vec<Seg>, hold: Duration, out: &mut Out) {
+        match track {
             Track::Them => {
                 for seg in &segs {
                     self.write(Track::Them, seg, false, out);
@@ -312,6 +353,7 @@ impl Live {
                 waiting: [VecDeque::new(), VecDeque::new()],
                 running: None,
                 held: Vec::new(),
+                unfinished: [None, None],
                 them: Vec::new(),
                 journal: Journal::open(dir)?,
                 warned: HashSet::new(),
@@ -429,6 +471,11 @@ impl Worker {
             }
             let Some(chunk) = s.next_chunk() else {
                 let closing = s.closing;
+                if closing {
+                    for track in [Track::Them, Track::Me] {
+                        s.flush_unfinished(track, Duration::ZERO, &mut out);
+                    }
+                }
                 s.release(closing, &self.timing, &mut out);
                 if !closing {
                     let wait = if s.held.is_empty() {
@@ -466,6 +513,7 @@ impl Worker {
                         chunk.start_ms
                     );
                     s.warn(LiveWarning::RecognitionFailed, &mut out);
+                    s.flush_unfinished(chunk.track, self.timing.hold, &mut out);
                 }
             }
             s.release(false, &self.timing, &mut out);
@@ -596,6 +644,69 @@ mod tests {
             assert!(Instant::now() < until, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn unfinished_piece_cut_by_the_limit_joins_the_next() {
+        let r = run(
+            Fake {
+                text: Some("and then"),
+                ..Fake::new()
+            },
+            quick(),
+        );
+        say(&r.live, Track::Them, 0, 1000, 20_000);
+        say(&r.live, Track::Me, 0, 2000, 20_000);
+        r.live.finish(Duration::from_secs(5));
+        let lines = read_lines(r.dir.path()).unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for l in &lines {
+            assert_eq!(l.text, "and then and then");
+        }
+        let them = lines.iter().find(|l| l.track == Track::Them).unwrap();
+        assert_eq!(them.start_ms, 1000);
+        assert!(them.end_ms >= 20_000);
+    }
+
+    #[test]
+    fn finished_sentence_at_the_limit_stays_its_own_line() {
+        let r = run(
+            Fake {
+                text: Some("That is all."),
+                ..Fake::new()
+            },
+            quick(),
+        );
+        say(&r.live, Track::Them, 0, 1000, 20_000);
+        r.live.finish(Duration::from_secs(5));
+        let lines = read_lines(r.dir.path()).unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    #[test]
+    fn unfinished_piece_is_written_when_the_next_fails() {
+        let r = run(
+            Fake {
+                text: Some("and then"),
+                fail: Some(2),
+                ..Fake::new()
+            },
+            quick(),
+        );
+        say(&r.live, Track::Them, 0, 1000, 20_000);
+        r.live.finish(Duration::from_secs(5));
+        let lines = read_lines(r.dir.path()).unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0].text, "and then");
+    }
+
+    #[test]
+    fn sentence_end_is_read_past_quotes() {
+        assert!(ends_sentence("Он сказал: «Хватит.»"));
+        assert!(ends_sentence("Really?"));
+        assert!(ends_sentence("Wait…"));
+        assert!(!ends_sentence("just to test it via"));
+        assert!(!ends_sentence("пауза, стоп и"));
     }
 
     #[test]

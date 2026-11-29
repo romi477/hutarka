@@ -20,6 +20,9 @@ pub struct Chunk {
     /// How much of it is clearly speech (well over the track's noise
     /// floor): under 300 ms is a faint sound, not someone talking.
     pub clear_ms: u64,
+    /// Ended by the 15 s limit, not a pause: the speech goes on in the next
+    /// piece of the track, maybe mid-sentence.
+    pub cut: bool,
 }
 
 const RATE: usize = 16_000;
@@ -102,7 +105,7 @@ fn rms_of(xs: &[f32]) -> f32 {
 }
 
 /// A piece out of `wins`, unless it is too little speech to read.
-fn emit(track: Track, start_ms: u64, wins: &[Win], out: &mut Vec<Chunk>) {
+fn emit(track: Track, start_ms: u64, wins: &[Win], cut: bool, out: &mut Vec<Chunk>) {
     if wins.iter().filter(|w| w.voiced).count() < MIN_VOICED_WINS {
         return;
     }
@@ -114,6 +117,7 @@ fn emit(track: Track, start_ms: u64, wins: &[Win], out: &mut Vec<Chunk>) {
             .flat_map(|w| w.samples.iter().copied())
             .collect(),
         clear_ms: wins.iter().filter(|w| w.clear).count() as u64 * 100,
+        cut,
     });
 }
 
@@ -127,7 +131,7 @@ fn close(track: Track, st: &mut State, out: &mut Vec<Chunk>) {
         end -= 1;
     }
     let keep = open.wins.len().min(end + KEEP_SILENCE_WINS);
-    emit(track, open.start_ms, &open.wins[..keep], out);
+    emit(track, open.start_ms, &open.wins[..keep], false, out);
 }
 
 /// How loud speech may be (voiced) and clearly is (clear) on this track,
@@ -182,7 +186,7 @@ fn add_window(track: Track, st: &mut State, w: Win, out: &mut Vec<Chunk>) {
         if open.wins.is_empty() {
             st.open = None;
         }
-        emit(track, head_start, &head, out);
+        emit(track, head_start, &head, true, out);
     }
 }
 
@@ -294,6 +298,8 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(len_ms(&got[0]) <= 15_000);
         assert_eq!(got[1].start_ms, got[0].start_ms + len_ms(&got[0]));
+        assert!(got[0].cut, "ended by the limit, speech goes on");
+        assert!(!got[1].cut, "ended by a pause");
     }
 
     #[test]
