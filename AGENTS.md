@@ -4,7 +4,7 @@ Guidance for AI coding assistants working in this repository. See `README.md` fo
 
 ## Status
 
-Step 01 done: the `hutarka` CLI and the `hutarka-llm` crate (`crates/`). Step 02 done: the app (`app/`) with the selection translator: menu bar icon, popup, Settings (General with hotkey and key, Translation with target languages and prompts, empty Audio capture), lookup journal. Step 04 done: dictation (`app/src-tauri/src/dictation/`): double-tap key listener, GigaAM via the transcribe-cpp worker, mode prompts, paste with a target check, status panel, tray recent dictations, History window, Settings › Speech. No meetings yet.
+Step 01 done: the `hutarka` CLI and the `hutarka-llm` crate (`crates/`). Step 02 done: the app (`app/`) with the selection translator: menu bar icon, popup, Settings (General with hotkey and key, Translation with target languages and prompts, empty Audio capture), lookup journal. Step 04 done: dictation (`app/src-tauri/src/dictation/`): double-tap key listener, GigaAM via the transcribe-cpp worker, mode prompts, paste with a target check, status panel, tray recent dictations, History window, Settings › Speech. Step 05a done: `crates/hutarka-speech` (the transcribe-cpp worker, local engine, model catalog, audio file decoding, timed segments) shared by dictation and `hutarka transcribe <file|meeting folder>`; Parakeet Ultra is the English model (about 190x real time on this Mac, Whisper Turbo 72x). No meeting recording yet.
 
 ```bash
 cargo test --workspace
@@ -63,6 +63,8 @@ Handy's catalog (`src-tauri/src/catalog/catalog.json`) carries benchmark word er
 | GigaAM v3 E2E-CTC | 5.53 | — | — | — | 35x |
 | Parakeet Ultra | 5.63 | — | 6.16 | 4.26 | 23x |
 | Whisper Large v3 Turbo | 5.93 | 50.65 | 5.81 | 4.38 | 3x |
+
+Measured in step 05a on three hour-long English interviews (M5 Pro): Parakeet Ultra about 190x real time, Whisper Large v3 Turbo 72x; Parakeet at least as complete, weaker on names. Parakeet Ultra is the English default.
 
 Conclusions to verify on the author's own voice:
 
