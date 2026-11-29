@@ -12,12 +12,13 @@ This folder documents what exists and works today. Plans and design notes are no
 | `hutarka transcribe`: speech in an audio file or a meeting folder to timed text, locally | available | [cli.md](cli.md#transcribe) |
 | Hutarka app: selection translator (menu bar, popup, editable prompts) | available | [app.md](app.md) |
 | Hutarka app: dictation (double-tap a key, local speech recognition, prompt, paste; history) | available | [app.md](app.md#dictation) |
-| Hutarka app: meeting capture | not built yet | — |
+| Hutarka app: meeting recording (audio only: microphone and system sound to two files, menu bar) | available | [app.md](app.md#meeting-recording) |
 
 ## Requirements
 
 - macOS on Apple Silicon.
 - Rust toolchain (stable) to build from source: [rustup.rs](https://rustup.rs).
+- Command Line Tools (`xcode-select --install`), for `swiftc`: the meeting recorder is built from Swift.
 - CMake, to build the speech recognition engine (transcribe-cpp) for both the app and the CLI (`brew install cmake`).
 - Node.js, to build the app's UI (`brew install node`).
 - An Anthropic API key, for anything that calls an LLM (translation, dictation prompts, `hutarka --prompt`/`--to`). `hutarka transcribe` needs no key.

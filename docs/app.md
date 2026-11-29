@@ -1,11 +1,10 @@
 # Hutarka app
 
-A menu bar app with two features:
+A menu bar app with three features:
 
 - the **selection translator**: select text in any app, press the hotkey, and a small popup near the mouse shows the translation, streamed as it arrives;
-- **dictation**: double-tap a key, speak, tap it again, and the text is recognized on this Mac, corrected or translated by the mode's prompt, and pasted where the cursor is.
-
-Meeting capture is not built yet.
+- **dictation**: double-tap a key, speak, tap it again, and the text is recognized on this Mac, corrected or translated by the mode's prompt, and pasted where the cursor is;
+- **meeting recording**: Record meeting in the menu bar writes your microphone and the computer's sound to two audio files, to transcribe later with `hutarka transcribe`.
 
 ## Install
 
@@ -110,6 +109,37 @@ What happens:
 
 The menu also lists the modes with their keys.
 
+## Meeting recording
+
+Audio only: nothing is recognized while a meeting records, and nothing joins or announces itself in the call. Recording is always started and stopped by hand.
+
+In the menu bar menu, at the top:
+
+- **Record meeting** starts. While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment).
+- The menu bar icon is steady cyan while recording, dim cyan while paused. A dictation during a meeting works as usual (its pulse shows over the cyan); its words are in `me.m4a` too.
+- **Recent meetings**: the last five meeting folders; click opens one in Finder. **Open meetings folder** opens `~/Hutarka/meetings`.
+- A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`.
+
+Each recording is one folder, named by its start time:
+
+```
+~/Hutarka/meetings/2026-11-29_1614/
+  me.m4a     your microphone (the Mac's default input)
+  them.m4a   the computer's sound: everyone else in the call
+```
+
+Both files are on meeting time: a pause, or a moment when a device was switching, is silence in the file, so a line at 12:34 in one file and 12:34 in the other happened together. The audio is compressed for speech (about 7 MB per hour per file). Rename a folder freely; it stays in Recent meetings while its name starts with the date and time.
+
+Transcribe a meeting from a terminal (see [cli.md](cli.md#transcribe)):
+
+```bash
+hutarka transcribe ~/Hutarka/meetings/2026-11-29_1614 > transcript.md
+```
+
+**Permissions.** The first recording asks for **System Audio Recording** (System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only). Without it `them.m4a` stays silent and the menu says so. The microphone permission is the one dictation already uses.
+
+**If something breaks mid-call.** The recorder runs as a separate process. If it stops by itself, Hutarka starts it again within a second and the recording goes on in part files (`me.1.m4a`, …), joined into one `me.m4a` and one `them.m4a` on Stop; a few seconds around the restart are lost. After five restarts in one meeting it gives up and says "The recorder kept stopping". Quitting Hutarka while recording finishes the files first (at most 15 s). If Hutarka itself was killed, the parts are joined the next time it starts; what was recorded up to the last 5 seconds is kept.
+
 ## Settings
 
 Menu bar › Settings… (⌘,).
@@ -120,7 +150,7 @@ Menu bar › Settings… (⌘,).
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
 - **Speech**: the permissions dictation needs, the speech models (GigaAM v3 for Russian, 274 MB; Whisper Large v3 Turbo, 886 MB; Parakeet Ultra for English and 24 more European languages, 740 MB; each with Download with progress and Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms). Every shipped mode prompt keeps a word said twice in a row (a slip, or a garbled word and its clear repeat) only once, unless it was repeated for emphasis.
-- **Audio capture**: empty until meeting recording is built.
+- **Audio capture**: meeting recording: its state with Record meeting / Stop, the meetings folder (Open), and the System audio and Microphone permissions, with a button to System Settings when one is not allowed. System audio reads "Not checked yet" until a recording has run a few seconds.
 
 When a new version ships different default prompts, a prompt you never edited switches to the new text by itself; an edited prompt is kept as it is. To get the new default for an edited prompt, press Reset to default on it.
 
@@ -132,6 +162,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 |---|---|
 | Lookups (one JSON line per finished answer: time, target language `to`, mode, text, result, model, ms) | `~/Hutarka/lookups/YYYY-MM-DD.jsonl` |
 | Dictations (one JSON line each: time, status, mode, language, raw and final text, models, recording/recognition/prompt ms, stop-to-paste ms) | `~/Hutarka/dictations/YYYY-MM-DD.jsonl` |
+| Meetings (one folder each: `me.m4a`, `them.m4a`) | `~/Hutarka/meetings/YYYY-MM-DD_HHMM/` |
 | Speech models | `~/Library/Application Support/dev.hutarka.app/models/` |
 | Settings and API key | `~/Library/Application Support/dev.hutarka.app/settings.json` |
 | Log (never contains the key or the selected text) | `~/Library/Logs/dev.hutarka.app/Hutarka.log` |
@@ -149,6 +180,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - **Fn does nothing or opens the emoji picker.** System Settings › Keyboard › "Press 🌐 key to": Do Nothing.
 - **Another dictation app reacts to the same key.** Give the mode another key in Settings › Speech.
 - **The popup opens empty although text is selected (browser, Electron app).** These often hide the selection from Accessibility; Hutarka then copies it with ⌘C. Make sure the text is really selected and the window is focused, or paste the text into the field.
+- **`them.m4a` is silent.** Settings › Audio capture › System audio. If it shows allowed but the file is still silent after a rebuild: `tccutil reset AudioCapture dev.hutarka.app`, record again and allow.
 - **Something else fails.** Look at the log file above.
 
 ## Known limits
@@ -156,3 +188,5 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - The translator hotkey is a key combination; double-tap triggers are for dictation only.
 - Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo or Parakeet Ultra can be downloaded and chosen per mode for other languages.
 - Only Anthropic models.
+- Meetings record from the Mac's default input; there is no microphone picker. Change the input in System Settings › Sound (switching mid-call is followed).
+- Meetings are not transcribed in the app and do not appear in History; use `hutarka transcribe`.
