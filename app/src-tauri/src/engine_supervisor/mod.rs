@@ -22,6 +22,9 @@
 //! - `protocol`: the framed request/response protocol between the two.
 //! - `supervisor`: the parent side ([`EngineSupervisor`]).
 //! - `worker`: the child process.
+//!
+//! Copied from Handy (MIT), `src-tauri/src/engine_supervisor/mod.rs`:
+//! https://github.com/cjpais/Handy/blob/939c9573a346/src-tauri/src/engine_supervisor/mod.rs
 
 mod protocol;
 mod supervisor;

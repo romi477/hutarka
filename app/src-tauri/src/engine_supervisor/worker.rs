@@ -4,6 +4,9 @@
 //!
 //! A dedicated thread reads stdin so the parent's writes never block, and
 //! the worker exits the moment the parent goes away, even if hung.
+//!
+//! Copied from Handy (MIT), `src-tauri/src/engine_supervisor/worker.rs`:
+//! https://github.com/cjpais/Handy/blob/939c9573a346/src-tauri/src/engine_supervisor/worker.rs
 
 use super::protocol::{
     DeviceInfo, DeviceSelector, LoadedInfo, Request, Response, read_message, write_message,

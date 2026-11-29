@@ -237,4 +237,5 @@ Tracked in `README.md` ("Open questions"). The latency question (dictation must 
 
 - Rust: `cargo fmt` and `cargo clippy` clean; explicit error handling, no `unwrap` outside tests. One exception: `expect` on parsing a file embedded with `include_str!` (such as `resources/default-settings.json`) when a test parses the same file; a broken embedded file is a build bug, not a runtime error.
 - Prefer deleting unused Handy code over feature-flagging it.
+- Code copied from Handy or Yogurt says so at the top of the file (or above the copied item): project, license, original path and a GitHub link pinned to the commit it was taken from. A file that only follows a pattern names the upstream file it follows.
 - Commit messages in English.

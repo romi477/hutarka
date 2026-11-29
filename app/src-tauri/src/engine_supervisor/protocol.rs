@@ -5,6 +5,9 @@
 //! (lengths little-endian, PCM as little-endian f32). JSON (not bincode) is
 //! deliberate: transcribe-cpp's serde impls round-trip NaN confidences through
 //! `null`, which only works with a self-describing format.
+//!
+//! Copied from Handy (MIT), `src-tauri/src/engine_supervisor/protocol.rs`:
+//! https://github.com/cjpais/Handy/blob/939c9573a346/src-tauri/src/engine_supervisor/protocol.rs
 
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};

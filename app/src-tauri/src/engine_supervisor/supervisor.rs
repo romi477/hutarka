@@ -13,6 +13,9 @@
 //! registers a GPU backend. One rule decides: the spec it loads asks for
 //! [`Backend::Cpu`] (the user's choice, or a fallback after a GPU failure),
 //! or the host must not use the GPU at all.
+//!
+//! Copied from Handy (MIT), `src-tauri/src/engine_supervisor/supervisor.rs`:
+//! https://github.com/cjpais/Handy/blob/939c9573a346/src-tauri/src/engine_supervisor/supervisor.rs
 
 use super::protocol::{
     DeviceInfo, DeviceSelector, LoadedInfo, Request, Response, encode_message, read_message,
