@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>dev.hutarka.audio-helper</string>
+  <key>CFBundleName</key><string>Hutarka</string>
+  <key>NSMicrophoneUsageDescription</key><string>Hutarka records your voice in meetings you record. Nothing leaves your Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Hutarka records the sound of calls you record, so it can transcribe what others say. Nothing leaves your Mac.</string>
+</dict></plist>

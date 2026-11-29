@@ -26,6 +26,7 @@
       "hardenedRuntime": true,
       "signingIdentity": "Hutarka Local",
       "entitlements": "Entitlements.plist"
-    }
+    },
+    "externalBin": ["binaries/yogurt-audio"]
   }
 }

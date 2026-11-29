@@ -36,6 +36,9 @@ build() {
     [ -d node_modules ] || npm install
     npx tauri build --bundles app
     codesign --verify --strict "$BUNDLE" || die "the built app's signature does not verify"
+    # The meeting recorder needs the mic entitlement, or macOS gives it silence.
+    codesign -d --entitlements - "$BUNDLE/Contents/MacOS/yogurt-audio" 2>/dev/null | grep -q device.audio-input \
+        || die "the bundled yogurt-audio is not signed with the microphone entitlement"
 }
 
 # Refuse to delete anything that is not our own bundle: the identifier proves
