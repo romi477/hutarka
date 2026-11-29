@@ -30,6 +30,10 @@ pub fn meetings_root() -> PathBuf {
 }
 
 pub fn is_recording(app: &AppHandle) -> bool {
+    state(app) != State::Idle
+}
+
+pub fn state(app: &AppHandle) -> State {
     app.try_state::<Meetings>()
-        .is_some_and(|m| m.status().state != State::Idle)
+        .map_or(State::Idle, |m| m.status().state)
 }

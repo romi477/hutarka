@@ -138,18 +138,24 @@ pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
 
 const CYAN: [u8; 3] = [50, 173, 230];
 /// The icon when no dictation is showing: steady cyan (the brand color;
-/// a dictation pulses it) while a meeting records, otherwise the template
-/// icon.
+/// a dictation pulses it) while a meeting records, dim cyan while it is
+/// paused, otherwise the template icon.
 pub fn show_rest_icon(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main") else {
         return;
     };
-    if crate::meeting::is_recording(app)
+    let meeting = crate::meeting::state(app);
+    if meeting != crate::meeting::State::Idle
         && let Some((rgba, width, height)) = icon_pixels()
     {
+        let alpha = if meeting == crate::meeting::State::Paused {
+            DIM
+        } else {
+            1.0
+        };
         let _ = tray.set_icon_as_template(false);
         let _ = tray.set_icon(Some(Image::new_owned(
-            tint(rgba, CYAN, 1.0),
+            tint(rgba, CYAN, alpha),
             *width,
             *height,
         )));
