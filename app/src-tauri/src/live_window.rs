@@ -187,7 +187,7 @@ fn show(app: &AppHandle) {
                 .map(meeting::name::label)
                 .unwrap_or_else(|| "Meeting".into()),
         )
-        .inner_size(400.0, 520.0)
+        .inner_size(480.0, 520.0)
         .min_inner_size(300.0, 240.0)
         .build();
     match built {

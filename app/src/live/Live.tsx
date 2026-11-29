@@ -409,74 +409,6 @@ export function Live() {
             </button>
           </>
         )}
-        {liveNow && (
-          <>
-            {liveNow && status.mode === "live" && cut != null && (
-              <label
-                className="flex items-center gap-1.5 text-[12px]"
-                title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
-              >
-                Text every
-                <select
-                  value={cut}
-                  onChange={(e) => chooseCut(Number(e.target.value))}
-                  className="h-6 rounded-md border px-1.5 text-[12px]"
-                  style={{
-                    background: "var(--field)",
-                    borderColor: "var(--border)",
-                  }}
-                >
-                  {(CUTS.includes(cut)
-                    ? CUTS
-                    : [...CUTS, cut].sort((a, b) => a - b)
-                  ).map((c) => (
-                    <option key={c} value={c}>
-                      {c} s
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {chosen &&
-              status?.folder &&
-              (!liveNow || status.mode === "live") &&
-              !busy && (
-                <label
-                  className="flex items-center gap-1.5 text-[12px]"
-                  title="Speech recognition model for both tracks"
-                >
-                  {liveNow ? "Language" : "Model"}
-                  <select
-                    value={chosen}
-                    onChange={(e) => {
-                      const next = e.target.value as MeetingLanguage;
-                      if (liveNow) chooseLanguage(next);
-                      else
-                        setRunChoice({ folder: status.folder, language: next });
-                    }}
-                    className="h-6 rounded-md border px-1.5 text-[12px]"
-                    style={{
-                      background: "var(--field)",
-                      borderColor: "var(--border)",
-                    }}
-                  >
-                    {LANGUAGES.map((l) => (
-                      <option
-                        key={l.value}
-                        value={l.value}
-                        disabled={!ready(l.model)}
-                      >
-                        {l.label}
-                        {models.length > 0 && !ready(l.model)
-                          ? " (model not downloaded)"
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-          </>
-        )}
         <div className="flex-1" />
         {status?.folder && (
           <button
@@ -513,48 +445,69 @@ export function Live() {
             ))}
           </div>
         )}
-        {!liveNow && (
-          <>
-            {chosen &&
-              status?.folder &&
-              (!liveNow || status.mode === "live") &&
-              !busy && (
-                <label
-                  className="flex items-center gap-1.5 text-[12px]"
-                  title="Speech recognition model for both tracks"
-                >
-                  {liveNow ? "Language" : "Model"}
-                  <select
-                    value={chosen}
-                    onChange={(e) => {
-                      const next = e.target.value as MeetingLanguage;
-                      if (liveNow) chooseLanguage(next);
-                      else
-                        setRunChoice({ folder: status.folder, language: next });
-                    }}
-                    className="h-6 rounded-md border px-1.5 text-[12px]"
-                    style={{
-                      background: "var(--field)",
-                      borderColor: "var(--border)",
-                    }}
-                  >
-                    {LANGUAGES.map((l) => (
-                      <option
-                        key={l.value}
-                        value={l.value}
-                        disabled={!ready(l.model)}
-                      >
-                        {l.label}
-                        {models.length > 0 && !ready(l.model)
-                          ? " (model not downloaded)"
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-          </>
+        {liveNow && status.mode === "live" && cut != null && (
+          <label
+            className="flex items-center gap-1.5 text-[12px]"
+            title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
+          >
+            Text every
+            <select
+              value={cut}
+              onChange={(e) => chooseCut(Number(e.target.value))}
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{
+                background: "var(--field)",
+                borderColor: "var(--border)",
+              }}
+            >
+              {(CUTS.includes(cut)
+                ? CUTS
+                : [...CUTS, cut].sort((a, b) => a - b)
+              ).map((c) => (
+                <option key={c} value={c}>
+                  {c} s
+                </option>
+              ))}
+            </select>
+          </label>
         )}
+        {chosen &&
+          status?.folder &&
+          (!liveNow || status.mode === "live") &&
+          !busy && (
+            <label
+              className="flex items-center gap-1.5 text-[12px]"
+              title="Speech recognition model for both tracks"
+            >
+              {liveNow ? "Language" : "Model"}
+              <select
+                value={chosen}
+                onChange={(e) => {
+                  const next = e.target.value as MeetingLanguage;
+                  if (liveNow) chooseLanguage(next);
+                  else setRunChoice({ folder: status.folder, language: next });
+                }}
+                className="h-6 rounded-md border px-1.5 text-[12px]"
+                style={{
+                  background: "var(--field)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                {LANGUAGES.map((l) => (
+                  <option
+                    key={l.value}
+                    value={l.value}
+                    disabled={!ready(l.model)}
+                  >
+                    {l.label}
+                    {models.length > 0 && !ready(l.model)
+                      ? " (model not downloaded)"
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         {!liveNow &&
           status?.folder &&
           (busy ? (
