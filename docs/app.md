@@ -4,7 +4,7 @@ A menu bar app with three features:
 
 - the **selection translator**: select text in any app, press the hotkey, and a small popup near the mouse shows the translation, streamed as it arrives;
 - **dictation**: double-tap a key, speak, tap it again, and the text is recognized on this Mac, corrected or translated by the mode's prompt, and pasted where the cursor is;
-- **meeting recording**: Record meeting in the menu bar writes your microphone and the computer's sound to two audio files, to transcribe later with `hutarka transcribe`.
+- **meeting recording**: Record meeting in the menu bar writes your microphone and the computer's sound to two audio files, to transcribe later with `hutarka transcribe`; with **Live transcript** the speech is also written to a text file as it is said and shown in a Live window.
 
 ## Install
 
@@ -111,11 +111,11 @@ The menu also lists the modes with their keys.
 
 ## Meeting recording
 
-Audio only: nothing is recognized while a meeting records, and nothing joins or announces itself in the call. Recording is always started and stopped by hand.
+Nothing joins or announces itself in the call. Recording is always started and stopped by hand.
 
 In the menu bar menu, at the top:
 
-- **Record meeting** starts. While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment).
+- **Record meeting** › **Audio only** records the two audio files; nothing is recognized during the call. **Record meeting** › **Live transcript** records the same files and also writes what is said to `live.jsonl` as it is said, and opens the [Live window](#live-transcript). While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment; with a live transcript, until its last lines are written). A live recording also has **Show live transcript**.
 - The menu bar icon is steady cyan while recording, dim cyan while paused. A dictation during a meeting works as usual (its pulse shows over the cyan); its words are in `me.m4a` too.
 - `me.m4a` is recorded from the microphone chosen in **Microphone** (see [Microphone](#microphone)); choosing another during a recording switches at once.
 - **Recent meetings**: the last five meeting folders; click opens one in Finder. **Open meetings folder** opens `~/Hutarka/meetings`.
@@ -125,8 +125,9 @@ Each recording is one folder, named by its start time:
 
 ```
 ~/Hutarka/meetings/2026-11-29_1614/
-  me.m4a     your microphone (the one chosen in Microphone)
-  them.m4a   the computer's sound: everyone else in the call
+  me.m4a       your microphone (the one chosen in Microphone)
+  them.m4a     the computer's sound: everyone else in the call
+  live.jsonl   live transcript (Live transcript recordings with speech)
 ```
 
 Both files are on meeting time: a pause (also one that runs until Stop), or a moment when a device was switching, is silence in the file, so a line at 12:34 in one file and 12:34 in the other happened together. The audio is compressed for speech (about 7 MB per hour per file). Rename a folder freely; it stays in Recent meetings while its name starts with the date and time.
@@ -140,6 +141,29 @@ hutarka transcribe ~/Hutarka/meetings/2026-11-29_1614 > transcript.md
 **Permissions.** The first recording asks for **System Audio Recording** (System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only). Without it `them.m4a` stays silent and the menu says so. The microphone permission is the one dictation already uses.
 
 **If something breaks mid-call.** The recorder runs as a separate process. If it stops by itself, Hutarka starts it again within a second and the recording goes on in part files (`me.1.m4a`, …), joined into one `me.m4a` and one `them.m4a` on Stop; a few seconds around the restart are lost. After five restarts in one meeting it gives up and says "The recorder kept stopping". Quitting Hutarka while recording, or right after Stop, finishes the files first (at most 40 s). If Hutarka itself was killed, the parts are joined the next time it starts; what was recorded up to the last 5 seconds is kept. If the parts can't be joined, the menu says `Recording <folder> is in parts: …`: `me.m4a` and `them.m4a` then hold only the start, the rest is in `me.1.m4a`, `them.1.m4a`, … in the same folder (their start times are in `part.1.json`, …).
+
+### Live transcript
+
+A **Live transcript** recording recognizes both tracks on this Mac while the call goes on, with **Parakeet Ultra** (Russian, English, Polish and more in one model, no setting). It needs that model downloaded in Settings › Speech; without it the recording still starts, audio only, and the menu and the Live window say `Live transcript needs Parakeet Ultra: download it in Settings › Speech`. Recognition runs in its own process, apart from dictation's, so neither waits for the other; that process holds the model in memory (the file is 740 MB) only while a live meeting records.
+
+Speech is cut at pauses (1 second of silence, or every 15 seconds of continuous talk), so a line appears a second or two after the speaker pauses. Lines are the recognizer's own words, without correction or translation.
+
+**Live window.** Opens when a live recording starts; menu bar › **Show live transcript** brings it back. It shows the lines as they arrive, in time order: meeting time, **Me** or **Them**, text (selectable). It follows the newest line; scrolled up to read, it stays put and **Latest ↓** jumps back. **Pin** keeps it above other windows and on every Space (not over full-screen apps); **Copy all** copies the transcript as `[1:05] Them: text` lines. After Stop it says `Meeting ended` and keeps the text; opened later, it shows the newest meeting that has a live transcript.
+
+**Echo.** Without headphones the microphone hears the other side from the speakers, and the same words would show twice. Hutarka compares the two tracks' audio; once it hears their voice on your microphone, a `Me` line that repeats what `Them` just said is marked as an echo (a `Me` line waits about 2 seconds for this). Echo lines stay in `live.jsonl` with `"echo":true` but are hidden in the window and left out of Copy all. With headphones nothing is marked.
+
+**`live.jsonl`** is one JSON object per line, appended as each line is finished and never rewritten, so it can be read while it grows (`tail -f`, an editor, a script):
+
+```json
+{"n":12,"start_ms":61840,"end_ms":64210,"track":"them","speaker":"Them","kind":"speech","text":"Can you share the plan?"}
+```
+
+- `n`: 1, 2, 3… in the order lines were written. That is not strictly time order (a `Me` line waits for the echo check); sort by `start_ms` for that.
+- `start_ms`, `end_ms`: meeting time, the same clock as the audio files.
+- `track`: `me` (microphone) or `them` (computer's sound); `speaker`: `Me` or `Them`; `kind`: `speech`.
+- `echo`: present (`true`) only on a `Me` line judged to be the other side's voice.
+
+Problems show as a line in the menu and in the window: `Live transcript is falling behind: some speech was skipped` (more than 3 minutes of speech waiting) and `Live transcript: recognition failed for some speech`. A restart of the recorder mid-call (see below) keeps the same transcript going; Stop waits at most 20 seconds for the last lines, and Quit stops waiting after 40 seconds in all, so the last lines may be missing then (the audio files are complete either way).
 
 ## Microphone
 
@@ -172,7 +196,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 |---|---|
 | Lookups (one JSON line per finished answer: time, target language `to`, mode, text, result, model, ms) | `~/Hutarka/lookups/YYYY-MM-DD.jsonl` |
 | Dictations (one JSON line each: time, status, mode, language, raw and final text, models, recording/recognition/prompt ms, stop-to-paste ms) | `~/Hutarka/dictations/YYYY-MM-DD.jsonl` |
-| Meetings (one folder each: `me.m4a`, `them.m4a`) | `~/Hutarka/meetings/YYYY-MM-DD_HHMM/` |
+| Meetings (one folder each: `me.m4a`, `them.m4a`, `live.jsonl` for a live transcript) | `~/Hutarka/meetings/YYYY-MM-DD_HHMM/` |
 | Speech models | `~/Library/Application Support/dev.hutarka.app/models/` |
 | Settings and API key | `~/Library/Application Support/dev.hutarka.app/settings.json` |
 | Log (never contains the key or the selected text) | `~/Library/Logs/dev.hutarka.app/Hutarka.log` |
@@ -200,4 +224,4 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - The translator hotkey is a key combination; double-tap triggers are for dictation only.
 - Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo or Parakeet Ultra can be downloaded and chosen per mode for other languages.
 - Only Anthropic models.
-- Meetings are not transcribed in the app and do not appear in History; use `hutarka transcribe`.
+- Meetings do not appear in History. An audio-only meeting is not transcribed in the app (use `hutarka transcribe`); a live transcript is the recognizer's quick pass, without correction.

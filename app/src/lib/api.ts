@@ -172,6 +172,11 @@ export type MeetingStatus = {
   systemAudio: boolean | null;
   /** The microphone recording now (while recording). */
   micName: string | null;
+  /** The recording writes a live transcript. */
+  live: boolean;
+  /** Why a live transcript was asked for but is not written. */
+  liveError: string | null;
+  liveWarning: string | null;
 };
 
 export type Microphone = { uid: string; name: string; isDefault: boolean };
@@ -184,7 +189,7 @@ export type Microphones = {
 
 export const meeting = {
   status: () => invoke<MeetingStatus>("meeting_status"),
-  start: () => invoke("meeting_start"),
+  start: () => invoke("meeting_start", { mode: "audio" }),
   stop: () => invoke("meeting_stop"),
   openFolder: () => invoke("open_meetings_folder"),
 };
@@ -262,4 +267,37 @@ export const history = {
   list: (skip: number, limit: number) => invoke<DictationRecord[]>("history_list", { skip, limit }),
   copy: (text: string) => invoke("history_copy", { text }),
   onReload: (cb: () => void): Promise<UnlistenFn> => listen("history:reload", () => cb()),
+};
+
+/** One row of a meeting's live.jsonl. */
+export type LiveLine = {
+  n: number;
+  start_ms: number;
+  end_ms: number;
+  track: "me" | "them";
+  speaker: string;
+  kind: string;
+  text: string;
+  /** The other side's voice picked up by the mic: hidden. */
+  echo?: boolean;
+};
+
+export type LiveStatus = {
+  state: "recording" | "paused" | "ended";
+  elapsedMs: number;
+  /** The meeting folder's name; empty when there is none. */
+  folder: string;
+  error: string | null;
+};
+
+/** The Live window. */
+export const live = {
+  snapshot: () => invoke<{ lines: LiveLine[]; status: LiveStatus }>("live_snapshot"),
+  setPinned: (pinned: boolean) => invoke("live_set_pinned", { pinned }),
+  copyAll: () => invoke("live_copy_all"),
+  onLine: (f: (line: LiveLine) => void): Promise<UnlistenFn> =>
+    listen<LiveLine>("live:line", (e) => f(e.payload)),
+  onStatus: (f: (status: LiveStatus) => void): Promise<UnlistenFn> =>
+    listen<LiveStatus>("live:status", (e) => f(e.payload)),
+  onReload: (f: () => void): Promise<UnlistenFn> => listen("live:reload", () => f()),
 };
