@@ -175,7 +175,12 @@ export type MeetingStatus = {
 };
 
 export type Microphone = { uid: string; name: string; isDefault: boolean };
-export type MeetingMics = { chosen: string | null; devices: Microphone[] };
+export type MeetingMics = {
+  chosen: string | null;
+  devices: Microphone[];
+  /** The chosen microphone (or the Mac default) is muted in macOS: it records silence. */
+  muted: boolean;
+};
 
 export const meeting = {
   status: () => invoke<MeetingStatus>("meeting_status"),

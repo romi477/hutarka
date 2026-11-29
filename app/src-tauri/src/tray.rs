@@ -19,6 +19,8 @@ static TIME_LINE: Mutex<Option<MenuItem<Wry>>> = Mutex::new(None);
 /// The microphones in the Microphone submenu, by position (`mic-<i>`), and
 /// the list the menu was built from, to rebuild it when devices change.
 static MICS: Mutex<Vec<meeting::Microphone>> = Mutex::new(Vec::new());
+/// Whether the menu was built with the muted-microphone line.
+static MUTED: Mutex<bool> = Mutex::new(false);
 
 /// Dictations in the Recent submenu.
 const RECENT: usize = 5;
@@ -173,6 +175,16 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     if let Some(notice) = notice {
         menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
     }
+    let muted = meeting::chosen_mic_muted(app);
+    if muted {
+        menu.append(&MenuItem::new(
+            app,
+            meeting::MUTED_LABEL,
+            false,
+            None::<&str>,
+        )?)?;
+    }
+    *MUTED.lock().unwrap_or_else(|p| p.into_inner()) = muted;
     append_mics(app, menu)?;
     let recent = meeting::folders::recent(meetings.root(), RECENT);
     let submenu = Submenu::with_id(app, "meetings", "Recent meetings", !recent.is_empty())?;
@@ -266,7 +278,8 @@ fn mic_action(app: &AppHandle, id: &str) {
 }
 
 /// Every second while a meeting records: the time line moves on. Every few
-/// seconds: a microphone plugged in or out rebuilds the menu.
+/// seconds: a microphone plugged in or out, or muted or unmuted, rebuilds
+/// the menu.
 pub fn start_clock(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -276,7 +289,9 @@ pub fn start_clock(app: &AppHandle) {
             tick = tick.wrapping_add(1);
             if tick.is_multiple_of(3) {
                 let now = meeting::microphones();
-                let changed = *MICS.lock().unwrap_or_else(|p| p.into_inner()) != now;
+                let changed = *MICS.lock().unwrap_or_else(|p| p.into_inner()) != now
+                    || *MUTED.lock().unwrap_or_else(|p| p.into_inner())
+                        != meeting::chosen_mic_muted(&app);
                 if changed {
                     refresh(&app);
                 }

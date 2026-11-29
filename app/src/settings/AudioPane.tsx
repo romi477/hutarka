@@ -109,6 +109,12 @@ export function AudioPane() {
               <option value={mics.chosen}>{mics.chosen} (not connected)</option>
             )}
           </select>
+          {mics.muted && (
+            <span className="text-[12px]" style={{ color: "var(--warn)" }}>
+              Muted in macOS: it records silence. Open Audio MIDI Setup, select the microphone, and uncheck Mute on the
+              Input tab.
+            </span>
+          )}
           {on && status.micName && (
             <span className="text-[12px]" style={muted}>
               Recording from {status.micName}

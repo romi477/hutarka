@@ -320,13 +320,16 @@ pub struct MeetingMics {
     /// The chosen microphone's UID; `None` is the Mac's default input.
     pub chosen: Option<String>,
     pub devices: Vec<crate::meeting::Microphone>,
+    /// The chosen microphone (or the default input) is muted in macOS.
+    pub muted: bool,
 }
 
 #[tauri::command]
-pub fn meeting_mics(state: State<'_, AppState>) -> MeetingMics {
+pub fn meeting_mics(app: AppHandle, state: State<'_, AppState>) -> MeetingMics {
     MeetingMics {
         chosen: state.settings().meeting_mic,
         devices: crate::meeting::microphones(),
+        muted: crate::meeting::chosen_mic_muted(&app),
     }
 }
 

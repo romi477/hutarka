@@ -101,3 +101,17 @@ pub fn mic_label(app: &AppHandle, mics: &[Microphone]) -> String {
             .map_or_else(|| "Mac default".into(), |m| m.name.clone()),
     }
 }
+pub mod mute;
+
+/// Shown when the meeting microphone is muted in macOS.
+pub const MUTED_LABEL: &str = "Microphone is muted in macOS: Audio MIDI Setup › Input › Mute";
+
+/// Whether the meeting microphone (the chosen one, else the default input)
+/// is muted in macOS, so it would record silence.
+pub fn chosen_mic_muted(app: &AppHandle) -> bool {
+    let chosen = app
+        .state::<crate::lookup::AppState>()
+        .settings()
+        .meeting_mic;
+    mute::muted(chosen.as_deref()) == Some(true)
+}

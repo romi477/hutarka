@@ -119,7 +119,7 @@ In the menu bar menu, at the top:
 - The menu bar icon is steady cyan while recording, dim cyan while paused. A dictation during a meeting works as usual (its pulse shows over the cyan); its words are in `me.m4a` too.
 - **Microphone: <name>** shows the microphone meetings record from (while recording, the one actually recording) and opens the list: **Mac default (<its name>)** and every input device; the chosen one is checked. Choosing one during a recording switches at once. A headset plugged in appears within a few seconds. Choose the microphone you speak into in calls: Zoom picks its own in its settings, so the Mac default may be the built-in one even when you talk into a headset.
 - **Recent meetings**: the last five meeting folders; click opens one in Finder. **Open meetings folder** opens `~/Hutarka/meetings`.
-- A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`.
+- A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`, and, even before recording, `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` when the meeting microphone is muted at the system level (it would record pure silence; Settings › Audio capture says the same).
 
 Each recording is one folder, named by its start time:
 
@@ -181,6 +181,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - **Fn does nothing or opens the emoji picker.** System Settings › Keyboard › "Press 🌐 key to": Do Nothing.
 - **Another dictation app reacts to the same key.** Give the mode another key in Settings › Speech.
 - **The popup opens empty although text is selected (browser, Electron app).** These often hide the selection from Accessibility; Hutarka then copies it with ⌘C. Make sure the text is really selected and the window is focused, or paste the text into the field.
+- **`me.m4a` is silent although the right microphone is chosen.** The microphone is muted in macOS (the menu then says so). Open Audio MIDI Setup (⌘ Space, `Audio MIDI Setup`), select the microphone on the left, and on the **Input** tab uncheck **Mute** in the **Master** row (and in row **1** if checked). System Settings › Sound has no such switch.
 - **Your voice in `me.m4a` is very quiet.** The built-in microphone is recording while you talk into a headset. Menu bar › Microphone: choose the headset.
 - **`them.m4a` is silent.** Settings › Audio capture › System audio. If it shows allowed but the file is still silent after a rebuild: `tccutil reset AudioCapture dev.hutarka.app`, record again and allow.
 - **Something else fails.** Look at the log file above.

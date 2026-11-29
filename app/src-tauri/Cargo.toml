@@ -29,6 +29,7 @@ objc2-core-foundation = { version = "0.3", features = ["CFString", "CFBase", "CF
 objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes"] }
 enigo = "0.6"
 objc2 = "0.6"
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "AudioHardwareDeprecated"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSString"] }
 objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSRunningApplication", "NSSound"] }
 objc2-application-services = { version = "0.3", features = ["HIServices", "AXUIElement", "AXError", "AXAttributeConstants"] }
