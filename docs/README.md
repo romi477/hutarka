@@ -18,8 +18,10 @@ This folder documents what exists and works today. Plans and design notes are no
 
 - macOS on Apple Silicon.
 - Rust toolchain (stable) to build from source: [rustup.rs](https://rustup.rs).
+- CMake, to build the speech recognition engine (transcribe-cpp) for both the app and the CLI (`brew install cmake`).
 - Node.js, to build the app's UI (`brew install node`).
-- An Anthropic API key, for anything that calls an LLM.
+- An Anthropic API key, for anything that calls an LLM (translation, dictation prompts, `hutarka --prompt`/`--to`). `hutarka transcribe` needs no key.
+- Speech models, for dictation and `hutarka transcribe`: downloaded in the app, Settings › Speech (GigaAM v3 for Russian, Parakeet Ultra for English, Whisper Large v3 Turbo). The CLI reads them from the app's models folder.
 
 ## Building from source
 
@@ -27,6 +29,13 @@ This folder documents what exists and works today. Plans and design notes are no
 git clone git@github.com:romi477/hutarka.git
 cd hutarka
 cargo test --workspace
+```
+
+Install:
+
+```bash
+scripts/app.sh install    # the app, into ~/Applications (see app.md for the one-time signing certificate)
+scripts/app.sh cli        # the CLI, into ~/.cargo/bin/hutarka
 ```
 
 The repository is a Cargo workspace:
