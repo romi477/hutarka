@@ -62,6 +62,7 @@ export function Live() {
   // When the status arrived, so the clock can run on between updates.
   const statusAt = useRef(Date.now());
   const folder = useRef<string | null>(null);
+  const liveShown = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
@@ -69,6 +70,7 @@ export function Live() {
       .snapshot()
       .then((s) => {
         folder.current = s.status.folder;
+        liveShown.current = s.status.state !== "ended";
         statusAt.current = Date.now();
         setStatus(s.status);
         setLines(s.lines);
@@ -79,15 +81,18 @@ export function Live() {
 
   useEffect(() => {
     load();
-    const offLine = live.onLine((line) =>
-      setLines((prev) => (prev.some((l) => l.n === line.n) ? prev : [...prev, line])),
-    );
+    // Lines of the live meeting only: not while an older one is open.
+    const offLine = live.onLine((line) => {
+      if (!liveShown.current) return;
+      setLines((prev) => (prev.some((l) => l.n === line.n) ? prev : [...prev, line]));
+    });
     const offStatus = live.onStatus((s) => {
       // Another meeting: its own lines.
       if (s.folder !== folder.current) {
         load();
         return;
       }
+      liveShown.current = s.state !== "ended";
       statusAt.current = Date.now();
       setStatus(s);
     });

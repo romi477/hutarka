@@ -275,6 +275,29 @@ export const history = {
   onReload: (cb: () => void): Promise<UnlistenFn> => listen("history:reload", () => cb()),
 };
 
+/** One meeting folder in History › Meetings (Rust `MeetingRow`). */
+export interface MeetingRow {
+  folder: string;
+  /** The longer audio file; null while recording or unreadable. */
+  durationMs: number | null;
+  /** It has a live transcript. */
+  live: boolean;
+  /** Lines a reader sees (echo left out). */
+  lines: number;
+  recording: boolean;
+}
+
+export const meetings = {
+  /** Every meeting, newest first. */
+  list: () => invoke<MeetingRow[]>("meeting_list"),
+  copy: (folder: string) => invoke("meeting_copy", { folder }),
+  /** Save panel, then a Markdown file; false when cancelled. */
+  exportMd: (folder: string) => invoke<boolean>("meeting_export", { folder }),
+  /** Shows the meeting in the Live window. */
+  open: (folder: string) => invoke("meeting_open", { folder }),
+  reveal: (folder: string) => invoke("meeting_reveal", { folder }),
+};
+
 /** One row of a meeting's live.jsonl. */
 export type LiveLine = {
   n: number;

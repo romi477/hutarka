@@ -8,6 +8,7 @@ mod keys;
 mod live_window;
 mod lookup;
 mod meeting;
+mod meeting_history;
 mod microphone;
 mod models;
 mod panel;
@@ -61,6 +62,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_nspanel::init())
         .manage(popup::Anchor::default())
+        .manage(live_window::Viewing::default())
         .invoke_handler(tauri::generate_handler![
             lookup::popup_snapshot,
             lookup::rerun,
@@ -112,6 +114,11 @@ pub fn run() {
             live_window::live_export,
             live_window::live_pause,
             live_window::live_stop,
+            meeting_history::meeting_list,
+            meeting_history::meeting_copy,
+            meeting_history::meeting_export,
+            meeting_history::meeting_open,
+            meeting_history::meeting_reveal,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);

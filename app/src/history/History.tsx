@@ -1,21 +1,62 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { history, type DictationRecord } from "@/lib/api";
+import { dayLabel, timeLabel } from "./dates";
+import { Meetings } from "./Meetings";
+
+type Tab = "dictations" | "meetings";
+const TAB_KEY = "history.tab";
+
+function savedTab(): Tab {
+  try {
+    return localStorage.getItem(TAB_KEY) === "meetings" ? "meetings" : "dictations";
+  } catch {
+    return "dictations";
+  }
+}
+
+export function History() {
+  const [tab, setTab] = useState<Tab>(savedTab);
+  const choose = (next: Tab) => {
+    setTab(next);
+    try {
+      localStorage.setItem(TAB_KEY, next);
+    } catch {
+      // Remembering the tab is a convenience.
+    }
+  };
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "dictations", label: "Dictations" },
+    { id: "meetings", label: "Meetings" },
+  ];
+  return (
+    <div className="flex h-screen flex-col" style={{ background: "var(--bg-solid)", color: "var(--fg)" }}>
+      <div className="flex gap-1 border-b px-4 py-2" style={{ borderColor: "var(--line)" }}>
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => choose(t.id)}
+            className="h-6 rounded-md px-3 text-[12px] font-medium"
+            style={
+              tab === t.id
+                ? { background: "var(--accent)", color: "var(--bg-solid)" }
+                : { background: "transparent", color: "var(--fg-2)" }
+            }
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tab === "dictations" ? <Dictations /> : <Meetings />}
+    </div>
+  );
+}
 
 /** Dictations per page. */
 const PAGE = 200;
 
-function day(ts: string): string {
-  const d = new Date(ts);
-  const today = new Date();
-  const yesterday = new Date(today.getTime() - 86_400_000);
-  if (d.toDateString() === today.toDateString()) return "Today";
-  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-}
-
-function time(ts: string): string {
-  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
+const day = (ts: string) => dayLabel(new Date(ts));
+const time = (ts: string) => timeLabel(new Date(ts));
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
@@ -75,7 +116,7 @@ function Entry({ r }: { r: DictationRecord }) {
   );
 }
 
-export function History() {
+function Dictations() {
   const [records, setRecords] = useState<DictationRecord[] | null>(null);
   const [more, setMore] = useState(false);
   const [error, setError] = useState("");
@@ -125,7 +166,7 @@ export function History() {
   }
 
   return (
-    <div className="flex h-screen flex-col" style={{ background: "var(--bg-solid)", color: "var(--fg)" }}>
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex-1 overflow-y-auto">
         {error && (
           <div className="px-5 py-4 text-[13px]" style={{ color: "var(--warn)" }}>

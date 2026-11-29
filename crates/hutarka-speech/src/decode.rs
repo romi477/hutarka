@@ -34,6 +34,32 @@ impl std::fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
+/// The length of `path`'s first audio track as its header states it, read
+/// without decoding; `None` when the file cannot be read or says none.
+pub fn duration_ms(path: &Path) -> Option<u64> {
+    let source = MediaSourceStream::new(Box::new(File::open(path).ok()?), Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(extension);
+    }
+    let format = symphonia::default::get_probe()
+        .format(
+            &hint,
+            source,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .ok()?
+        .format;
+    let params = &format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?
+        .codec_params;
+    let rate = u64::from(params.sample_rate?);
+    (rate > 0).then(|| params.n_frames.map(|n| n * 1000 / rate))?
+}
+
 /// The whole of `path`'s first audio track, downmixed to mono and resampled
 /// to 16 kHz.
 pub fn decode(path: &Path) -> Result<Vec<f32>, DecodeError> {
@@ -321,6 +347,25 @@ mod tests {
         // AAC adds priming and padding: within 0.1 s of 2 s.
         assert!((30_400..=33_600).contains(&out.len()), "{}", out.len());
         assert!(rms(&out[4000..28_000]) > 0.25);
+    }
+
+    #[test]
+    fn duration_is_read_from_the_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        let m4a = dir.path().join("a.m4a");
+        write_wav(&wav, 44_100, 1, &tone(44_100, 3 * 44_100));
+        assert_eq!(duration_ms(&wav), Some(3000));
+        let status = std::process::Command::new("/usr/bin/afconvert")
+            .args(["-f", "m4af", "-d", "aac"])
+            .arg(&wav)
+            .arg(&m4a)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let ms = duration_ms(&m4a).unwrap();
+        assert!((2900..=3100).contains(&ms), "{ms}");
+        assert_eq!(duration_ms(Path::new("/nonexistent/a.m4a")), None);
     }
 
     #[test]
