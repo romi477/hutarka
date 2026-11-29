@@ -17,7 +17,7 @@ pub struct CatalogEntry {
     pub sha256: &'static str,
 }
 
-pub const CATALOG: [CatalogEntry; 2] = [
+pub const CATALOG: [CatalogEntry; 3] = [
     CatalogEntry {
         id: ModelId::GigaamV3E2eRnnt,
         name: "GigaAM v3 (Russian)",
@@ -36,6 +36,15 @@ pub const CATALOG: [CatalogEntry; 2] = [
         size: 886_381_760,
         sha256: "b2e30cc286bc9f3aba4db9099fc7403543497c05ce7100d0d83091ddfd25a183",
     },
+    CatalogEntry {
+        id: ModelId::ParakeetUltra,
+        name: "Parakeet Ultra (English and 24 more)",
+        repository: "handy-computer/parakeet-ultra-gguf",
+        revision: "39eeb55181f0d354fd934f06e92fd8d5037fed8e",
+        file: "parakeet-ultra-Q8_0.gguf",
+        size: 740_363_168,
+        sha256: "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
+    },
 ];
 
 pub fn entry(id: ModelId) -> &'static CatalogEntry {
@@ -44,4 +53,32 @@ pub fn entry(id: ModelId) -> &'static CatalogEntry {
 
 pub fn path_of(models_dir: &Path, id: ModelId) -> PathBuf {
     models_dir.join(entry(id).file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_has_parakeet_ultra() {
+        let e = entry(ModelId::ParakeetUltra);
+        assert_eq!(e.id, ModelId::ParakeetUltra);
+        assert_eq!(e.file, "parakeet-ultra-Q8_0.gguf");
+        assert_eq!(e.size, 740_363_168);
+        assert_eq!(
+            serde_json::to_string(&ModelId::ParakeetUltra).unwrap(),
+            "\"parakeet-ultra\""
+        );
+    }
+
+    #[test]
+    fn every_model_has_exactly_one_entry() {
+        for id in [
+            ModelId::GigaamV3E2eRnnt,
+            ModelId::WhisperLargeV3Turbo,
+            ModelId::ParakeetUltra,
+        ] {
+            assert_eq!(CATALOG.iter().filter(|e| e.id == id).count(), 1, "{id:?}");
+        }
+    }
 }

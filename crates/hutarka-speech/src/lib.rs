@@ -18,6 +18,8 @@ pub enum ModelId {
     GigaamV3E2eRnnt,
     #[serde(rename = "whisper-large-v3-turbo")]
     WhisperLargeV3Turbo,
+    #[serde(rename = "parakeet-ultra")]
+    ParakeetUltra,
 }
 
 /// Call first thing in `main`: when this process was launched as the

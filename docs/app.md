@@ -119,7 +119,7 @@ Menu bar › Settings… (⌘,).
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language…** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
-- **Speech**: the permissions dictation needs, the speech models (Download with progress, Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms).
+- **Speech**: the permissions dictation needs, the speech models (GigaAM v3 for Russian, 274 MB; Whisper Large v3 Turbo, 886 MB; Parakeet Ultra for English and 24 more European languages, 740 MB; each with Download with progress and Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms).
 - **Audio capture**: empty until meeting recording is built.
 
 When a new version ships different default prompts, a prompt you never edited switches to the new text by itself; an edited prompt is kept as it is. To get the new default for an edited prompt, press Reset to default on it.
@@ -154,5 +154,5 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 ## Known limits
 
 - The translator hotkey is a key combination; double-tap triggers are for dictation only.
-- Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo can be downloaded and chosen per mode for other languages.
+- Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo or Parakeet Ultra can be downloaded and chosen per mode for other languages.
 - Only Anthropic models.

@@ -116,7 +116,7 @@ export const TRIGGER_KEYS: { key: TriggerKey; label: string }[] = [
   { key: "fn", label: "Fn" },
 ];
 
-export type SpeechModelId = "gigaam-v3-e2e-rnnt" | "whisper-large-v3-turbo";
+export type SpeechModelId = "gigaam-v3-e2e-rnnt" | "whisper-large-v3-turbo" | "parakeet-ultra";
 
 /** A dictation mode: double-tap `key`, speak `language`, run `prompt`. */
 export interface Mode {
