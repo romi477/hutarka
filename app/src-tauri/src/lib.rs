@@ -108,9 +108,18 @@ pub fn run() {
             app.manage(AppState::new(settings));
             let models_dir = app.path().app_data_dir()?.join("models");
             app.manage(dictation::coordinator::Dictation::new(models_dir));
+            let on_change = handle.clone();
+            app.manage(meeting::Meetings::new(
+                meeting::helper_path(),
+                meeting::meetings_root(),
+                Box::new(move || tray::refresh(&on_change)),
+            ));
             popup::create(handle)?;
             panel::create(handle)?;
             tray::build(handle)?;
+            tray::start_clock(handle);
+            let rejoin = handle.clone();
+            std::thread::spawn(move || rejoin.state::<meeting::Meetings>().rejoin_interrupted());
             if let Err(e) = register_hotkey(handle, &hotkey) {
                 log::error!("cannot register hotkey {hotkey}: {e}");
             }
@@ -120,15 +129,34 @@ pub fn run() {
         .build(tauri::generate_context!());
     match result {
         // Closing the last window must not quit a menu bar app.
-        Ok(app) => app.run(|_, event| {
-            if let tauri::RunEvent::ExitRequested {
+        Ok(app) => app.run(|app, event| match event {
+            tauri::RunEvent::ExitRequested {
                 api, code: None, ..
-            } = event
-            {
-                api.prevent_exit();
-            }
+            } => api.prevent_exit(),
+            tauri::RunEvent::Exit => finish_meeting(app),
+            _ => {}
         }),
         Err(e) => eprintln!("hutarka: cannot start: {e}"),
+    }
+}
+
+/// Quitting while a meeting records: its files are finished and joined
+/// first, but quitting never waits more than 15 s.
+fn finish_meeting(app: &AppHandle) {
+    if !meeting::is_recording(app) {
+        return;
+    }
+    let (done, wait) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        handle.state::<meeting::Meetings>().stop();
+        let _ = done.send(());
+    });
+    if wait
+        .recv_timeout(std::time::Duration::from_secs(15))
+        .is_err()
+    {
+        log::error!("quitting before the meeting recording finished");
     }
 }
 

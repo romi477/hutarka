@@ -1,6 +1,8 @@
 //! Menu bar icon and its menu. Pattern from Handy's `tray.rs` (MIT).
 
+use std::sync::Mutex;
 use tauri::image::Image;
+
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
@@ -8,7 +10,12 @@ use tauri::{AppHandle, Manager, Wry};
 use crate::dictation::coordinator::Dictation;
 use crate::journal;
 use crate::lookup::AppState;
+use crate::meeting::{self, Meetings, State};
 use crate::windows;
+
+/// The menu's `Recording · 12:34` line, updated every second without
+/// rebuilding the menu (a rebuild would close it while open).
+static TIME_LINE: Mutex<Option<MenuItem<Wry>>> = Mutex::new(None);
 
 /// Dictations in the Recent submenu.
 const RECENT: usize = 5;
@@ -35,6 +42,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let modes = app.state::<AppState>().settings().modes;
     let has_ok = journal::last_ok(&recent).is_some();
     let menu = Menu::new(app)?;
+    append_meeting(app, &menu)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
         "translate",
@@ -101,8 +110,163 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
-/// Rebuilds the menu: after a dictation and when modes change.
+/// `Recording · 12:34`, `Paused · 12:34` or `Finishing the recording…`.
+fn time_line(status: &meeting::Status) -> String {
+    if status.stopping {
+        return "Finishing the recording…".into();
+    }
+    let what = if status.state == State::Paused {
+        "Paused"
+    } else {
+        "Recording"
+    };
+    format!("{what} · {}", meeting::elapsed_label(status.elapsed_ms))
+}
+
+/// The meeting items: Record, or the recording's time with Pause/Resume and
+/// Stop; a warning or error line; Recent meetings; Open meetings folder.
+fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
+    let meetings = app.state::<Meetings>();
+    let status = meetings.status();
+    let mut slot = TIME_LINE.lock().unwrap_or_else(|p| p.into_inner());
+    *slot = None;
+    if status.state == State::Idle {
+        menu.append(&MenuItem::with_id(
+            app,
+            "meeting-record",
+            "Record meeting",
+            true,
+            None::<&str>,
+        )?)?;
+    } else {
+        let line = MenuItem::new(app, time_line(&status), false, None::<&str>)?;
+        menu.append(&line)?;
+        *slot = Some(line);
+        let (id, label) = if status.state == State::Paused {
+            ("meeting-resume", "Resume")
+        } else {
+            ("meeting-pause", "Pause")
+        };
+        menu.append(&MenuItem::with_id(
+            app,
+            id,
+            label,
+            !status.stopping,
+            None::<&str>,
+        )?)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            "meeting-stop",
+            "Stop recording",
+            !status.stopping,
+            None::<&str>,
+        )?)?;
+    }
+    drop(slot);
+    let notice = status
+        .warning
+        .map(|w| w.label().to_string())
+        .or(status.error.clone());
+    if let Some(notice) = notice {
+        menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
+    }
+    let recent = meeting::folders::recent(meetings.root(), RECENT);
+    let submenu = Submenu::with_id(app, "meetings", "Recent meetings", !recent.is_empty())?;
+    for (i, dir) in recent.iter().enumerate() {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        submenu.append(&MenuItem::with_id(
+            app,
+            format!("meeting-open-{i}"),
+            name,
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    menu.append(&submenu)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "meetings-folder",
+        "Open meetings folder",
+        true,
+        None::<&str>,
+    )?)?;
+    Ok(())
+}
+
+/// Every second while a meeting records: the time line moves on.
+pub fn start_clock(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let status = app.state::<Meetings>().status();
+            if status.state == State::Idle {
+                continue;
+            }
+            let line = TIME_LINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            if let Some(line) = line {
+                let _ = line.set_text(time_line(&status));
+            }
+        }
+    });
+}
+
+/// Opens a folder in Finder.
+fn reveal(path: &std::path::Path) {
+    if let Err(e) = std::process::Command::new("open").arg(path).status() {
+        log::error!("cannot open {}: {e}", path.display());
+    }
+}
+
+/// The menu's meeting actions; Record and Stop block (Stop up to 10 s and
+/// the join), so they run off the main thread.
+fn meeting_action(app: &AppHandle, id: &str) -> bool {
+    let handle = app.clone();
+    match id {
+        "meeting-record" => {
+            std::thread::spawn(move || {
+                let _ = handle.state::<Meetings>().start();
+                refresh(&handle);
+            });
+        }
+        "meeting-pause" => {
+            app.state::<Meetings>().pause();
+            refresh(app);
+        }
+        "meeting-resume" => {
+            app.state::<Meetings>().resume();
+            refresh(app);
+        }
+        "meeting-stop" => {
+            std::thread::spawn(move || handle.state::<Meetings>().stop());
+        }
+        "meetings-folder" => {
+            let root = app.state::<Meetings>().root().to_path_buf();
+            if let Err(e) = std::fs::create_dir_all(&root) {
+                log::error!("cannot create {}: {e}", root.display());
+            }
+            reveal(&root);
+        }
+        _ => {
+            let Some(i) = id
+                .strip_prefix("meeting-open-")
+                .and_then(|i| i.parse::<usize>().ok())
+            else {
+                return false;
+            };
+            let meetings = app.state::<Meetings>();
+            if let Some(dir) = meeting::folders::recent(meetings.root(), RECENT).get(i) {
+                reveal(dir);
+            }
+        }
+    }
+    true
+}
+
+/// Rebuilds the menu: after a dictation, when modes change, and when a
+/// meeting starts, stops or warns.
 pub fn refresh(app: &AppHandle) {
+    crate::dictation::feedback::show_rest_icon(app);
     let built = menu(app);
     match (app.tray_by_id("main"), built) {
         (Some(tray), Ok(menu)) => {
@@ -159,6 +323,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             "history" => windows::open_history(app),
             "settings" => windows::open_settings(app, None),
             "quit" => app.exit(0),
+            id if id.starts_with("meeting") => {
+                meeting_action(app, id);
+            }
             id => {
                 if let Some(i) = id
                     .strip_prefix("recent-")

@@ -30,6 +30,8 @@ pub enum State {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub state: State,
+    /// Stop pressed: the files are being finished and joined.
+    pub stopping: bool,
     pub dir: Option<PathBuf>,
     /// Meeting time: wall time since Record, pauses included (they are
     /// silence in the files).
@@ -113,6 +115,11 @@ impl Meetings {
         self
     }
 
+    /// Where meeting folders go.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         lock(&self.inner)
     }
@@ -121,6 +128,7 @@ impl Meetings {
         let inner = self.lock();
         let mut status = Status {
             state: State::Idle,
+            stopping: false,
             dir: None,
             elapsed_ms: 0,
             warning: None,
@@ -133,6 +141,7 @@ impl Meetings {
             } else {
                 State::Recording
             };
+            status.stopping = m.stopping;
             status.dir = Some(m.dir.clone());
             status.elapsed_ms = m.started.elapsed().as_millis() as u64;
             status.warning = m.warning;
@@ -230,6 +239,7 @@ impl Meetings {
             }
             (m.dir.clone(), run, m.restarts)
         };
+        (self.on_change)();
         if let Some(run) = run {
             self.wait_or_kill(&run.child);
         }
@@ -597,10 +607,15 @@ exit 0
         wait_for("helper started", || log(&f).contains("record --dir"));
         f.meetings.stop();
         assert_eq!(f.meetings.status().state, State::Idle);
+        assert!(!f.meetings.status().stopping);
         assert!(log(&f).contains("stdin stop"));
         assert_eq!(files(&dir), ["me.m4a", "them.m4a"]);
         assert!(!log(&f).contains("join"), "no restart, no join");
-        assert_eq!(f.changes.load(Ordering::SeqCst), 1, "the end is reported");
+        assert_eq!(
+            f.changes.load(Ordering::SeqCst),
+            2,
+            "stopping, then stopped"
+        );
     }
 
     #[test]
@@ -697,7 +712,10 @@ exit 0
         f.meetings.start().unwrap();
         wait_for("helper started", || log(&f).contains("record --dir"));
         let started = Instant::now();
-        f.meetings.stop();
+        std::thread::scope(|s| {
+            s.spawn(|| f.meetings.stop());
+            wait_for("stopping shown", || f.meetings.status().stopping);
+        });
         assert!(started.elapsed() < Duration::from_secs(3));
         assert_eq!(f.meetings.status().state, State::Idle);
     }

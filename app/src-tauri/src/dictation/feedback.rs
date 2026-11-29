@@ -137,6 +137,31 @@ pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
 }
 
 const CYAN: [u8; 3] = [50, 173, 230];
+/// The icon while a meeting records.
+const RED: [u8; 3] = [255, 59, 48];
+
+/// The icon when no dictation is showing: red while a meeting records,
+/// otherwise the template icon.
+pub fn show_rest_icon(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    if crate::meeting::is_recording(app)
+        && let Some((rgba, width, height)) = icon_pixels()
+    {
+        let _ = tray.set_icon_as_template(false);
+        let _ = tray.set_icon(Some(Image::new_owned(
+            tint(rgba, RED, 1.0),
+            *width,
+            *height,
+        )));
+        return;
+    }
+    if let Ok(icon) = Image::from_bytes(crate::tray::TRAY_ICON) {
+        let _ = tray.set_icon(Some(icon));
+    }
+    let _ = tray.set_icon_as_template(true);
+}
 /// Alpha of the dim half of a pulse.
 const DIM: f32 = 0.35;
 const TICK: Duration = Duration::from_millis(250);
@@ -168,10 +193,7 @@ fn set_look(app: &AppHandle, look: Look, frame: u32) {
         return;
     };
     if look == Look::Idle {
-        if let Ok(icon) = Image::from_bytes(crate::tray::TRAY_ICON) {
-            let _ = tray.set_icon(Some(icon));
-        }
-        let _ = tray.set_icon_as_template(true);
+        show_rest_icon(app);
         return;
     }
     let Some((rgba, width, height)) = icon_pixels() else {
