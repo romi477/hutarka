@@ -2,7 +2,7 @@
 
 > *Гутарка* (Belarusian): a conversation, a talk.
 
-**Status: early.** The `hutarka` command-line translator ([docs](docs/cli.md)) and the app's selection translator ([docs](docs/app.md)) work today; dictation and meetings are not built yet. This README is a sketch of what Hutarka is meant to become. Documentation of what already works is in [docs/](docs/README.md).
+**Status: early.** Working today: the `hutarka` command-line tool ([docs](docs/cli.md)) and the app ([docs](docs/app.md)) with the selection translator, dictation, and meeting recording with a live transcript and local transcription. Not built yet: the after-meeting LLM pass, speakers, MCP. This README is a sketch of what Hutarka is meant to become. Documentation of what already works is in [docs/](docs/README.md).
 
 Hutarka is a **private, local-first voice assistant for the Mac** that combines two things that are usually two separate apps:
 
