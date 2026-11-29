@@ -20,6 +20,12 @@ const MAX_CHUNK: usize = 30 * RATE;
 /// A long recording is cut at its quietest 100 ms between 20 and 30 s.
 const MIN_CHUNK: usize = 20 * RATE;
 const FRAME: usize = RATE / 10;
+/// Long-form models (GigaAM, Parakeet) take a whole recording in one run, up
+/// to what one worker request carries (about 70 minutes); longer audio is cut
+/// at its quietest moment between 50 and 60 minutes.
+const LONG_MAX_PIECE: usize = 60 * 60 * RATE;
+const LONG_MIN_PIECE: usize = 50 * 60 * RATE;
+const _: () = assert!(LONG_MAX_PIECE * 4 <= crate::engine_supervisor::protocol::MAX_SECTION_BYTES);
 
 #[derive(Debug)]
 pub enum SpeechError {
@@ -369,7 +375,7 @@ impl LocalEngine {
             ..Default::default()
         };
         let pieces = if state.long_form {
-            std::iter::once(0..pcm.len()).collect()
+            chunks_between(&pcm, LONG_MIN_PIECE, LONG_MAX_PIECE)
         } else {
             chunks(&pcm)
         };
@@ -401,11 +407,17 @@ impl LocalEngine {
 /// Pieces of at most 30 s, each cut at the quietest 100 ms frame between
 /// 20 and 30 s into it.
 fn chunks(pcm: &[f32]) -> Vec<Range<usize>> {
+    chunks_between(pcm, MIN_CHUNK, MAX_CHUNK)
+}
+
+/// Pieces of at most `max` samples, each cut at the quietest 100 ms frame
+/// between `min` and `max` into it.
+fn chunks_between(pcm: &[f32], min: usize, max: usize) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = 0;
-    while pcm.len() - start > MAX_CHUNK {
-        let from = start + MIN_CHUNK;
-        let to = start + MAX_CHUNK - FRAME;
+    while pcm.len() - start > max {
+        let from = start + min;
+        let to = start + max - FRAME;
         let cut = (from..=to)
             .step_by(FRAME / 2)
             .min_by(|&a, &b| energy(&pcm[a..a + FRAME]).total_cmp(&energy(&pcm[b..b + FRAME])))
@@ -450,6 +462,15 @@ mod tests {
         assert!((52.0..52.2).contains(&cut2), "{cut2}");
         assert_eq!(got[2].end, pcm.len());
         assert!(got.windows(2).all(|w| w[0].end == w[1].start));
+    }
+
+    #[test]
+    fn long_form_audio_is_cut_at_the_long_limits() {
+        let pcm = vec![0.3_f32; 3 * RATE];
+        let got = chunks_between(&pcm, RATE, 2 * RATE);
+        assert_eq!(got.len(), 2);
+        assert!((RATE..2 * RATE).contains(&got[0].end));
+        assert_eq!(got[1], got[0].end..pcm.len());
     }
 
     fn seg(start_ms: u64, end_ms: u64, text: &str) -> Segment {

@@ -59,6 +59,8 @@ pub fn decode(path: &Path) -> Result<Vec<f32>, DecodeError> {
         .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
         .ok_or_else(|| DecodeError(format!("no audio track in {name}")))?;
     let track_id = track.id;
+    // The length the container promises, when it says one.
+    let promised = track.codec_params.n_frames;
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|_| DecodeError(format!("unsupported audio format: {name}")))?;
@@ -82,11 +84,7 @@ pub fn decode(path: &Path) -> Result<Vec<f32>, DecodeError> {
         }
         let decoded = match decoder.decode(&packet) {
             Ok(decoded) => decoded,
-            // A damaged packet loses only its own audio.
-            Err(SymphoniaError::DecodeError(e)) => {
-                log::warn!("skipping an undecodable packet in {name}: {e}");
-                continue;
-            }
+            // Skipping a damaged packet would pull every later line earlier.
             Err(e) => return Err(broken(&e)),
         };
         let spec = *decoded.spec();
@@ -114,6 +112,18 @@ pub fn decode(path: &Path) -> Result<Vec<f32>, DecodeError> {
     }
 
     let resampled = resampled.ok_or_else(|| DecodeError(format!("no audio track in {name}")))?;
+    // A file that ends early reads like a normal end; only its length tells.
+    // Half a second of slack for codecs whose promised length is approximate.
+    if let Some(promised) = promised {
+        let slack = resampled.rate as u64 / 2;
+        if (resampled.input_len as u64).saturating_add(slack) < promised {
+            return Err(broken(&format_args!(
+                "the file is cut short: {:.1} s of {:.1} s",
+                resampled.input_len as f64 / resampled.rate as f64,
+                promised as f64 / resampled.rate as f64,
+            )));
+        }
+    }
     log::debug!(
         "decoded {:.1} s of audio at {} Hz from {name}",
         resampled.input_len as f64 / resampled.rate as f64,
@@ -328,6 +338,19 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("cannot open /nonexistent/a.wav"), "{err}");
+    }
+
+    #[test]
+    fn wav_cut_short_of_its_header_length_is_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut.wav");
+        write_wav(&path, 16_000, 1, &tone(16_000, 3 * 16_000));
+        // Keep the header (which still says 3 s) and the first second.
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..44 + 2 * 16_000]).unwrap();
+        let err = decode(&path).unwrap_err().to_string();
+        assert!(err.starts_with("broken audio in"), "{err}");
+        assert!(err.contains("cut short"), "{err}");
     }
 
     fn resample_in_packets(mono: &[f32], rate: u32, packet: usize) -> Vec<f32> {

@@ -19,7 +19,7 @@ use transcribe_cpp::{
 
 /// Refuse frames larger than this: a garbage length must not turn into a
 /// multi-gigabyte allocation. One hour of 16 kHz f32 PCM is ~230 MB.
-const MAX_SECTION_BYTES: usize = 1 << 30;
+pub(crate) const MAX_SECTION_BYTES: usize = 1 << 30;
 const PCM_BYTES_PER_MINUTE: usize = 16_000 * 4 * 60;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -160,7 +160,7 @@ pub struct LoadedInfo {
     pub capabilities: Capabilities,
     pub supports_initial_prompt: bool,
     /// Whether the model handles audio longer than its native window in one
-    /// run (whisper today); other models' long audio is chunked by Hutarka (`speech.rs`).
+    /// run (whisper today); other models' long audio is chunked by Hutarka (`engine.rs`).
     pub supports_long_form: bool,
     pub supports_vocabulary: bool,
 }

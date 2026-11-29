@@ -124,7 +124,7 @@ With the defaults (Haiku 5.5, effort `low`) a short translation takes about 0.7�
 hutarka transcribe <PATH> [--lang <CODE>] [--model <gigaam|parakeet|whisper-turbo>] [--json]
 ```
 
-Recognizes speech locally with the same code and models as dictation in the app. No network, no key.
+Recognizes speech locally with the same code and models as dictation in the app. No network, no key. `transcribe` is a subcommand only as the first argument and only without `--to`/`--prompt`: `hutarka transcribe --to ru` still translates the word.
 
 - `PATH`: an audio or video file (WAV, M4A/AAC, MP3, AIFF, ALAC, or the sound of an MP4/MOV; not Opus/OGG), or a meeting folder with `me.*` (your microphone) and/or `them.*` (the other side). A folder's tracks are recognized separately and merged by time.
 - `--lang <CODE>`: the spoken language, passed to the model as a hint. `--lang ru` picks GigaAM.
@@ -154,7 +154,7 @@ hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync > transcript.md
 
 Progress and timing go to stderr (`hutarka: me: 12:30 of audio in 41.0 s (18x)`), so the redirect gets only the transcript. A silent track gives no lines.
 
-Exit codes: `0` printed; `1` failed: the model is not downloaded (the message names it and points to Settings › Speech), the file or folder is missing, the format is unsupported or broken, a folder has no `me.*`/`them.*` (or two `me.*` files), or nothing was recognized; `2` wrong flags or no `PATH`.
+Exit codes: `0` printed; `1` failed: the model is not downloaded (the message names it and points to Settings › Speech), the file or folder is missing, the format is unsupported or broken (a damaged packet, or a file shorter than its header says, such as a recording cut off mid-copy: no partial transcript is printed), a folder has no `me.*`/`them.*` (or two `me.*` files), or nothing was recognized; `2` wrong flags or no `PATH`.
 
 ## Shell aliases
 

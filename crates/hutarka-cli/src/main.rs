@@ -19,10 +19,23 @@ fn main() -> ExitCode {
     // The speech recognition worker: this binary re-launched by `transcribe`.
     hutarka_speech::run_worker_if_asked();
     let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    if argv.get(1).is_some_and(|a| a == "transcribe") {
+    if is_transcribe(&argv) {
         return transcribe::main(&argv[1..]);
     }
     ask()
+}
+
+/// `transcribe` as the first argument picks speech recognition, unless a
+/// translator flag follows: `hutarka transcribe --to ru` translates the word,
+/// as it did before the subcommand existed. `transcribe` takes neither flag.
+fn is_transcribe(argv: &[std::ffi::OsString]) -> bool {
+    let translator_flag = |a: &std::ffi::OsString| {
+        let a = a.to_string_lossy();
+        ["--to", "--prompt"]
+            .iter()
+            .any(|f| a == *f || a.starts_with(&format!("{f}=")))
+    };
+    argv.get(1).is_some_and(|a| a == "transcribe") && !argv[2..].iter().any(translator_flag)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -69,5 +82,40 @@ async fn ask() -> ExitCode {
             eprintln!("hutarka: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_transcribe;
+
+    fn argv(args: &[&str]) -> Vec<std::ffi::OsString> {
+        std::iter::once("hutarka")
+            .chain(args.iter().copied())
+            .map(Into::into)
+            .collect()
+    }
+
+    #[test]
+    fn transcribe_first_is_the_subcommand() {
+        assert!(is_transcribe(&argv(&["transcribe", "call.m4a"])));
+        assert!(is_transcribe(&argv(&[
+            "transcribe",
+            "--lang",
+            "ru",
+            "meeting"
+        ])));
+    }
+
+    #[test]
+    fn transcribe_with_a_translator_flag_is_text_to_translate() {
+        assert!(!is_transcribe(&argv(&["transcribe", "--to", "ru"])));
+        assert!(!is_transcribe(&argv(&["transcribe", "--to=ru"])));
+        assert!(!is_transcribe(&argv(&[
+            "transcribe",
+            "--prompt",
+            "Define it."
+        ])));
+        assert!(!is_transcribe(&argv(&["--to", "ru", "transcribe"])));
     }
 }

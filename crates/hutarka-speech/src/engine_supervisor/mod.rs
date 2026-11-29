@@ -26,7 +26,7 @@
 //! Copied from Handy (MIT), `src-tauri/src/engine_supervisor/mod.rs`:
 //! https://github.com/cjpais/Handy/blob/939c9573a346/src-tauri/src/engine_supervisor/mod.rs
 
-mod protocol;
+pub(crate) mod protocol;
 mod supervisor;
 mod worker;
 
