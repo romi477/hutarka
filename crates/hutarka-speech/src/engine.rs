@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use transcribe_cpp::{Backend, RunOptions};
+use transcribe_cpp::{Backend, RunOptions, Transcript};
 
 use crate::ModelId;
 use crate::catalog;
@@ -43,6 +43,24 @@ impl std::fmt::Display for SpeechError {
     }
 }
 
+/// A piece of recognized speech, with times from the start of the audio.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Segment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// The whole text: the segments' texts trimmed and joined by spaces.
+pub fn join_text(segments: &[Segment]) -> String {
+    segments
+        .iter()
+        .map(|s| s.text.trim())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub trait SpeechEngine: Send + Sync {
     /// Starts loading `model` in the background (called when recording
     /// starts, so it is ready when recording stops).
@@ -55,24 +73,57 @@ pub trait SpeechEngine: Send + Sync {
         pcm: Vec<f32>,
         language: Option<&str>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<String, SpeechError>;
+    ) -> Result<Vec<Segment>, SpeechError>;
 }
 
 /// Recognizes `pieces` one by one with `run_one`, asking `cancelled` before
 /// each, so a cancelled dictation frees the engine after the current piece.
-fn run_pieces(
+fn run_pieces<T>(
     pieces: Vec<Range<usize>>,
     mut cancelled: impl FnMut() -> bool,
-    mut run_one: impl FnMut(Range<usize>) -> Result<String, SpeechError>,
-) -> Result<Vec<String>, SpeechError> {
-    let mut texts = Vec::with_capacity(pieces.len());
+    mut run_one: impl FnMut(Range<usize>) -> Result<T, SpeechError>,
+) -> Result<Vec<T>, SpeechError> {
+    let mut out = Vec::with_capacity(pieces.len());
     for piece in pieces {
         if cancelled() {
             return Err(SpeechError::Cancelled);
         }
-        texts.push(run_one(piece)?);
+        out.push(run_one(piece)?);
     }
-    Ok(texts)
+    Ok(out)
+}
+
+fn ms(samples: usize) -> u64 {
+    (samples as u64 * 1000) / RATE as u64
+}
+
+/// The model's segments for a piece starting `start` samples into the audio,
+/// shifted to audio time. Blank segments are dropped; a piece whose model
+/// gave text but no timed segments becomes one segment over the piece.
+fn timed(start: usize, len: usize, t: &Transcript) -> Vec<Segment> {
+    let offset = ms(start);
+    let timed: Vec<Segment> = t
+        .segments
+        .iter()
+        .filter(|s| !s.text.trim().is_empty())
+        .map(|s| Segment {
+            start_ms: offset + s.t0_ms.max(0) as u64,
+            end_ms: offset + s.t1_ms.max(0) as u64,
+            text: s.text.trim().to_string(),
+        })
+        .collect();
+    if !timed.is_empty() && timed.iter().any(|s| s.end_ms > s.start_ms) {
+        return timed;
+    }
+    let text = t.text.trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    vec![Segment {
+        start_ms: offset,
+        end_ms: offset + ms(len),
+        text: text.to_string(),
+    }]
 }
 
 /// transcribe-cpp in a worker process; one model loaded at a time.
@@ -167,7 +218,22 @@ impl SpeechEngine for LocalEngine {
         pcm: Vec<f32>,
         language: Option<&str>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<String, SpeechError> {
+    ) -> Result<Vec<Segment>, SpeechError> {
+        self.transcribe_with_progress(model, pcm, language, cancelled, &|_, _| {})
+    }
+}
+
+impl LocalEngine {
+    /// [`SpeechEngine::transcribe`] that also calls `on_piece(done, total)`
+    /// after each piece of long audio.
+    pub fn transcribe_with_progress(
+        &self,
+        model: ModelId,
+        pcm: Vec<f32>,
+        language: Option<&str>,
+        cancelled: &dyn Fn() -> bool,
+        on_piece: &dyn Fn(usize, usize),
+    ) -> Result<Vec<Segment>, SpeechError> {
         let mut state = self
             .state
             .lock()
@@ -183,22 +249,28 @@ impl SpeechEngine for LocalEngine {
         } else {
             chunks(&pcm)
         };
-        let texts = run_pieces(pieces, cancelled, |piece| {
-            self.supervisor
-                .transcribe(pcm[piece].to_vec(), run.clone())
-                .map(|t| t.text)
+        let total = pieces.len();
+        let mut done = 0;
+        let parts = run_pieces(pieces, cancelled, |piece| {
+            let result = self
+                .supervisor
+                .transcribe(pcm[piece.clone()].to_vec(), run.clone())
+                .map(|t| timed(piece.start, piece.len(), &t))
                 .map_err(|e| {
                     // A crashed worker loses the model: load again next time.
                     state.model = None;
                     SpeechError::Engine(e.to_string())
-                })
+                });
+            done += 1;
+            on_piece(done, total);
+            result
         })?;
         state.last_used = Some(Instant::now());
-        let text = join(texts);
-        if text.is_empty() {
+        let segments: Vec<Segment> = parts.into_iter().flatten().collect();
+        if join_text(&segments).is_empty() {
             return Err(SpeechError::Empty);
         }
-        Ok(text)
+        Ok(segments)
     }
 }
 
@@ -223,15 +295,6 @@ fn chunks(pcm: &[f32]) -> Vec<Range<usize>> {
 
 fn energy(frame: &[f32]) -> f32 {
     frame.iter().map(|s| s * s).sum()
-}
-
-fn join(texts: Vec<String>) -> String {
-    texts
-        .iter()
-        .map(|t| t.trim())
-        .filter(|t| !t.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
@@ -265,12 +328,78 @@ mod tests {
         assert!(got.windows(2).all(|w| w[0].end == w[1].start));
     }
 
+    fn seg(start_ms: u64, end_ms: u64, text: &str) -> Segment {
+        Segment {
+            start_ms,
+            end_ms,
+            text: text.into(),
+        }
+    }
+
+    fn model_segment(t0_ms: i64, t1_ms: i64, text: &str) -> transcribe_cpp::Segment {
+        transcribe_cpp::Segment {
+            t0_ms,
+            t1_ms,
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn join_skips_empty_pieces() {
+    fn join_text_skips_empty_segments() {
         assert_eq!(
-            join(vec![" Привет.".into(), "".into(), "Как дела? ".into()]),
+            join_text(&[
+                seg(0, 1, " Привет."),
+                seg(1, 2, ""),
+                seg(2, 3, "Как дела? ")
+            ]),
             "Привет. Как дела?"
         );
+    }
+
+    #[test]
+    fn segments_are_shifted_by_the_piece_offset() {
+        let t = Transcript {
+            text: "hello".into(),
+            segments: vec![model_segment(1000, 2500, " hello")],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(30 * RATE, 25 * RATE, &t),
+            vec![seg(31_000, 32_500, "hello")]
+        );
+    }
+
+    #[test]
+    fn text_without_segments_becomes_one_segment_over_the_piece() {
+        let t = Transcript {
+            text: " hello ".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(30 * RATE, 25 * RATE, &t),
+            vec![seg(30_000, 55_000, "hello")]
+        );
+    }
+
+    #[test]
+    fn untimed_segments_fall_back_to_the_piece() {
+        let t = Transcript {
+            text: "a b".into(),
+            segments: vec![model_segment(0, 0, "a"), model_segment(0, 0, "b")],
+            ..Default::default()
+        };
+        assert_eq!(timed(0, 10 * RATE, &t), vec![seg(0, 10_000, "a b")]);
+    }
+
+    #[test]
+    fn blank_segments_are_dropped_and_negative_times_clamp() {
+        let t = Transcript {
+            text: "x".into(),
+            segments: vec![model_segment(-20, 400, "x"), model_segment(400, 900, "  ")],
+            ..Default::default()
+        };
+        assert_eq!(timed(RATE, RATE, &t), vec![seg(1000, 1400, "x")]);
     }
 
     #[test]
@@ -325,10 +454,11 @@ mod tests {
         let pcm = read_wav_16k_mono(std::path::Path::new(&wav));
         let engine = LocalEngine::new(dir);
         let started = std::time::Instant::now();
-        let text = engine
+        let segments = engine
             .transcribe(ModelId::GigaamV3E2eRnnt, pcm, Some("ru"), &|| false)
             .expect("text");
-        eprintln!("{} ms: {text}", started.elapsed().as_millis());
+        let text = join_text(&segments);
+        eprintln!("{} ms: {text}\n{segments:?}", started.elapsed().as_millis());
         assert!(!text.trim().is_empty());
     }
 

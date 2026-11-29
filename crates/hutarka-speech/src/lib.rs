@@ -7,7 +7,7 @@ mod engine;
 #[allow(dead_code)] // Handy's streaming API and device listing, kept unused
 pub mod engine_supervisor;
 
-pub use engine::{LocalEngine, SpeechEngine, SpeechError};
+pub use engine::{LocalEngine, Segment, SpeechEngine, SpeechError, join_text};
 
 use serde::{Deserialize, Serialize};
 

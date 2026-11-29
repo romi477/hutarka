@@ -615,7 +615,7 @@ fn process(
         return;
     }
     let raw = match recognized {
-        Ok(raw) => raw,
+        Ok(segments) => hutarka_speech::join_text(&segments),
         Err(e) => {
             log::warn!("dictation {id}: recognition failed after {asr_ms} ms: {e}");
             let empty = matches!(e, SpeechError::Empty);
