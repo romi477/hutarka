@@ -3,8 +3,6 @@
 mod clipboard_lock;
 mod commands;
 mod dictation;
-#[allow(dead_code)] // Handy's streaming API and device listing, kept unused
-pub mod engine_supervisor;
 mod journal;
 mod keys;
 mod lookup;
@@ -18,7 +16,6 @@ mod selection;
 mod session;
 mod settings;
 mod settings_file;
-mod speech;
 mod translator;
 mod tray;
 mod windows;

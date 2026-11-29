@@ -1936,7 +1936,7 @@ dependencies = [
  "futures-util",
  "handy-recorder",
  "hutarka-llm",
- "libc",
+ "hutarka-speech",
  "log",
  "objc2",
  "objc2-app-kit",
@@ -1956,7 +1956,6 @@ dependencies = [
  "tauri-plugin-log",
  "tempfile",
  "tokio",
- "transcribe-cpp",
  "wiremock",
 ]
 
@@ -1984,6 +1983,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "wiremock",
+]
+
+[[package]]
+name = "hutarka-speech"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "transcribe-cpp",
 ]
 
 [[package]]

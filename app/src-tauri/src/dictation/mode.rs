@@ -46,14 +46,7 @@ impl TriggerKey {
     }
 }
 
-/// A local speech recognition model Hutarka can download and run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SpeechModelId {
-    #[serde(rename = "gigaam-v3-e2e-rnnt")]
-    GigaamV3E2eRnnt,
-    #[serde(rename = "whisper-large-v3-turbo")]
-    WhisperLargeV3Turbo,
-}
+pub use hutarka_speech::ModelId as SpeechModelId;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mode {

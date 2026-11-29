@@ -30,6 +30,21 @@ impl Lang {
         Lang::Fr,
     ];
 
+    /// ISO 639-1 code, the same as the serde name ("be").
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Ru => "ru",
+            Lang::Be => "be",
+            Lang::Pl => "pl",
+            Lang::De => "de",
+            Lang::Es => "es",
+            Lang::El => "el",
+            Lang::It => "it",
+            Lang::Fr => "fr",
+        }
+    }
+
     /// English name, used in prompts.
     pub fn name(self) -> &'static str {
         match self {
@@ -56,6 +71,7 @@ mod tests {
         for (lang, code) in Lang::ALL.into_iter().zip(codes) {
             let json = serde_json::to_string(&lang).unwrap();
             assert_eq!(json, format!("\"{code}\""));
+            assert_eq!(lang.code(), code);
             assert_eq!(serde_json::from_str::<Lang>(&json).unwrap(), lang);
         }
         assert!(serde_json::from_str::<Lang>("\"xx\"").is_err());

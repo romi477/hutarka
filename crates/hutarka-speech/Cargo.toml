@@ -1,0 +1,14 @@
+[package]
+name = "hutarka-speech"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Speech recognition (GGUF models, Metal), run in a worker process.
+transcribe-cpp = { version = "0.4.2", default-features = false, features = ["serde", "metal"] }
+libc = "0.2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

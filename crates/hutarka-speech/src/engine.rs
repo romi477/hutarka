@@ -1,6 +1,7 @@
 //! Speech recognition behind one interface. The local engine runs
 //! transcribe-cpp in a worker process ([`crate::engine_supervisor`]); a cloud
-//! engine (ElevenLabs) can implement the same trait later.
+//! engine (ElevenLabs) can implement the same trait later. Used by dictation
+//! in the app and by `hutarka transcribe`.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -9,10 +10,9 @@ use std::time::{Duration, Instant};
 
 use transcribe_cpp::{Backend, RunOptions};
 
-use crate::dictation::mode::SpeechModelId;
+use crate::ModelId;
+use crate::catalog;
 use crate::engine_supervisor::{DeviceSelector, EngineSupervisor, LoadSpec};
-use crate::models;
-use crate::translator::Lang;
 
 const RATE: usize = 16_000;
 /// Models other than Whisper take at most about 30 s per run.
@@ -23,7 +23,7 @@ const FRAME: usize = RATE / 10;
 
 #[derive(Debug)]
 pub enum SpeechError {
-    ModelMissing(SpeechModelId),
+    ModelMissing(ModelId),
     Engine(String),
     Empty,
     /// The caller gave up (Esc) before all pieces were recognized.
@@ -34,7 +34,7 @@ impl std::fmt::Display for SpeechError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SpeechError::ModelMissing(id) => {
-                write!(f, "{} is not downloaded", models::entry(*id).name)
+                write!(f, "{} is not downloaded", catalog::entry(*id).name)
             }
             SpeechError::Engine(e) => write!(f, "recognition failed: {e}"),
             SpeechError::Empty => write!(f, "no speech recognized"),
@@ -46,14 +46,14 @@ impl std::fmt::Display for SpeechError {
 pub trait SpeechEngine: Send + Sync {
     /// Starts loading `model` in the background (called when recording
     /// starts, so it is ready when recording stops).
-    fn preload(&self, model: SpeechModelId);
+    fn preload(&self, model: ModelId);
     /// `cancelled` is asked between pieces of long audio; true stops the
     /// work with [`SpeechError::Cancelled`].
     fn transcribe(
         &self,
-        model: SpeechModelId,
+        model: ModelId,
         pcm: Vec<f32>,
-        language: Lang,
+        language: Option<&str>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String, SpeechError>;
 }
@@ -84,7 +84,7 @@ pub struct LocalEngine {
 
 #[derive(Default)]
 struct Loaded {
-    model: Option<SpeechModelId>,
+    model: Option<ModelId>,
     long_form: bool,
     last_used: Option<Instant>,
 }
@@ -98,7 +98,7 @@ impl LocalEngine {
         }
     }
 
-    pub fn is_loaded(&self, model: SpeechModelId) -> bool {
+    pub fn is_loaded(&self, model: ModelId) -> bool {
         self.state
             .lock()
             .map(|s| s.model == Some(model))
@@ -122,11 +122,11 @@ impl LocalEngine {
 
     /// Loads `model` unless it is the loaded one. Holds the state lock, so a
     /// preload and a transcription never load twice.
-    fn ensure(&self, state: &mut Loaded, model: SpeechModelId) -> Result<(), SpeechError> {
+    fn ensure(&self, state: &mut Loaded, model: ModelId) -> Result<(), SpeechError> {
         if state.model == Some(model) {
             return Ok(());
         }
-        let path = models::path_of(&self.models_dir, model);
+        let path = catalog::path_of(&self.models_dir, model);
         if !path.is_file() {
             return Err(SpeechError::ModelMissing(model));
         }
@@ -141,7 +141,7 @@ impl LocalEngine {
             .map_err(|e| SpeechError::Engine(e.to_string()))?;
         log::info!(
             "speech model {} loaded in {} ms on {}",
-            models::entry(model).file,
+            catalog::entry(model).file,
             started.elapsed().as_millis(),
             info.device
         );
@@ -152,7 +152,7 @@ impl LocalEngine {
 }
 
 impl SpeechEngine for LocalEngine {
-    fn preload(&self, model: SpeechModelId) {
+    fn preload(&self, model: ModelId) {
         if let Ok(mut state) = self.state.lock() {
             state.last_used = Some(Instant::now());
             if let Err(e) = self.ensure(&mut state, model) {
@@ -163,9 +163,9 @@ impl SpeechEngine for LocalEngine {
 
     fn transcribe(
         &self,
-        model: SpeechModelId,
+        model: ModelId,
         pcm: Vec<f32>,
-        language: Lang,
+        language: Option<&str>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String, SpeechError> {
         let mut state = self
@@ -174,11 +174,8 @@ impl SpeechEngine for LocalEngine {
             .map_err(|_| SpeechError::Engine("engine lock poisoned".into()))?;
         state.last_used = Some(Instant::now());
         self.ensure(&mut state, model)?;
-        let code = serde_json::to_value(language)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string));
         let run = RunOptions {
-            language: code,
+            language: language.map(str::to_string),
             ..Default::default()
         };
         let pieces = if state.long_form {
@@ -307,19 +304,19 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let engine = LocalEngine::new(dir);
         match engine.transcribe(
-            SpeechModelId::GigaamV3E2eRnnt,
+            ModelId::GigaamV3E2eRnnt,
             vec![0.0; 1600],
-            Lang::Ru,
+            Some("ru"),
             &|| false,
         ) {
-            Err(SpeechError::ModelMissing(SpeechModelId::GigaamV3E2eRnnt)) => {}
+            Err(SpeechError::ModelMissing(ModelId::GigaamV3E2eRnnt)) => {}
             other => panic!("{other:?}"),
         }
     }
 
     /// Needs a downloaded model and a 16 kHz mono WAV of Russian speech:
     /// HUTARKA_TEST_MODEL=<dir with the gguf> HUTARKA_TEST_WAV=<file>
-    /// HUTARKA_TRANSCRIBE_WORKER_EXE=<built hutarka-app> cargo test -- --ignored
+    /// HUTARKA_TRANSCRIBE_WORKER_EXE=<built hutarka or hutarka-app> cargo test -- --ignored
     #[test]
     #[ignore]
     fn transcribes_a_russian_wav() {
@@ -329,7 +326,7 @@ mod tests {
         let engine = LocalEngine::new(dir);
         let started = std::time::Instant::now();
         let text = engine
-            .transcribe(SpeechModelId::GigaamV3E2eRnnt, pcm, Lang::Ru, &|| false)
+            .transcribe(ModelId::GigaamV3E2eRnnt, pcm, Some("ru"), &|| false)
             .expect("text");
         eprintln!("{} ms: {text}", started.elapsed().as_millis());
         assert!(!text.trim().is_empty());

@@ -22,7 +22,7 @@ use crate::journal::{self, DictationRecord, DictationStatus};
 use crate::lookup::AppState;
 use crate::recorder::Mic;
 use crate::selection::{self, Target};
-use crate::speech::{LocalEngine, SpeechEngine, SpeechError};
+use hutarka_speech::{LocalEngine, SpeechEngine, SpeechError};
 
 /// Dictations kept in memory for the menu.
 const KEEP: usize = 20;
@@ -605,9 +605,10 @@ fn process(
     let engine = dictation.engine.clone();
     let model_was_loaded = engine.is_loaded(mode.model);
     let asr_started = Instant::now();
-    let recognized = engine.transcribe(mode.model, pcm.clone(), mode.language, &|| {
-        !current(app, id)
-    });
+    let recognized =
+        engine.transcribe(mode.model, pcm.clone(), Some(mode.language.code()), &|| {
+            !current(app, id)
+        });
     let asr_ms = asr_started.elapsed().as_millis() as u64;
     if !current(app, id) {
         log::info!("dictation {id}: late recognition result dropped");

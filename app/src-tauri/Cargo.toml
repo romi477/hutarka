@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 hutarka-llm = { path = "../../crates/hutarka-llm" }
+hutarka-speech = { path = "../../crates/hutarka-speech" }
 tauri = { version = "2.11.5", features = ["macos-private-api", "tray-icon", "image-png"] }
 tauri-plugin-clipboard-manager = "2.3.2"
 tauri-plugin-global-shortcut = "2.3.1"
@@ -25,9 +26,6 @@ serde_json = "1"
 log = "0.4"
 chrono = "0.4"
 objc2-core-foundation = { version = "0.3", features = ["CFString", "CFBase", "CFMachPort", "CFRunLoop"] }
-# Speech recognition (GGUF models, Metal), run in a worker process.
-libc = "0.2"
-transcribe-cpp = { version = "0.4.2", default-features = false, features = ["serde", "metal"] }
 objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes"] }
 enigo = "0.6"
 objc2 = "0.6"
