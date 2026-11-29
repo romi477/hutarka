@@ -95,7 +95,12 @@ export interface SettingsView {
   modes: Mode[];
   /** The prompt a new mode, or a mode given a prompt, starts with. */
   mode_template: PromptSpec;
+  /** What live meetings are spoken in: picks the live model. */
+  meeting_language: MeetingLanguage;
 }
+
+/** Auto: Parakeet Ultra, language found per piece. Russian: GigaAM v3. */
+export type MeetingLanguage = "auto" | "russian";
 
 export type TriggerKey =
   | "right_command"
@@ -211,6 +216,7 @@ export const settings = {
   removeTarget: (lang: Lang) => invoke("remove_target", { lang }),
   setDefaultTarget: (lang: Lang) => invoke("set_default_target", { lang }),
   setHotkey: (hotkey: string) => invoke("set_hotkey", { hotkey }),
+  setMeetingLanguage: (language: MeetingLanguage) => invoke("set_meeting_language", { language }),
   onSection: (cb: (section: string) => void): Promise<UnlistenFn> =>
     listen<string>("settings:section", (e) => cb(e.payload)),
 };

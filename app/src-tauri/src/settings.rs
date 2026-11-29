@@ -57,6 +57,21 @@ pub struct Settings {
     /// device UID, or `None` for the Mac's default input.
     #[serde(default)]
     pub microphone: Option<String>,
+    /// What live meetings are spoken in; picks the live model.
+    #[serde(default)]
+    pub meeting_language: MeetingLanguage,
+}
+
+/// A live meeting's language. Parakeet Ultra ignores language hints, so the
+/// choice is the model: Auto is Parakeet Ultra (English, Polish and more,
+/// language detected per piece), Russian is GigaAM v3, which writes
+/// nothing but Russian.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MeetingLanguage {
+    #[default]
+    Auto,
+    Russian,
 }
 
 impl Default for Settings {
@@ -131,6 +146,7 @@ fn shipped() -> &'static Shipped {
                 prompts: f.prompts,
                 modes: f.modes,
                 microphone: None,
+                meeting_language: MeetingLanguage::Auto,
             },
             template,
             previous_templates: f.previous_translate_templates,
@@ -346,6 +362,7 @@ pub struct SettingsView {
     pub mode_template: PromptSpec,
     /// Every language a card can have, in list order.
     pub languages: Vec<Lang>,
+    pub meeting_language: MeetingLanguage,
 }
 
 /// Last six characters of a key of at least 20 (real keys are ~100).
@@ -367,6 +384,7 @@ impl From<&Settings> for SettingsView {
             modes: s.modes.clone(),
             mode_template: shipped().mode_template.clone(),
             languages: Lang::ALL.to_vec(),
+            meeting_language: s.meeting_language,
         }
     }
 }
@@ -473,6 +491,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         obj.get("microphone").or(obj.get("meeting_mic")),
         "microphone",
         &mut s.microphone,
+        &mut bad,
+    );
+    take(
+        obj.get("meeting_language"),
+        "meeting_language",
+        &mut s.meeting_language,
         &mut bad,
     );
     match obj.get("targets") {
@@ -592,6 +616,20 @@ mod tests {
 
     fn langs(targets: &[Target]) -> Vec<(Lang, bool)> {
         targets.iter().map(|t| (t.lang, t.default)).collect()
+    }
+
+    #[test]
+    fn meeting_language_is_kept_and_a_bad_one_falls_back_to_auto() {
+        let (s, bad) = from_stored(json!({"meeting_language": "russian"}));
+        assert_eq!(s.meeting_language, MeetingLanguage::Russian);
+        assert!(bad.is_empty());
+        assert_eq!(
+            from_stored(json!({})).0.meeting_language,
+            MeetingLanguage::Auto
+        );
+        let (s, bad) = from_stored(json!({"meeting_language": "klingon"}));
+        assert_eq!(s.meeting_language, MeetingLanguage::Auto);
+        assert_eq!(bad, vec!["meeting_language".to_string()]);
     }
 
     #[test]

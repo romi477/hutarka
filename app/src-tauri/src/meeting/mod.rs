@@ -12,18 +12,20 @@ use std::sync::Arc;
 use hutarka_speech::{LocalEngine, ModelId, Segment, SpeechEngine, SpeechError, catalog};
 use tauri::{AppHandle, Manager};
 
+use crate::settings::MeetingLanguage;
+
 pub use session::{LiveFactory, Meetings, Mode, State, Status, elapsed_label};
 
-/// Parakeet Ultra in its own worker process, for one live meeting; the
-/// worker exits when the meeting's transcript is done with it.
-struct Parakeet(LocalEngine);
+/// A live meeting's model in its own worker process; the worker exits when
+/// the meeting's transcript is done with it.
+struct Local {
+    engine: LocalEngine,
+    model: ModelId,
+}
 
-impl live::Transcriber for Parakeet {
+impl live::Transcriber for Local {
     fn transcribe(&self, pcm: Vec<f32>) -> Result<Vec<Segment>, String> {
-        match self
-            .0
-            .transcribe(ModelId::ParakeetUltra, pcm, None, &|| false)
-        {
+        match self.engine.transcribe(self.model, pcm, None, &|| false) {
             Ok(segments) => Ok(segments),
             Err(SpeechError::Empty) => Ok(Vec::new()),
             Err(e) => Err(e.to_string()),
@@ -31,18 +33,35 @@ impl live::Transcriber for Parakeet {
     }
 }
 
-/// Live meetings recognize with Parakeet Ultra (Russian, English, Polish
-/// and more in one model), apart from dictation's engine.
-pub fn live_factory(models_dir: PathBuf) -> LiveFactory {
+/// The model live meetings recognize with, for Settings › Audio capture's
+/// Meeting language.
+pub fn live_model(language: MeetingLanguage) -> ModelId {
+    match language {
+        MeetingLanguage::Auto => ModelId::ParakeetUltra,
+        MeetingLanguage::Russian => ModelId::GigaamV3E2eRnnt,
+    }
+}
+
+/// Live meetings recognize with the Meeting language's model (read when a
+/// recording starts), apart from dictation's engine.
+pub fn live_factory(
+    models_dir: PathBuf,
+    language: impl Fn() -> MeetingLanguage + Send + Sync + 'static,
+) -> LiveFactory {
     Box::new(move |_dir| {
-        if !catalog::path_of(&models_dir, ModelId::ParakeetUltra).is_file() {
-            return Err(
-                "Live transcript needs Parakeet Ultra: download it in Settings › Speech".into(),
-            );
+        let model = live_model(language());
+        if !catalog::path_of(&models_dir, model).is_file() {
+            return Err(format!(
+                "Live transcript needs {}: download it in Settings › Speech",
+                catalog::entry(model).name
+            ));
         }
-        let engine = Arc::new(Parakeet(LocalEngine::new(models_dir.clone())));
+        let engine = Arc::new(Local {
+            engine: LocalEngine::new(models_dir.clone()),
+            model,
+        });
         let warm = engine.clone();
-        std::thread::spawn(move || warm.0.preload(ModelId::ParakeetUltra));
+        std::thread::spawn(move || warm.engine.preload(model));
         Ok(engine)
     })
 }
@@ -72,4 +91,18 @@ pub fn is_recording(app: &AppHandle) -> bool {
 pub fn state(app: &AppHandle) -> State {
     app.try_state::<Meetings>()
         .map_or(State::Idle, |m| m.status().state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meeting_language_picks_the_live_model() {
+        assert_eq!(live_model(MeetingLanguage::Auto), ModelId::ParakeetUltra);
+        assert_eq!(
+            live_model(MeetingLanguage::Russian),
+            ModelId::GigaamV3E2eRnnt
+        );
+    }
 }

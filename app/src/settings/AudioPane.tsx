@@ -1,8 +1,22 @@
 import { useEffect, useState } from "react";
-import { meeting, speech, type SpeechPermissions } from "@/lib/api";
+import {
+  meeting,
+  settings,
+  speech,
+  type MeetingLanguage,
+  type ModelInfo,
+  type SpeechModelId,
+  type SpeechPermissions,
+} from "@/lib/api";
 import { Permission, SectionTitle } from "./SpeechPane";
 
 const muted = { color: "var(--muted)" };
+
+/** The live model each Meeting language uses (Rust `meeting::live_model`). */
+const LIVE_MODEL: Record<MeetingLanguage, SpeechModelId> = {
+  auto: "parakeet-ultra",
+  russian: "gigaam-v3-e2e-rnnt",
+};
 
 /** Settings › Audio capture: what meeting recording needs. Recording itself
  *  is started from the menu bar, the microphone is chosen in General. */
@@ -10,12 +24,17 @@ export function AudioPane() {
   const [systemAudio, setSystemAudio] = useState<boolean | null>(null);
   const [perms, setPerms] = useState<SpeechPermissions | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [language, setLanguage] = useState<MeetingLanguage | null>(null);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [languageError, setLanguageError] = useState<string | null>(null);
 
   useEffect(() => {
     const load = () => {
       meeting.status().then((s) => setSystemAudio(s.systemAudio));
       speech.permissions().then(setPerms);
+      speech.models().then(setModels);
     };
+    settings.get().then((s) => setLanguage(s.meeting_language));
     load();
     // Back from System Settings: show what changed.
     window.addEventListener("focus", load);
@@ -26,6 +45,13 @@ export function AudioPane() {
     setError(null);
     meeting.openFolder().catch((e) => setError(String(e)));
   };
+
+  const chooseLanguage = (next: MeetingLanguage) => {
+    setLanguage(next);
+    setLanguageError(null);
+    settings.setMeetingLanguage(next).catch((e) => setLanguageError(String(e)));
+  };
+  const liveModel = language && models.find((m) => m.id === LIVE_MODEL[language]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
@@ -53,6 +79,37 @@ export function AudioPane() {
           Without system audio, <code>them.m4a</code> stays silent.
         </p>
       </section>
+
+      {language && (
+        <section className="flex flex-col gap-1.5">
+          <SectionTitle>Meeting language</SectionTitle>
+          <select
+            aria-label="Meeting language"
+            value={language}
+            onChange={(e) => chooseLanguage(e.target.value as MeetingLanguage)}
+            className="h-[28px] max-w-[360px] rounded-md border px-2"
+            style={{ background: "var(--field)", borderColor: "var(--border)" }}
+          >
+            <option value="auto">Auto: Parakeet Ultra</option>
+            <option value="russian">Russian: GigaAM v3</option>
+          </select>
+          {liveModel && liveModel.status.state !== "ready" && (
+            <span className="text-[12px]" style={{ color: "var(--warn)" }}>
+              {liveModel.name} is not downloaded: Live transcript needs it. Download it in Speech.
+            </span>
+          )}
+          {languageError && (
+            <span className="text-[12px]" style={{ color: "var(--warn)" }}>
+              {languageError}
+            </span>
+          )}
+          <p className="m-0 text-[12px]" style={muted}>
+            The model for live transcripts, both sides. Auto finds the language of each piece (English, Polish and
+            more), and now and then mistakes a short Russian phrase for another language. Russian writes Russian
+            only: English speech comes out garbled. A recording keeps the model it started with.
+          </p>
+        </section>
+      )}
 
       <section className="flex flex-col gap-1.5">
         <SectionTitle>Meetings folder</SectionTitle>

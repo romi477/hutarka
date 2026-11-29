@@ -320,6 +320,19 @@ pub fn microphones(app: AppHandle, state: State<'_, AppState>) -> Microphones {
     }
 }
 
+/// Settings › Audio capture's Meeting language; a meeting already recording
+/// keeps the model it started with.
+#[tauri::command]
+pub fn set_meeting_language(
+    app: AppHandle,
+    language: crate::settings::MeetingLanguage,
+) -> Result<(), String> {
+    save_settings(&app, |s| {
+        s.meeting_language = language;
+        Ok(())
+    })
+}
+
 #[tauri::command]
 pub fn set_microphone(app: AppHandle, uid: Option<String>) -> Result<(), String> {
     crate::microphone::choose(&app, uid)

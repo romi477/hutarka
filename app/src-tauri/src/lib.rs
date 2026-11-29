@@ -105,6 +105,7 @@ pub fn run() {
             commands::open_meetings_folder,
             commands::microphones,
             commands::set_microphone,
+            commands::set_meeting_language,
             live_window::live_snapshot,
             live_window::live_set_pinned,
             live_window::live_copy_all,
@@ -121,6 +122,7 @@ pub fn run() {
             app.manage(dictation::coordinator::Dictation::new(models_dir.clone()));
             let on_change = handle.clone();
             let on_line = handle.clone();
+            let language = handle.clone();
             let meetings = meeting::Meetings::new(
                 meeting::helper_path(),
                 meeting::meetings_root(),
@@ -130,7 +132,9 @@ pub fn run() {
                 }),
             )
             .with_live(
-                meeting::live_factory(models_dir),
+                meeting::live_factory(models_dir, move || {
+                    language.state::<AppState>().settings().meeting_language
+                }),
                 std::sync::Arc::new(move |line| {
                     let _ = on_line.emit_to(windows::LIVE, "live:line", line);
                 }),
