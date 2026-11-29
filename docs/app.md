@@ -119,7 +119,7 @@ In the menu bar menu, at the top:
 - The menu bar icon is steady cyan while recording, dim cyan while paused. A dictation during a meeting works as usual (its pulse shows over the cyan); its words are in `me.m4a` too.
 - `me.m4a` is recorded from the microphone chosen in **Microphone** (see [Microphone](#microphone)); choosing another during a recording switches at once.
 - **Recent meetings**: the last five meeting folders; click opens one in Finder. **Open meetings folder** opens `~/Hutarka/meetings`.
-- A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`, and, even before recording, `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` (see [Microphone](#microphone)).
+- A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`, `Not saving your microphone: …` or `Not saving the system audio: …` (that file can't be written, for example the disk is full: the timer goes on, but that side is not being kept), and, even before recording, `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` (see [Microphone](#microphone)).
 
 Each recording is one folder, named by its start time:
 
@@ -129,7 +129,7 @@ Each recording is one folder, named by its start time:
   them.m4a   the computer's sound: everyone else in the call
 ```
 
-Both files are on meeting time: a pause, or a moment when a device was switching, is silence in the file, so a line at 12:34 in one file and 12:34 in the other happened together. The audio is compressed for speech (about 7 MB per hour per file). Rename a folder freely; it stays in Recent meetings while its name starts with the date and time.
+Both files are on meeting time: a pause (also one that runs until Stop), or a moment when a device was switching, is silence in the file, so a line at 12:34 in one file and 12:34 in the other happened together. The audio is compressed for speech (about 7 MB per hour per file). Rename a folder freely; it stays in Recent meetings while its name starts with the date and time.
 
 Transcribe a meeting from a terminal (see [cli.md](cli.md#transcribe)):
 
@@ -139,7 +139,7 @@ hutarka transcribe ~/Hutarka/meetings/2026-11-29_1614 > transcript.md
 
 **Permissions.** The first recording asks for **System Audio Recording** (System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only). Without it `them.m4a` stays silent and the menu says so. The microphone permission is the one dictation already uses.
 
-**If something breaks mid-call.** The recorder runs as a separate process. If it stops by itself, Hutarka starts it again within a second and the recording goes on in part files (`me.1.m4a`, …), joined into one `me.m4a` and one `them.m4a` on Stop; a few seconds around the restart are lost. After five restarts in one meeting it gives up and says "The recorder kept stopping". Quitting Hutarka while recording finishes the files first (at most 15 s). If Hutarka itself was killed, the parts are joined the next time it starts; what was recorded up to the last 5 seconds is kept.
+**If something breaks mid-call.** The recorder runs as a separate process. If it stops by itself, Hutarka starts it again within a second and the recording goes on in part files (`me.1.m4a`, …), joined into one `me.m4a` and one `them.m4a` on Stop; a few seconds around the restart are lost. After five restarts in one meeting it gives up and says "The recorder kept stopping". Quitting Hutarka while recording, or right after Stop, finishes the files first (at most 40 s). If Hutarka itself was killed, the parts are joined the next time it starts; what was recorded up to the last 5 seconds is kept. If the parts can't be joined, the menu says `Recording <folder> is in parts: …`: `me.m4a` and `them.m4a` then hold only the start, the rest is in `me.1.m4a`, `them.1.m4a`, … in the same folder (their start times are in `part.1.json`, …).
 
 ## Microphone
 
@@ -160,7 +160,7 @@ Menu bar › Settings… (⌘,).
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
 - **Speech**: the permissions dictation needs, the speech models (GigaAM v3 for Russian, 274 MB; Whisper Large v3 Turbo, 886 MB; Parakeet Ultra for English and 24 more European languages, 740 MB; each with Download with progress and Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms). Every shipped mode prompt keeps a word said twice in a row (a slip, or a garbled word and its clear repeat) only once, unless it was repeated for emphasis.
-- **Audio capture**: meeting recording: its state with Record meeting / Stop, the microphone recording now (**Change…** opens General), the meetings folder (Open), and the System audio and Microphone permissions, with a button to System Settings when one is not allowed. System audio reads "Not checked yet" until a recording has run a few seconds.
+- **Audio capture**: meeting recording: its state with Record meeting / Stop, the microphone recording now (**Change…** opens General), the meetings folder (Open), and the System audio and Microphone permissions, with a button to System Settings when one is not allowed. System audio reads "Not checked yet" until a recording has started capturing the computer's sound (or failed to).
 
 When a new version ships different default prompts, a prompt you never edited switches to the new text by itself; an edited prompt is kept as it is. To get the new default for an edited prompt, press Reset to default on it.
 

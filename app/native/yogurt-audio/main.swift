@@ -1,5 +1,7 @@
-// Copied unchanged from Yogurt (MIT), app/native/yogurt-audio/main.swift:
+// Copied from Yogurt (MIT), app/native/yogurt-audio/main.swift:
 // https://github.com/FrigadeHQ/yogurt/blob/26e49a41f7a3d87acb9761ca76d5d27314d963d3/app/native/yogurt-audio/main.swift
+// Changed in Hutarka: the error and system-audio lines below; Stop pads both files to the meeting's time (a Stop
+// while paused kept the pause out); join skips an empty first part too.
 //
 // Yogurt's recorder: the microphone (AVAudioEngine, shared with the call app: no voice processing, which silenced
 // Zoom's mic) and the computer's sound (a Core Audio process tap on every process except Yogurt,
@@ -17,6 +19,8 @@
 //   {"t":"level","me":0..1,"them":0..1}        10 times a second
 //   {"t":"warn","code":"no-system-audio"|"device-changed"|"no-mic"|"mic-gone"}   mic-gone: the chosen mic went away, back to the Mac's own
 //   {"t":"mic","uid":string|null,"name":string|null}   the mic recording now, after each start: uid null is Auto (the Mac's default input)
+//   {"t":"system-audio"}   the computer's sound is being captured (after each start of the tap)
+//   {"t":"error","track":"me"|"them","message":string}   that track's file could not be opened, written or finished
 //   {"t":"speech","track":"me"|"them","final":bool,"startMs","endMs","text","words":[{"text","startMs","endMs"}]}  Apple's on-device speech (record --speech LOCALE, macOS 26)
 // yogurt-audio speech-locales → {"available","supported":[bcp47],"installed":[bcp47]}; speech-install LOCALE → {"installed":bool}
 // stdin: pause, resume, stop (end of input also stops), mic UID or mic auto (switch without stopping). Problems go to stderr.
@@ -123,10 +127,20 @@ final class Track {
 
   /// false for a file this run did not start (never delete what is already there)
   let fresh: Bool
+  /// a recording's track: its file problems go out as error lines (join's are only logged)
+  var reports = false
+  var faulted = false
   /// the 16 kHz audio with the meeting time it starts at (Apple speech listens here too)
   var onPcm16: ((AVAudioPCMBuffer, Double) -> Void)?
 
-  init(_ name: String, dir: URL) { self.name = name; fresh = part == 0; url = dir.appendingPathComponent(part == 0 ? "\(name).m4a" : "\(name).\(part).m4a") }
+  init(_ name: String, dir: URL) { self.name = name; fresh = part == 0; reports = true; url = dir.appendingPathComponent(part == 0 ? "\(name).m4a" : "\(name).\(part).m4a") }
+
+  /// The file isn't being saved: logged, and said once on stdout
+  func fault(_ what: String) {
+    log("\(name): \(what)")
+    if reports && !faulted { send(["t": "error", "track": name, "message": what]) }
+    faulted = true
+  }
   /// a track that writes to a given file (join)
   init(_ name: String, file: URL) { self.name = name; fresh = true; url = file }
 
@@ -135,7 +149,8 @@ final class Track {
     if fresh { try? FileManager.default.removeItem(at: url) }
     // HE-AAC keeps the same playable container and crash-safe fragments. Some encoders require 32 kHz.
     for rate in [48000, 32000] {
-      guard let w = try? AVAssetWriter(outputURL: url, fileType: .m4a) else { log("can't write \(url.path)"); return }
+      let w: AVAssetWriter
+      do { w = try AVAssetWriter(outputURL: url, fileType: .m4a) } catch { fault("can't create \(url.lastPathComponent): \(error.localizedDescription)"); return }
       w.movieFragmentInterval = CMTime(value: 5, timescale: 1)
       w.shouldOptimizeForNetworkUse = false
       let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC_HE, AVSampleRateKey: rate,
@@ -150,7 +165,7 @@ final class Track {
       writer = w; input = i
       return
     }
-    log("can't start HE-AAC audio for \(url.path)")
+    fault("can't start writing \(url.lastPathComponent)")
   }
 
   /// A new run of audio (start, resume, a rebuilt device): times follow the meeting clock again
@@ -213,7 +228,11 @@ final class Track {
   }
 
   func write(_ b: AVAudioPCMBuffer) {
-    guard let input, let writer, writer.status == .writing, b.frameLength > 0 else { return }
+    guard let input, let writer, b.frameLength > 0 else { return }
+    guard writer.status == .writing else {
+      if writer.status == .failed { fault(writer.error?.localizedDescription ?? "the file can't be written") }
+      return
+    }
     var sb: CMSampleBuffer?
     var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000), presentationTimeStamp: CMTime(value: pts, timescale: 48000), decodeTimeStamp: .invalid)
     guard CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil,
@@ -225,7 +244,9 @@ final class Track {
     // a burst of padding can outpace the encoder for a moment; wait for it (up to 1 s) rather than lose time
     var tries = 0
     while !input.isReadyForMoreMediaData && tries < 200 { usleep(5000); tries += 1 }
-    if input.isReadyForMoreMediaData && input.append(sb) { pts += Int64(b.frameLength) } else { log("\(name): writer busy, dropped \(b.frameLength) samples") }
+    if input.isReadyForMoreMediaData && input.append(sb) { pts += Int64(b.frameLength) }
+    else if writer.status == .failed { fault(writer.error?.localizedDescription ?? "the file can't be written") }
+    else { log("\(name): writer busy, dropped \(b.frameLength) samples") }
   }
 
   /// 0..1 from -60 dB to 0 dB over what came in since the last call
@@ -242,11 +263,15 @@ final class Track {
   func finish(_ group: DispatchGroup) {
     flushPending()
     guard let writer, let input else { return }
+    if writer.status == .failed { fault(writer.error?.localizedDescription ?? "the file can't be written"); return }
     if writer.status != .writing { return }
     if pts == 0 { writer.cancelWriting(); try? FileManager.default.removeItem(at: url); return }
     input.markAsFinished()
     group.enter()
-    writer.finishWriting { if writer.status != .completed { log("\(self.name): \(writer.error?.localizedDescription ?? "not finished")") }; group.leave() }
+    writer.finishWriting {
+      if writer.status != .completed { self.fault("can't finish \(self.url.lastPathComponent): \(writer.error?.localizedDescription ?? "not finished")") }
+      group.leave()
+    }
   }
 }
 
@@ -758,11 +783,11 @@ final class Recorder {
       // first time: the system asks; the mic keeps recording meanwhile
       requestAudioCapture { ok in work.async {
         if !ok { self.sysAllowed = false; send(["t": "warn", "code": "no-system-audio"]); return }
-        if !self.finishing && !self.sys.start() { send(["t": "warn", "code": "no-system-audio"]) }
+        if !self.finishing { send(self.sys.start() ? ["t": "system-audio"] : ["t": "warn", "code": "no-system-audio"]) }
       } }
       return
     }
-    if !sysAllowed || !sys.start() { send(["t": "warn", "code": "no-system-audio"]) }
+    send(sysAllowed && sys.start() ? ["t": "system-audio"] : ["t": "warn", "code": "no-system-audio"])
   }
 
   func listen(_ sel: AudioObjectPropertySelector, _ fn: @escaping () -> Void) {
@@ -776,7 +801,7 @@ final class Recorder {
     let item = DispatchWorkItem { [unowned self] in
       guard !self.finishing, self.sysAllowed else { return }
       self.sys.stop(); self.them.resync()
-      if !self.sys.start() { send(["t": "warn", "code": "no-system-audio"]) }
+      send(self.sys.start() ? ["t": "system-audio"] : ["t": "warn", "code": "no-system-audio"])
       send(["t": "warn", "code": "device-changed"])
     }
     sysRebuild = item
@@ -867,8 +892,9 @@ final class Recorder {
     timer?.cancel()
     mic.stop(); sys.stop()
     me.flushPending(); them.flushPending()
-    // both files end together, so they stay the same length
-    let end = max(me.pts, them.pts)
+    // both files end together, so they stay the same length, and at the meeting's time: a Stop while paused keeps the
+    // pause as silence (file time 0 is this run's start)
+    let end = max(me.pts, them.pts, Int64(nowMs() * 48))
     me.padTo(end); them.padTo(end)
     let g = DispatchGroup()
     me.finish(g); them.finish(g)
@@ -947,7 +973,8 @@ func joinParts(_ dir: URL) -> Int32 {
     var used = 0, unreadable = false
     for (n, url, startMs) in parts {
       // a recorder that died before writing a byte (it crashed as it started) leaves an empty part: nothing to keep
-      if n > 0, ((try? fm.attributesOfItem(atPath: url.path)[.size]) as? Int) == 0 { log("join: \(url.lastPathComponent) is empty; skipped"); continue }
+      // the first part too: the parts after it keep their own place on meeting time
+      if ((try? fm.attributesOfItem(atPath: url.path)[.size]) as? Int) == 0 { log("join: \(url.lastPathComponent) is empty; skipped"); continue }
       let asset = AVURLAsset(url: url)
       guard let src = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { log("join: unreadable \(url.lastPathComponent); keeping all parts"); unreadable = true; break }
       let o = AVAssetReaderTrackOutput(track: src, outputSettings: [

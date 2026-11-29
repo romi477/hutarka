@@ -150,7 +150,7 @@ pub fn run() {
 }
 
 /// Quitting while a meeting records: its files are finished and joined
-/// first, but quitting never waits more than 15 s.
+/// first, but quitting never waits more than 40 s.
 fn finish_meeting(app: &AppHandle) {
     if !meeting::is_recording(app) {
         return;
@@ -162,7 +162,7 @@ fn finish_meeting(app: &AppHandle) {
         let _ = done.send(());
     });
     if wait
-        .recv_timeout(std::time::Duration::from_secs(15))
+        .recv_timeout(std::time::Duration::from_secs(40))
         .is_err()
     {
         log::error!("quitting before the meeting recording finished");

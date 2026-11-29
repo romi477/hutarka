@@ -37,7 +37,16 @@ impl Warning {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Warn(Warning),
-    Mic { name: Option<String> },
+    Mic {
+        name: Option<String>,
+    },
+    /// The computer's sound is being captured.
+    SystemAudio,
+    /// A track's file could not be opened, written or finished.
+    TrackError {
+        track: String,
+        message: String,
+    },
     Level,
     Pcm,
     Other,
@@ -82,6 +91,11 @@ pub fn read_events(mut r: impl BufRead, mut on: impl FnMut(Event)) -> io::Result
                 name: value["name"].as_str().map(str::to_string),
             },
             Some("level") => Event::Level,
+            Some("system-audio") => Event::SystemAudio,
+            Some("error") => Event::TrackError {
+                track: value["track"].as_str().unwrap_or_default().to_string(),
+                message: value["message"].as_str().unwrap_or_default().to_string(),
+            },
             _ => Event::Other,
         };
         on(event);
@@ -137,6 +151,21 @@ mod tests {
                 Event::Other,
                 Event::Mic {
                     name: Some("MacBook Pro Microphone".into())
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn system_audio_and_track_errors_are_read() {
+        let b = b"{\"t\":\"system-audio\"}\n{\"message\":\"disk full\",\"t\":\"error\",\"track\":\"them\"}\n";
+        assert_eq!(
+            events(b).unwrap(),
+            [
+                Event::SystemAudio,
+                Event::TrackError {
+                    track: "them".into(),
+                    message: "disk full".into()
                 }
             ]
         );

@@ -136,8 +136,9 @@ fn time_line(status: &meeting::Status) -> String {
 fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     let meetings = app.state::<Meetings>();
     let status = meetings.status();
-    let mut slot = TIME_LINE.lock().unwrap_or_else(|p| p.into_inner());
-    *slot = None;
+    // Set after building, never held across a menu call: those wait for
+    // the main thread.
+    let mut time_item = None;
     if status.state == State::Idle {
         menu.append(&MenuItem::with_id(
             app,
@@ -149,7 +150,7 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     } else {
         let line = MenuItem::new(app, time_line(&status), false, None::<&str>)?;
         menu.append(&line)?;
-        *slot = Some(line);
+        time_item = Some(line);
         let (id, label) = if status.state == State::Paused {
             ("meeting-resume", "Resume")
         } else {
@@ -170,11 +171,11 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
             None::<&str>,
         )?)?;
     }
-    drop(slot);
+    *TIME_LINE.lock().unwrap_or_else(|p| p.into_inner()) = time_item;
     let notice = status
-        .warning
-        .map(|w| w.label().to_string())
-        .or(status.error.clone());
+        .error
+        .clone()
+        .or(status.warning.map(|w| w.label().to_string()));
     if let Some(notice) = notice {
         menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
     }
@@ -317,7 +318,7 @@ fn reveal(path: &std::path::Path) {
     }
 }
 
-/// The menu's meeting actions; Record and Stop block (Stop up to 10 s and
+/// The menu's meeting actions; Record and Stop block (Stop up to 30 s and
 /// the join), so they run off the main thread.
 fn meeting_action(app: &AppHandle, id: &str) -> bool {
     let handle = app.clone();
@@ -363,8 +364,15 @@ fn meeting_action(app: &AppHandle, id: &str) -> bool {
 }
 
 /// Rebuilds the menu: after a dictation, when modes change, and when a
-/// meeting starts, stops or warns.
+/// meeting starts, stops or warns. Queued on the main thread and never
+/// waited for, so any thread can call it, holding any lock, and rebuilds
+/// land in the order they were asked for.
 pub fn refresh(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || rebuild(&handle));
+}
+
+fn rebuild(app: &AppHandle) {
     crate::dictation::feedback::show_rest_icon(app);
     let built = menu(app);
     match (app.tray_by_id("main"), built) {

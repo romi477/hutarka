@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -15,8 +15,6 @@ use super::protocol::{Event, Warning, read_events};
 
 /// Restarts after a crash, per meeting; the next crash ends the meeting.
 const MAX_RESTARTS: u32 = 5;
-/// A recording this long without a no-system-audio warning has system audio.
-const SYSTEM_AUDIO_CHECK: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,7 +37,8 @@ pub struct Status {
     #[serde(serialize_with = "warning_label")]
     pub warning: Option<Warning>,
     pub error: Option<String>,
-    /// From the latest recording: `None` until one has run for a few seconds.
+    /// From the latest recording: `None` until the helper says whether it
+    /// captures the computer's sound.
     pub system_audio: Option<bool>,
     /// The microphone recording now (while recording).
     pub mic_name: Option<String>,
@@ -64,7 +63,6 @@ pub fn elapsed_label(ms: u64) -> String {
 struct Run {
     child: Arc<Mutex<Child>>,
     stdin: Option<ChildStdin>,
-    started: Instant,
 }
 
 #[derive(Default)]
@@ -95,6 +93,9 @@ pub struct Meetings {
     helper: PathBuf,
     root: PathBuf,
     inner: Arc<Mutex<Inner>>,
+    /// Signalled when a meeting ends (`finish`), for a Stop that came
+    /// while another one was finishing it.
+    ended: Arc<Condvar>,
     on_change: Arc<dyn Fn() + Send + Sync>,
     stop_timeout: Duration,
     restart_delay: Duration,
@@ -108,8 +109,10 @@ impl Meetings {
             helper,
             root,
             inner: Arc::default(),
+            ended: Arc::default(),
             on_change: Arc::from(on_change),
-            stop_timeout: Duration::from_secs(10),
+            // Finishing pads a pause up to Stop: about 8 s for an hour.
+            stop_timeout: Duration::from_secs(30),
             restart_delay: Duration::from_secs(1),
         }
     }
@@ -153,14 +156,6 @@ impl Meetings {
             status.elapsed_ms = m.started.elapsed().as_millis() as u64;
             status.warning = m.warning;
             status.mic_name = m.mic_name.clone();
-            if status.system_audio.is_none()
-                && m.warning != Some(Warning::NoSystemAudio)
-                && m.run
-                    .as_ref()
-                    .is_some_and(|r| r.started.elapsed() >= SYSTEM_AUDIO_CHECK)
-            {
-                status.system_audio = Some(true);
-            }
         }
         status
     }
@@ -247,14 +242,19 @@ impl Meetings {
 
     /// Stops the recording and returns once its files are final: the helper
     /// has finished them (or was killed after the timeout) and any parts are
-    /// joined.
+    /// joined. A Stop while another is finishing waits for that one.
     pub fn stop(&self) {
         let (dir, run, restarts) = {
             let mut inner = self.lock();
+            let generation = inner.generation;
             let Some(m) = inner.state.as_mut() else {
                 return;
             };
             if m.stopping {
+                let _ended = self
+                    .ended
+                    .wait_while(inner, |i| i.generation == generation)
+                    .unwrap_or_else(|p| p.into_inner());
                 return;
             }
             m.stopping = true;
@@ -275,25 +275,29 @@ impl Meetings {
 
     /// Joins any parts and clears the meeting; `error` ends it with one.
     fn finish(&self, dir: &Path, restarts: u32, error: Option<String>) {
-        if restarts > 0 {
-            join(&self.helper, dir);
-        }
+        let joined = if restarts > 0 {
+            join(&self.helper, dir)
+        } else {
+            Ok(())
+        };
         {
             let mut inner = self.lock();
-            if let Some(m) = &inner.state
-                && m.warning != Some(Warning::NoSystemAudio)
-                && inner.system_audio.is_none()
-                && m.started.elapsed() >= SYSTEM_AUDIO_CHECK
-            {
-                inner.system_audio = Some(true);
-            }
             inner.state = None;
             inner.generation += 1;
-            if let Some(e) = error {
+            if let Some(e) = &error {
                 log::error!("meeting recording ended: {e}");
-                inner.error = Some(e);
+            }
+            // A track that could not be saved (already in `error`) stays
+            // in front of the reason the meeting ended.
+            let errors: Vec<String> = [inner.error.take(), error, joined.err()]
+                .into_iter()
+                .flatten()
+                .collect();
+            if !errors.is_empty() {
+                inner.error = Some(errors.join("; "));
             }
         }
+        self.ended.notify_all();
         log::info!("meeting recording finished in {}", dir.display());
         (self.on_change)();
     }
@@ -317,12 +321,20 @@ impl Meetings {
         }
     }
 
-    /// Joins the parts left by a quit or crash before their join.
+    /// Joins the parts left by a quit or crash before their join; a join
+    /// that fails is shown like a meeting's error.
     pub fn rejoin_interrupted(&self) {
         for dir in folders::recent(&self.root, usize::MAX) {
             if folders::has_parts(&dir) {
                 log::info!("joining left-over parts in {}", dir.display());
-                join(&self.helper, &dir);
+                if let Err(e) = join(&self.helper, &dir) {
+                    let mut inner = self.lock();
+                    if inner.state.is_none() {
+                        inner.error = Some(e);
+                        drop(inner);
+                        (self.on_change)();
+                    }
+                }
             }
         }
     }
@@ -367,11 +379,7 @@ impl Meetings {
             let child = child.clone();
             std::thread::spawn(move || this.watch(stdout, child, generation));
         }
-        Ok(Run {
-            child,
-            stdin,
-            started: Instant::now(),
-        })
+        Ok(Run { child, stdin })
     }
 
     /// A copy that shares the state, for threads.
@@ -380,6 +388,7 @@ impl Meetings {
             helper: self.helper.clone(),
             root: self.root.clone(),
             inner: self.inner.clone(),
+            ended: self.ended.clone(),
             on_change: self.on_change.clone(),
             stop_timeout: self.stop_timeout,
             restart_delay: self.restart_delay,
@@ -406,6 +415,27 @@ impl Meetings {
                     }
                 }
                 (self.on_change)();
+            }
+            if let Event::SystemAudio = event {
+                let mut inner = self.lock();
+                if inner.generation == generation && inner.system_audio != Some(true) {
+                    inner.system_audio = Some(true);
+                    drop(inner);
+                    (self.on_change)();
+                }
+                return;
+            }
+            if let Event::TrackError { track, message } = &event {
+                log::error!("yogurt-audio: {track} track: {message}");
+                {
+                    let mut inner = self.lock();
+                    if inner.generation != generation {
+                        return;
+                    }
+                    inner.error = Some(track_error(track, message));
+                }
+                (self.on_change)();
+                return;
             }
             if let Event::Warn(w) = event {
                 log::warn!("yogurt-audio: {}", w.label());
@@ -452,12 +482,21 @@ impl Meetings {
         }
     }
 
+    /// Replaces a run that died. `generation` is checked under the same lock
+    /// that drops the run: by now the meeting may have been stopped and
+    /// another started, whose run is not this one's to take.
     fn restart(&self, generation: u64) {
         let ended = {
             let mut inner = self.lock();
+            if inner.generation != generation {
+                return;
+            }
             let Some(m) = inner.state.as_mut() else {
                 return;
             };
+            if m.stopping {
+                return;
+            }
             m.run = None;
             if m.restarts >= MAX_RESTARTS {
                 m.stopping = true;
@@ -527,8 +566,24 @@ fn send(run: &mut Run, command: &str) {
     }
 }
 
+/// The menu's line for a track the helper could not save.
+fn track_error(track: &str, message: &str) -> String {
+    let what = match track {
+        "me" => "your microphone",
+        "them" => "the system audio",
+        other => other,
+    };
+    format!("Not saving {what}: {message}")
+}
+
 /// `yogurt-audio join`: one `me.m4a` and one `them.m4a` from the parts.
-fn join(helper: &Path, dir: &Path) {
+/// An error says the parts are still separate files in the folder.
+fn join(helper: &Path, dir: &Path) -> Result<(), String> {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let failed = format!(
+        "Recording {name} is in parts: me.m4a and them.m4a hold only the start, \
+         the rest is in me.N.m4a and them.N.m4a"
+    );
     match Command::new(helper)
         .arg("join")
         .arg("--dir")
@@ -537,13 +592,19 @@ fn join(helper: &Path, dir: &Path) {
         .stdout(Stdio::null())
         .output()
     {
-        Ok(out) if out.status.success() => {}
-        Ok(out) => log::error!(
-            "yogurt-audio join failed in {}: {}",
-            dir.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ),
-        Err(e) => log::error!("cannot run yogurt-audio join: {e}"),
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            log::error!(
+                "yogurt-audio join failed in {}: {}",
+                dir.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            Err(failed)
+        }
+        Err(e) => {
+            log::error!("cannot run yogurt-audio join: {e}");
+            Err(failed)
+        }
     }
 }
 
@@ -561,15 +622,35 @@ mod tests {
         changes: Arc<AtomicUsize>,
     }
 
+    #[derive(Default)]
+    struct Opts {
+        /// Parts that exit 1 after 0.2 s.
+        crash: &'static str,
+        /// Print no-system-audio instead of system-audio.
+        warn: bool,
+        /// Print neither (a helper still waiting for permission).
+        quiet_sys: bool,
+        /// Never read stdin.
+        ignore_stop: bool,
+        join_fails: bool,
+        /// Report that them.m4a cannot be written.
+        track_error: bool,
+    }
+
     /// A stand-in for `yogurt-audio`: writes the files its arguments name,
     /// logs its arguments and stdin, and misbehaves on request.
-    /// `crash_parts`: parts that exit 1 after 0.2 s; `warn`: print
-    /// no-system-audio; `ignore_stop`: never read stdin.
-    fn fake(crash_parts: &str, warn: bool, ignore_stop: bool) -> Fake {
+    fn fake(o: Opts) -> Fake {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("meetings");
         let log = dir.path().join("calls.log");
         let script = dir.path().join("yogurt-audio");
+        let sys = if o.warn {
+            r#"echo '{"code":"no-system-audio","t":"warn"}'"#
+        } else if o.quiet_sys {
+            ""
+        } else {
+            r#"echo '{"t":"system-audio"}'"#
+        };
         let body = format!(
             r#"#!/bin/sh
 LOG='{log}'
@@ -581,6 +662,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$cmd" = join ]; then
+  {join}
   rm -f "$dir"/me.*.m4a "$dir"/them.*.m4a
   echo x > "$dir/me.m4a"; echo x > "$dir/them.m4a"
   exit 0
@@ -588,7 +670,8 @@ fi
 if [ "$part" = 0 ]; then suffix=; else suffix=".$part"; fi
 echo x > "$dir/me$suffix.m4a"; echo x > "$dir/them$suffix.m4a"
 echo '{{"name":"Mic","t":"mic","uid":null}}'
-{warn}
+{sys}
+{track}
 case " {crash} " in *" $part "*) sleep 0.2; exit 1;; esac
 {ignore}
 while read line; do
@@ -598,18 +681,30 @@ done
 exit 0
 "#,
             log = log.display(),
-            crash = crash_parts,
-            warn = if warn {
-                r#"echo '{"code":"no-system-audio","t":"warn"}'"#
+            crash = o.crash,
+            join = if o.join_fails {
+                "echo 'join: unreadable me.1.m4a' >&2; exit 1"
             } else {
                 ""
             },
-            ignore = if ignore_stop { "sleep 30; exit 0" } else { "" },
+            track = if o.track_error {
+                r#"echo '{"message":"disk full","t":"error","track":"them"}'"#
+            } else {
+                ""
+            },
+            ignore = if o.ignore_stop {
+                "sleep 30; exit 0"
+            } else {
+                ""
+            },
         );
         std::fs::write(&script, body).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let changes = Arc::new(AtomicUsize::new(0));
         let counter = changes.clone();
+        // A helper that ignores stop is killed sooner; the others exit on
+        // stop, and a slow machine must not get them killed first.
+        let stop_timeout = if o.ignore_stop { 300 } else { 5000 };
         let meetings = Meetings::new(
             script,
             root.clone(),
@@ -617,7 +712,10 @@ exit 0
                 counter.fetch_add(1, Ordering::SeqCst);
             }),
         )
-        .with_timing(Duration::from_millis(300), Duration::from_millis(50));
+        .with_timing(
+            Duration::from_millis(stop_timeout),
+            Duration::from_millis(50),
+        );
         Fake {
             _dir: dir,
             root,
@@ -653,7 +751,7 @@ exit 0
 
     #[test]
     fn start_creates_folder_and_stop_finishes_files() {
-        let f = fake("", false, false);
+        let f = fake(Opts::default());
         f.meetings.start().unwrap();
         let status = f.meetings.status();
         assert_eq!(status.state, State::Recording);
@@ -672,7 +770,7 @@ exit 0
 
     #[test]
     fn pause_and_resume_reach_the_helper() {
-        let f = fake("", false, false);
+        let f = fake(Opts::default());
         f.meetings.start().unwrap();
         f.meetings.pause();
         assert_eq!(f.meetings.status().state, State::Paused);
@@ -686,7 +784,10 @@ exit 0
 
     #[test]
     fn crash_restarts_as_next_part_with_meeting_time() {
-        let f = fake("0", false, false);
+        let f = fake(Opts {
+            crash: "0",
+            ..Opts::default()
+        });
         f.meetings.start().unwrap();
         wait_for("restart", || log(&f).contains("--part 1 --start-ms"));
         assert_eq!(f.meetings.status().state, State::Recording);
@@ -695,7 +796,10 @@ exit 0
 
     #[test]
     fn stop_after_a_restart_joins_parts() {
-        let f = fake("0", false, false);
+        let f = fake(Opts {
+            crash: "0",
+            ..Opts::default()
+        });
         f.meetings.start().unwrap();
         let dir = f.meetings.status().dir.unwrap();
         wait_for("restart", || log(&f).contains("--part 1"));
@@ -707,7 +811,10 @@ exit 0
 
     #[test]
     fn sixth_crash_ends_the_meeting_with_an_error() {
-        let f = fake("0 1 2 3 4 5", false, false);
+        let f = fake(Opts {
+            crash: "0 1 2 3 4 5",
+            ..Opts::default()
+        });
         f.meetings.start().unwrap();
         let dir = f.meetings.status().dir.unwrap();
         wait_for("meeting ended", || f.meetings.status().state == State::Idle);
@@ -732,7 +839,10 @@ exit 0
 
     #[test]
     fn no_system_audio_warning_is_in_status() {
-        let f = fake("", true, false);
+        let f = fake(Opts {
+            warn: true,
+            ..Opts::default()
+        });
         f.meetings.start().unwrap();
         wait_for("warning", || f.meetings.status().warning.is_some());
         let status = f.meetings.status();
@@ -748,7 +858,7 @@ exit 0
 
     #[test]
     fn second_start_is_ignored() {
-        let f = fake("", false, false);
+        let f = fake(Opts::default());
         f.meetings.start().unwrap();
         let dir = f.meetings.status().dir;
         f.meetings.start().unwrap();
@@ -760,7 +870,10 @@ exit 0
 
     #[test]
     fn stop_kills_a_helper_that_ignores_stop() {
-        let f = fake("", false, true);
+        let f = fake(Opts {
+            ignore_stop: true,
+            ..Opts::default()
+        });
         f.meetings.start().unwrap();
         wait_for("helper started", || log(&f).contains("record --dir"));
         let started = Instant::now();
@@ -774,7 +887,7 @@ exit 0
 
     #[test]
     fn start_passes_the_chosen_mic() {
-        let f = fake("", false, false);
+        let f = fake(Opts::default());
         f.meetings
             .set_mic(Some("BuiltInHeadphoneInputDevice".into()));
         f.meetings.start().unwrap();
@@ -789,7 +902,7 @@ exit 0
 
     #[test]
     fn switching_mic_while_recording_reaches_the_helper() {
-        let f = fake("", false, false);
+        let f = fake(Opts::default());
         f.meetings.start().unwrap();
         wait_for("helper started", || log(&f).contains("record --dir"));
         f.meetings.set_mic(Some("USB-1".into()));
@@ -802,11 +915,107 @@ exit 0
 
     #[test]
     fn mic_in_use_comes_from_the_helper() {
-        let f = fake("", false, false);
+        let f = fake(Opts::default());
         f.meetings.start().unwrap();
         wait_for("mic reported", || f.meetings.status().mic_name.is_some());
         assert_eq!(f.meetings.status().mic_name.as_deref(), Some("Mic"));
         f.meetings.stop();
+    }
+
+    #[test]
+    fn stop_while_finishing_waits_for_the_files() {
+        let f = fake(Opts {
+            ignore_stop: true,
+            ..Opts::default()
+        });
+        f.meetings.start().unwrap();
+        wait_for("helper started", || log(&f).contains("record --dir"));
+        std::thread::scope(|s| {
+            s.spawn(|| f.meetings.stop());
+            wait_for("stopping shown", || f.meetings.status().stopping);
+            // Quit after Stop: returns only once the first Stop is done.
+            f.meetings.stop();
+            assert_eq!(f.meetings.status().state, State::Idle);
+        });
+    }
+
+    #[test]
+    fn stale_restart_leaves_the_next_meeting_alone() {
+        let f = fake(Opts::default());
+        f.meetings.start().unwrap();
+        let old = f.meetings.lock().generation;
+        f.meetings.stop();
+        f.meetings.start().unwrap();
+        wait_for("second helper", || {
+            log(&f).matches("record --dir").count() == 2
+        });
+        // The first meeting's watcher, late after a crash.
+        f.meetings.restart(old);
+        assert!(
+            f.meetings
+                .lock()
+                .state
+                .as_ref()
+                .is_some_and(|m| m.run.is_some())
+        );
+        f.meetings.stop();
+        assert_eq!(log(&f).matches("stdin stop").count(), 2, "{}", log(&f));
+        assert!(!log(&f).contains("--part"));
+    }
+
+    #[test]
+    fn failed_join_is_reported() {
+        let f = fake(Opts {
+            crash: "0",
+            join_fails: true,
+            ..Opts::default()
+        });
+        f.meetings.start().unwrap();
+        let dir = f.meetings.status().dir.unwrap();
+        wait_for("part 1 files", || dir.join("me.1.m4a").exists());
+        f.meetings.stop();
+        let error = f.meetings.status().error.unwrap_or_default();
+        assert!(error.contains("in parts"), "{error}");
+        assert!(dir.join("me.1.m4a").exists());
+    }
+
+    #[test]
+    fn system_audio_is_on_only_when_the_helper_says() {
+        let quiet = fake(Opts {
+            quiet_sys: true,
+            ..Opts::default()
+        });
+        quiet.meetings.start().unwrap();
+        wait_for("mic reported", || {
+            quiet.meetings.status().mic_name.is_some()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(quiet.meetings.status().system_audio, None);
+        quiet.meetings.stop();
+        assert_eq!(quiet.meetings.status().system_audio, None);
+
+        let f = fake(Opts::default());
+        f.meetings.start().unwrap();
+        wait_for("system audio", || {
+            f.meetings.status().system_audio == Some(true)
+        });
+        f.meetings.stop();
+    }
+
+    #[test]
+    fn track_error_is_shown_and_kept_after_stop() {
+        let f = fake(Opts {
+            track_error: true,
+            ..Opts::default()
+        });
+        f.meetings.start().unwrap();
+        wait_for("error", || f.meetings.status().error.is_some());
+        assert_eq!(f.meetings.status().state, State::Recording);
+        f.meetings.stop();
+        assert_eq!(
+            f.meetings.status().error.as_deref(),
+            Some("Not saving the system audio: disk full")
+        );
     }
 
     #[test]

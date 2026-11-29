@@ -33,7 +33,7 @@ export function AudioPane({ onOpenGeneral }: { onOpenGeneral: () => void }) {
     setError(null);
     p.catch((e) => setError(String(e)));
   };
-  const notice = status.warning ?? status.error ?? error;
+  const notice = status.error ?? status.warning ?? error;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
