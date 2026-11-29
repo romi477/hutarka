@@ -160,7 +160,7 @@ export const speech = {
     invoke("open_privacy", { kind }),
 };
 
-/** A meeting recording, from the menu bar or Settings › Audio capture. */
+/** A meeting recording, started from the menu bar. */
 export type MeetingStatus = {
   state: "idle" | "recording" | "paused";
   stopping: boolean;
@@ -191,8 +191,6 @@ export type Microphones = {
 
 export const meeting = {
   status: () => invoke<MeetingStatus>("meeting_status"),
-  start: () => invoke("meeting_start", { mode: "audio" }),
-  stop: () => invoke("meeting_stop"),
   openFolder: () => invoke("open_meetings_folder"),
 };
 

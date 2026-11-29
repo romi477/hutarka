@@ -290,18 +290,6 @@ pub fn meeting_status(meetings: State<'_, crate::meeting::Meetings>) -> crate::m
     meetings.status()
 }
 
-/// `mode`: `audio` or `live`.
-#[tauri::command]
-pub fn meeting_start(app: AppHandle, mode: Option<String>) -> Result<(), String> {
-    crate::start_meeting(&app, mode.as_deref() == Some("live"))
-}
-
-/// Returns at once; the menu and the pane follow the stop.
-#[tauri::command]
-pub fn meeting_stop(app: AppHandle) {
-    std::thread::spawn(move || app.state::<crate::meeting::Meetings>().stop());
-}
-
 #[tauri::command]
 pub fn open_meetings_folder(meetings: State<'_, crate::meeting::Meetings>) -> Result<(), String> {
     let root = meetings.root();

@@ -8,8 +8,8 @@ import { TranslatorPane } from "./TranslatorPane";
 const SECTIONS = [
   { id: "general", label: "General" },
   { id: "translator", label: "Translation" },
-  { id: "audio", label: "Audio capture" },
   { id: "speech", label: "Speech" },
+  { id: "audio", label: "Audio capture" },
 ] as const;
 
 type Section = (typeof SECTIONS)[number]["id"];
@@ -65,7 +65,7 @@ export function Settings() {
           (section === "general" ? (
             <GeneralPane view={view} onChange={reload} />
           ) : section === "audio" ? (
-            <AudioPane onOpenGeneral={() => setSection("general")} />
+            <AudioPane />
           ) : section === "speech" ? (
             <SpeechPane view={view} onChange={reload} />
           ) : (
