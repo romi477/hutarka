@@ -102,7 +102,7 @@ fn ms(samples: usize) -> u64 {
 /// gave text but no timed segments becomes one segment over the piece.
 fn timed(start: usize, len: usize, t: &Transcript) -> Vec<Segment> {
     let offset = ms(start);
-    let timed: Vec<Segment> = t
+    let segments: Vec<Segment> = t
         .segments
         .iter()
         .filter(|s| !s.text.trim().is_empty())
@@ -112,14 +112,13 @@ fn timed(start: usize, len: usize, t: &Transcript) -> Vec<Segment> {
             text: s.text.trim().to_string(),
         })
         .collect();
-    if !timed.is_empty() && timed.iter().any(|s| s.end_ms > s.start_ms) {
-        return timed;
-    }
+    let segments_timed = segments.iter().any(|s| s.end_ms > s.start_ms);
     let text = t.text.trim();
     if text.is_empty() {
-        return Vec::new();
+        return if segments_timed { segments } else { Vec::new() };
     }
-    // Word, then token times (GigaAM gives only tokens).
+    // Word or token times give sentences (Parakeet's segments span 30 s;
+    // GigaAM gives only tokens); then the model's segments (Whisper).
     let words: Vec<Unit> = t
         .words
         .iter()
@@ -130,9 +129,17 @@ fn timed(start: usize, len: usize, t: &Transcript) -> Vec<Segment> {
         .iter()
         .map(|k| (k.t0_ms, k.t1_ms, k.text.replace('\u{2581}', " ")))
         .collect();
-    for units in [words, tokens] {
-        if let Some(segments) = from_units(offset, text, &units) {
-            return segments;
+    for units in [&words, &tokens] {
+        if let Some(Units::Sentences(found)) = from_units(offset, text, units) {
+            return found;
+        }
+    }
+    if segments_timed {
+        return segments;
+    }
+    for units in [&words, &tokens] {
+        if let Some(Units::Bounds(found)) = from_units(offset, text, units) {
+            return vec![found];
         }
     }
     vec![Segment {
@@ -149,10 +156,18 @@ const PAUSE_MS: i64 = 1500;
 /// starts.
 type Unit = (i64, i64, String);
 
-/// Segments from timed words or tokens: one per sentence when the units spell
-/// `text`, else one from the first unit's start to the last unit's end.
-/// None when the units carry no times.
-fn from_units(offset: u64, text: &str, units: &[Unit]) -> Option<Vec<Segment>> {
+/// What timed words or tokens give.
+enum Units {
+    /// One segment per sentence (or stretch up to a pause): the units spell
+    /// the text.
+    Sentences(Vec<Segment>),
+    /// The units do not spell the text: one segment from the first unit's
+    /// start to the last unit's end.
+    Bounds(Segment),
+}
+
+/// Segments from timed words or tokens; None when they carry no times.
+fn from_units(offset: u64, text: &str, units: &[Unit]) -> Option<Units> {
     let units: Vec<&Unit> = units.iter().filter(|u| !u.2.trim().is_empty()).collect();
     let (first, last) = (units.first()?, units.last()?);
     if !units.iter().any(|u| u.1 > u.0) {
@@ -162,11 +177,11 @@ fn from_units(offset: u64, text: &str, units: &[Unit]) -> Option<Vec<Segment>> {
     let squash = |s: &str| s.split_whitespace().collect::<String>();
     let spelled: String = units.iter().map(|u| u.2.as_str()).collect();
     if squash(&spelled) != squash(text) {
-        return Some(vec![Segment {
+        return Some(Units::Bounds(Segment {
             start_ms: at(first.0),
             end_ms: at(last.1),
             text: text.to_string(),
-        }]);
+        }));
     }
     // Segments end at units ending in . ? ! … or before a pause of
     // PAUSE_MS; their text is cut from `text` (which keeps the model's
@@ -176,7 +191,8 @@ fn from_units(offset: u64, text: &str, units: &[Unit]) -> Option<Vec<Segment>> {
     let mut sentence: Vec<&Unit> = Vec::new();
     for (i, unit) in units.iter().enumerate() {
         sentence.push(unit);
-        let ends = unit.2.trim_end().ends_with(['.', '?', '!', '…']);
+        let ends =
+            unit.2.trim_end().ends_with(['.', '?', '!', '…']) && !ends_with_abbreviation(&sentence);
         let pause = units
             .get(i + 1)
             .is_some_and(|next| next.0 - unit.1 >= PAUSE_MS);
@@ -203,7 +219,21 @@ fn from_units(offset: u64, text: &str, units: &[Unit]) -> Option<Vec<Segment>> {
             sentence.clear();
         }
     }
-    Some(out)
+    Some(Units::Sentences(out))
+}
+
+/// Words whose full stop does not end a sentence.
+const ABBREVIATIONS: [&str; 12] = [
+    "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "jr.", "sr.", "vs.", "e.g.", "i.e.", "т.",
+];
+
+/// Whether the units so far end with an abbreviation such as "Mr.".
+fn ends_with_abbreviation(units: &[&Unit]) -> bool {
+    let joined: String = units.iter().map(|u| u.2.as_str()).collect();
+    joined
+        .split_whitespace()
+        .next_back()
+        .is_some_and(|w| ABBREVIATIONS.contains(&w.to_lowercase().as_str()))
 }
 
 /// `s` split after its first `n` non-whitespace characters.
@@ -555,6 +585,60 @@ mod tests {
                 seg(0, 440, "Привет."),
                 seg(1000, 2040, "Речь в новом модуле.")
             ]
+        );
+    }
+
+    #[test]
+    fn timed_words_win_over_coarse_segments() {
+        // Parakeet: one segment per 30 s, words with times.
+        let word = |t0_ms, t1_ms, text: &str| transcribe_cpp::Word {
+            t0_ms,
+            t1_ms,
+            text: text.into(),
+            ..Default::default()
+        };
+        let t = Transcript {
+            text: "How you doing? We've aged.".into(),
+            segments: vec![model_segment(0, 29_000, "How you doing? We've aged.")],
+            words: vec![
+                word(100, 300, "How"),
+                word(300, 500, "you"),
+                word(500, 900, "doing?"),
+                word(4000, 4300, "We've"),
+                word(4300, 4800, "aged."),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(0, 30 * RATE, &t),
+            vec![
+                seg(100, 900, "How you doing?"),
+                seg(4000, 4800, "We've aged.")
+            ]
+        );
+    }
+
+    #[test]
+    fn an_abbreviation_does_not_end_a_sentence() {
+        let word = |t0_ms, t1_ms, text: &str| transcribe_cpp::Word {
+            t0_ms,
+            t1_ms,
+            text: text.into(),
+            ..Default::default()
+        };
+        let t = Transcript {
+            text: "Hi, Mr. President. Bye.".into(),
+            words: vec![
+                word(0, 200, "Hi,"),
+                word(200, 400, "Mr."),
+                word(400, 900, "President."),
+                word(1000, 1200, "Bye."),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(0, 10 * RATE, &t),
+            vec![seg(0, 900, "Hi, Mr. President."), seg(1000, 1200, "Bye.")]
         );
     }
 
