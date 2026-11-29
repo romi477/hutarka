@@ -18,7 +18,7 @@ import {
 } from "@/lib/api";
 
 /** Meeting language choices and their models (Rust `meeting::live_model`). */
-/** "Text every": the longest piece of nonstop speech read at once. */
+/** "Chunk every": the longest piece of nonstop speech read at once. */
 const CUTS = [4, 6, 10, 15];
 
 const LANGUAGES: { value: MeetingLanguage; label: string; model: string }[] = [
@@ -450,7 +450,7 @@ export function Live() {
             className="flex items-center gap-1.5 text-[12px]"
             title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
           >
-            Text every
+            Chunk every
             <select
               value={cut}
               onChange={(e) => chooseCut(Number(e.target.value))}
