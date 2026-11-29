@@ -7,3 +7,4 @@
 pub mod chunker;
 pub mod echo;
 pub mod echo_detect;
+pub mod journal;

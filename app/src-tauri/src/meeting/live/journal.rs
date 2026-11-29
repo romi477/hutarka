@@ -1,0 +1,232 @@
+//! `live.jsonl` in a meeting folder: one recognized line per row, appended
+//! and flushed as each is finished, never rewritten, so it can be read
+//! (`tail -f`, an editor, MCP) while it grows.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::meeting::protocol::Track;
+
+pub const FILE: &str = "live.jsonl";
+
+/// One row of `live.jsonl`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    /// 1, 2, 3… in file order.
+    pub n: u64,
+    /// Meeting time, the same clock as the audio files.
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub track: Track,
+    /// `Me` or `Them`.
+    pub speaker: String,
+    /// `speech`.
+    pub kind: String,
+    pub text: String,
+    /// A me line judged to be the other side's voice picked up by the mic.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub echo: bool,
+}
+
+pub fn speaker(track: Track) -> &'static str {
+    match track {
+        Track::Me => "Me",
+        Track::Them => "Them",
+    }
+}
+
+pub struct Journal {
+    file: File,
+    next: u64,
+}
+
+impl Journal {
+    /// Opens (or creates) `dir/live.jsonl`; numbering continues after the
+    /// lines already there.
+    pub fn open(dir: &Path) -> io::Result<Journal> {
+        let last = read_lines(dir)?.last().map_or(0, |l| l.n);
+        let path = dir.join(FILE);
+        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+        // A row cut off by a crash is ended, so the next one starts clean.
+        let bytes = std::fs::read(&path)?;
+        if bytes.last().is_some_and(|&b| b != b'\n') {
+            file.write_all(b"\n")?;
+        }
+        Ok(Journal {
+            file,
+            next: last + 1,
+        })
+    }
+
+    /// Writes one line and flushes it.
+    pub fn append(
+        &mut self,
+        track: Track,
+        start_ms: u64,
+        end_ms: u64,
+        text: &str,
+        echo: bool,
+    ) -> io::Result<Line> {
+        let line = Line {
+            n: self.next,
+            start_ms,
+            end_ms,
+            track,
+            speaker: speaker(track).to_string(),
+            kind: "speech".to_string(),
+            text: text.to_string(),
+            echo,
+        };
+        let mut row = serde_json::to_vec(&line).map_err(io::Error::other)?;
+        row.push(b'\n');
+        self.file.write_all(&row)?;
+        self.file.flush()?;
+        self.next += 1;
+        Ok(line)
+    }
+}
+
+/// The lines of `dir/live.jsonl`; none when there is no file. A row that is
+/// not a line (a crash in the middle of writing it) is skipped.
+pub fn read_lines(dir: &Path) -> io::Result<Vec<Line>> {
+    let file = match File::open(dir.join(FILE)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    for row in BufReader::new(file).lines() {
+        let row = row?;
+        match serde_json::from_str::<Line>(&row) {
+            Ok(line) => out.push(line),
+            Err(_) if row.trim().is_empty() => {}
+            Err(e) => log::warn!("{FILE}: skipped a broken row: {e}"),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(dir: &Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join(FILE))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn lines_are_numbered_and_one_per_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut j = Journal::open(dir.path()).unwrap();
+        let a = j
+            .append(
+                Track::Them,
+                61_840,
+                64_210,
+                "Can you share the plan?",
+                false,
+            )
+            .unwrap();
+        j.append(Track::Me, 65_000, 66_000, "Да, скину", false)
+            .unwrap();
+        assert_eq!(a.n, 1);
+        assert_eq!(
+            rows(dir.path())[0],
+            r#"{"n":1,"start_ms":61840,"end_ms":64210,"track":"them","speaker":"Them","kind":"speech","text":"Can you share the plan?"}"#
+        );
+        let lines = read_lines(dir.path()).unwrap();
+        assert_eq!(lines.iter().map(|l| l.n).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(lines[1].speaker, "Me");
+    }
+
+    #[test]
+    fn reopen_continues_numbering() {
+        let dir = tempfile::tempdir().unwrap();
+        Journal::open(dir.path())
+            .unwrap()
+            .append(Track::Me, 0, 1, "a", false)
+            .unwrap();
+        let b = Journal::open(dir.path())
+            .unwrap()
+            .append(Track::Me, 2, 3, "b", false)
+            .unwrap();
+        assert_eq!(b.n, 2);
+    }
+
+    #[test]
+    fn echo_flag_only_when_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut j = Journal::open(dir.path()).unwrap();
+        j.append(Track::Me, 0, 1, "a", true).unwrap();
+        j.append(Track::Me, 2, 3, "b", false).unwrap();
+        let rows = rows(dir.path());
+        assert!(rows[0].ends_with(r#""echo":true}"#));
+        assert!(!rows[1].contains("echo"));
+        assert!(read_lines(dir.path()).unwrap()[0].echo);
+    }
+
+    #[test]
+    fn broken_last_row_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        Journal::open(dir.path())
+            .unwrap()
+            .append(Track::Me, 0, 1, "a", false)
+            .unwrap();
+        let mut f = OpenOptions::new()
+            .append(true)
+            .open(dir.path().join(FILE))
+            .unwrap();
+        f.write_all(br#"{"n":2,"start_ms":5,"#).unwrap();
+        assert_eq!(read_lines(dir.path()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn append_after_a_broken_row_starts_a_new_row() {
+        let dir = tempfile::tempdir().unwrap();
+        Journal::open(dir.path())
+            .unwrap()
+            .append(Track::Me, 0, 1, "a", false)
+            .unwrap();
+        let mut f = OpenOptions::new()
+            .append(true)
+            .open(dir.path().join(FILE))
+            .unwrap();
+        f.write_all(br#"{"n":2,"start_ms":5,"#).unwrap();
+        let c = Journal::open(dir.path())
+            .unwrap()
+            .append(Track::Me, 6, 7, "c", false)
+            .unwrap();
+        assert_eq!(c.n, 2);
+        let texts: Vec<String> = read_lines(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(texts, ["a", "c"]);
+    }
+
+    #[test]
+    fn text_is_kept_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "Он сказал: \"ок\"\nи ушёл";
+        Journal::open(dir.path())
+            .unwrap()
+            .append(Track::Them, 0, 1, text, false)
+            .unwrap();
+        assert_eq!(rows(dir.path()).len(), 1);
+        assert_eq!(read_lines(dir.path()).unwrap()[0].text, text);
+    }
+
+    #[test]
+    fn no_file_is_no_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_lines(dir.path()).unwrap().is_empty());
+    }
+}
