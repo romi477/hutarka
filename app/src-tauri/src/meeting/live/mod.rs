@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use hutarka_speech::Segment;
 
 use crate::meeting::protocol::Track;
+pub use chunker::MaxPiece;
 use chunker::{Chunk, Chunker};
 use echo::{EchoAudio, Seg};
 use echo_detect::EchoDetector;
@@ -328,25 +329,28 @@ impl Live {
     /// Starts writing `dir/live.jsonl` (numbering continues after lines
     /// already there). `on_line` is called for every line written,
     /// `on_warn` once per kind of trouble; both without a lock held.
+    /// `max` is the longest piece of continuous speech, read as it goes.
     pub fn start(
         dir: &Path,
         transcriber: Arc<dyn Transcriber>,
+        max: MaxPiece,
         on_line: Box<dyn Fn(&Line) + Send + Sync>,
         on_warn: Box<dyn Fn(LiveWarning) + Send + Sync>,
     ) -> io::Result<Live> {
-        Self::start_with(dir, transcriber, on_line, on_warn, Timing::default())
+        Self::start_with(dir, transcriber, max, on_line, on_warn, Timing::default())
     }
 
     fn start_with(
         dir: &Path,
         transcriber: Arc<dyn Transcriber>,
+        max: MaxPiece,
         on_line: Box<dyn Fn(&Line) + Send + Sync>,
         on_warn: Box<dyn Fn(LiveWarning) + Send + Sync>,
         timing: Timing,
     ) -> io::Result<Live> {
         let shared = Arc::new((
             Mutex::new(Shared {
-                cut: Chunker::new(),
+                cut: Chunker::with_max(max),
                 echo: EchoDetector::new(),
                 #[cfg(test)]
                 echo_override: None,
@@ -617,6 +621,7 @@ mod tests {
         let live = Live::start_with(
             dir.path(),
             Arc::new(fake),
+            MaxPiece::default(),
             Box::new(move |line| l.lock().unwrap().push(line.clone())),
             Box::new(move |warn| w.lock().unwrap().push(warn)),
             timing,

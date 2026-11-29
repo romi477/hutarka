@@ -60,6 +60,17 @@ pub struct Settings {
     /// What live meetings are spoken in; picks the live model.
     #[serde(default)]
     pub meeting_language: MeetingLanguage,
+    /// The longest piece of continuous speech a live transcript reads at
+    /// once, in seconds (4 to 15): shorter shows fast talk sooner.
+    #[serde(default = "default_live_cut_s")]
+    pub live_cut_s: u64,
+}
+
+pub const LIVE_CUT_MIN_S: u64 = 4;
+pub const LIVE_CUT_MAX_S: u64 = 15;
+
+fn default_live_cut_s() -> u64 {
+    LIVE_CUT_MAX_S
 }
 
 /// A live meeting's language. Parakeet Ultra ignores language hints, so the
@@ -147,6 +158,7 @@ fn shipped() -> &'static Shipped {
                 modes: f.modes,
                 microphone: None,
                 meeting_language: MeetingLanguage::Auto,
+                live_cut_s: LIVE_CUT_MAX_S,
             },
             template,
             previous_templates: f.previous_translate_templates,
@@ -363,6 +375,7 @@ pub struct SettingsView {
     /// Every language a card can have, in list order.
     pub languages: Vec<Lang>,
     pub meeting_language: MeetingLanguage,
+    pub live_cut_s: u64,
 }
 
 /// Last six characters of a key of at least 20 (real keys are ~100).
@@ -385,6 +398,7 @@ impl From<&Settings> for SettingsView {
             mode_template: shipped().mode_template.clone(),
             languages: Lang::ALL.to_vec(),
             meeting_language: s.meeting_language,
+            live_cut_s: s.live_cut_s,
         }
     }
 }
@@ -499,6 +513,13 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         &mut s.meeting_language,
         &mut bad,
     );
+    take(
+        obj.get("live_cut_s"),
+        "live_cut_s",
+        &mut s.live_cut_s,
+        &mut bad,
+    );
+    s.live_cut_s = s.live_cut_s.clamp(LIVE_CUT_MIN_S, LIVE_CUT_MAX_S);
     match obj.get("targets") {
         None => {}
         Some(Value::Array(cards)) => {
@@ -616,6 +637,17 @@ mod tests {
 
     fn langs(targets: &[Target]) -> Vec<(Lang, bool)> {
         targets.iter().map(|t| (t.lang, t.default)).collect()
+    }
+
+    #[test]
+    fn live_cut_is_kept_within_four_to_fifteen_seconds() {
+        assert_eq!(from_stored(json!({})).0.live_cut_s, 15);
+        assert_eq!(from_stored(json!({"live_cut_s": 6})).0.live_cut_s, 6);
+        assert_eq!(from_stored(json!({"live_cut_s": 99})).0.live_cut_s, 15);
+        assert_eq!(from_stored(json!({"live_cut_s": 1})).0.live_cut_s, 4);
+        let (s, bad) = from_stored(json!({"live_cut_s": "fast"}));
+        assert_eq!(s.live_cut_s, 15);
+        assert_eq!(bad, vec!["live_cut_s".to_string()]);
     }
 
     #[test]

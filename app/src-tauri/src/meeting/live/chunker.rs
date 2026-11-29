@@ -5,10 +5,44 @@
 //!
 //! Cuts each track's audio into pieces of speech for the recognizer. Models
 //! drop lines on long audio, so they only ever get short pieces cut at
-//! pauses. A piece ends at 1 s of silence, or at 15 s, cut at the quietest
-//! 100 ms in its last 2 s.
+//! pauses. A piece ends at 1 s of silence, or at the length limit (15 s
+//! unless set shorter, see [`MaxPiece`]), cut at the quietest 100 ms in its
+//! last 2 s.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::meeting::protocol::Track;
+
+/// The longest piece of continuous speech, 4 to 15 s. Shared: a change
+/// reaches the meeting recording now, from its open piece on. Shorter shows
+/// fast talk sooner; longer gives the recognizer more to go on.
+#[derive(Debug, Clone)]
+pub struct MaxPiece(Arc<AtomicU64>);
+
+impl MaxPiece {
+    pub const MIN_MS: u64 = 4000;
+    pub const MAX_MS: u64 = 15_000;
+
+    pub fn ms(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set_ms(&self, ms: u64) {
+        self.0
+            .store(ms.clamp(Self::MIN_MS, Self::MAX_MS), Ordering::Relaxed);
+    }
+
+    fn wins(&self) -> usize {
+        (self.ms() / 100) as usize
+    }
+}
+
+impl Default for MaxPiece {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU64::new(Self::MAX_MS)))
+    }
+}
 
 /// A piece of one track's speech.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +67,6 @@ const WIN: usize = RATE / 10;
 const SILENCE_WINS: usize = 10;
 /// A little quiet at the end so the last word isn't clipped.
 const KEEP_SILENCE_WINS: usize = 2;
-const MAX_WINS: usize = 150;
 const SEARCH_WINS: usize = 20;
 const MIN_VOICED_WINS: usize = 3;
 /// The track's noise floor is its quietest tenth over the last minute.
@@ -90,6 +123,7 @@ struct State {
 #[derive(Default)]
 pub struct Chunker {
     tracks: [State; 2],
+    max: MaxPiece,
 }
 
 fn index(track: Track) -> usize {
@@ -151,7 +185,7 @@ fn thresholds(st: &mut State, rms: f32) -> (f32, f32) {
     (level(SPEECH_FACTOR), level(LOUD_FACTOR) * CLEAR_FACTOR)
 }
 
-fn add_window(track: Track, st: &mut State, w: Win, out: &mut Vec<Chunk>) {
+fn add_window(track: Track, st: &mut State, w: Win, max_wins: usize, out: &mut Vec<Chunk>) {
     let Some(open) = st.open.as_mut() else {
         if w.voiced {
             st.open = Some(Open {
@@ -169,7 +203,7 @@ fn add_window(track: Track, st: &mut State, w: Win, out: &mut Vec<Chunk>) {
         close(track, st, out);
         return;
     }
-    if open.wins.len() >= MAX_WINS {
+    if open.wins.len() >= max_wins {
         // The quietest of the last 2 s; the first of equals, so a flat run
         // cuts as early as it may.
         let from = open.wins.len() - SEARCH_WINS;
@@ -191,14 +225,24 @@ fn add_window(track: Track, st: &mut State, w: Win, out: &mut Vec<Chunk>) {
 }
 
 impl Chunker {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Pieces of continuous speech end at `max`.
+    pub fn with_max(max: MaxPiece) -> Self {
+        Self {
+            max,
+            ..Self::default()
+        }
     }
 
     /// `ms` is the meeting time of `samples[0]`; frames may be any size.
     /// Returns the pieces this frame finished.
     pub fn push(&mut self, track: Track, ms: u64, samples: &[f32]) -> Vec<Chunk> {
         let mut out = Vec::new();
+        let max_wins = self.max.wins();
         let st = &mut self.tracks[index(track)];
         if st
             .next
@@ -224,7 +268,7 @@ impl Chunker {
                 voiced: rms >= voiced,
                 clear: rms >= clear,
             };
-            add_window(track, st, w, &mut out);
+            add_window(track, st, w, max_wins, &mut out);
         }
         st.rest = rest.to_vec();
         out
@@ -300,6 +344,46 @@ mod tests {
         assert_eq!(got[1].start_ms, got[0].start_ms + len_ms(&got[0]));
         assert!(got[0].cut, "ended by the limit, speech goes on");
         assert!(!got[1].cut, "ended by a pause");
+    }
+
+    #[test]
+    fn shorter_limit_cuts_sooner() {
+        let max = MaxPiece::default();
+        max.set_ms(6000);
+        let audio = [silence(3000), speech(20_000), silence(1200)].concat();
+        let got = feed(&mut Chunker::with_max(max), Track::Them, 0, &audio, 1600);
+        assert!(got.len() >= 4, "{}", got.len());
+        for c in &got[..got.len() - 1] {
+            assert!(len_ms(c) <= 6000 && c.cut, "{}", len_ms(c));
+        }
+    }
+
+    #[test]
+    fn limit_change_reaches_the_open_piece() {
+        let max = MaxPiece::default();
+        let mut c = Chunker::with_max(max.clone());
+        let first = feed(
+            &mut c,
+            Track::Me,
+            0,
+            &[silence(1000), speech(5000)].concat(),
+            1600,
+        );
+        assert!(first.is_empty());
+        max.set_ms(4000);
+        let next = feed(&mut c, Track::Me, 6000, &speech(1000), 1600);
+        assert_eq!(next.len(), 1);
+        assert!(len_ms(&next[0]) <= 4000 + 100, "{}", len_ms(&next[0]));
+    }
+
+    #[test]
+    fn limit_is_kept_between_four_and_fifteen_seconds() {
+        let max = MaxPiece::default();
+        assert_eq!(max.ms(), 15_000);
+        max.set_ms(1000);
+        assert_eq!(max.ms(), 4000);
+        max.set_ms(60_000);
+        assert_eq!(max.ms(), 15_000);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::folders;
 use super::live::journal::Line;
-use super::live::{Live, LiveWarning, Transcriber};
+use super::live::{Live, LiveWarning, MaxPiece, Transcriber};
 use super::protocol::{Event, Warning, read_events};
 
 /// Restarts after a crash, per meeting; the next crash ends the meeting.
@@ -143,6 +143,7 @@ pub struct Meetings {
     ended: Arc<Condvar>,
     on_change: Arc<dyn Fn() + Send + Sync>,
     live_factory: Option<Arc<LiveFactory>>,
+    max_piece: MaxPiece,
     on_line: OnLine,
     stop_timeout: Duration,
     restart_delay: Duration,
@@ -159,6 +160,7 @@ impl Meetings {
             ended: Arc::default(),
             on_change: Arc::from(on_change),
             live_factory: None,
+            max_piece: MaxPiece::default(),
             on_line: Arc::new(|_| {}),
             // Finishing pads a pause up to Stop: about 8 s for an hour.
             stop_timeout: Duration::from_secs(30),
@@ -178,6 +180,12 @@ impl Meetings {
         self.stop_timeout = stop_timeout;
         self.restart_delay = restart_delay;
         self
+    }
+
+    /// The longest piece of continuous speech the live transcript reads at
+    /// once; setting it reaches a meeting recording now.
+    pub fn set_max_piece_ms(&self, ms: u64) {
+        self.max_piece.set_ms(ms);
     }
 
     /// Where meeting folders go.
@@ -240,6 +248,7 @@ impl Meetings {
         Live::start(
             dir,
             transcriber,
+            self.max_piece.clone(),
             Box::new(move |line| on_line(line)),
             Box::new(move |w| {
                 log::warn!("{}", w.label());
@@ -529,6 +538,7 @@ impl Meetings {
             ended: self.ended.clone(),
             on_change: self.on_change.clone(),
             live_factory: self.live_factory.clone(),
+            max_piece: self.max_piece.clone(),
             on_line: self.on_line.clone(),
             stop_timeout: self.stop_timeout,
             restart_delay: self.restart_delay,

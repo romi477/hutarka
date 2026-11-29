@@ -108,6 +108,7 @@ pub fn run() {
             commands::microphones,
             commands::set_microphone,
             commands::set_meeting_language,
+            commands::set_live_cut,
             live_window::live_snapshot,
             live_window::live_set_pinned,
             live_window::live_copy_all,
@@ -149,6 +150,7 @@ pub fn run() {
                 }),
             );
             meetings.set_mic(app.state::<AppState>().settings().microphone);
+            meetings.set_max_piece_ms(app.state::<AppState>().settings().live_cut_s * 1000);
             app.manage(meetings);
             microphone::watch(handle);
             popup::create(handle)?;

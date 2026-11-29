@@ -97,6 +97,8 @@ export interface SettingsView {
   mode_template: PromptSpec;
   /** What live meetings are spoken in: picks the live model. */
   meeting_language: MeetingLanguage;
+  /** Longest piece of continuous speech the live transcript reads, 4-15 s. */
+  live_cut_s: number;
 }
 
 /** Auto: Parakeet Ultra, language found per piece. Russian: GigaAM v3. */
@@ -217,6 +219,7 @@ export const settings = {
   setDefaultTarget: (lang: Lang) => invoke("set_default_target", { lang }),
   setHotkey: (hotkey: string) => invoke("set_hotkey", { hotkey }),
   setMeetingLanguage: (language: MeetingLanguage) => invoke("set_meeting_language", { language }),
+  setLiveCut: (seconds: number) => invoke("set_live_cut", { seconds }),
   onSection: (cb: (section: string) => void): Promise<UnlistenFn> =>
     listen<string>("settings:section", (e) => cb(e.payload)),
 };

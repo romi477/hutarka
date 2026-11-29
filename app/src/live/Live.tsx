@@ -10,6 +10,9 @@ import {
 } from "@/lib/api";
 
 /** Meeting language choices and their models (Rust `meeting::live_model`). */
+/** "Text every": the longest piece of nonstop speech read at once. */
+const CUTS = [4, 6, 10, 15];
+
 const LANGUAGES: { value: MeetingLanguage; label: string; model: string }[] = [
   { value: "auto", label: "Auto", model: "parakeet-ultra" },
   { value: "russian", label: "Russian", model: "gigaam-v3-e2e-rnnt" },
@@ -56,6 +59,7 @@ export function Live() {
   const [exported, setExported] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
   const [language, setLanguage] = useState<MeetingLanguage | null>(null);
+  const [cut, setCut] = useState<number | null>(null);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [stopping, setStopping] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -107,7 +111,10 @@ export function Live() {
   // The language and models can change in Settings: read them again on focus.
   useEffect(() => {
     const read = () => {
-      settings.get().then((s) => setLanguage(s.meeting_language));
+      settings.get().then((s) => {
+        setLanguage(s.meeting_language);
+        setCut(s.live_cut_s);
+      });
       speech.models().then(setModels);
     };
     read();
@@ -174,6 +181,11 @@ export function Live() {
     settings.setMeetingLanguage(next).catch((e) => setError(String(e)));
   };
 
+  const chooseCut = (seconds: number) => {
+    setCut(seconds);
+    settings.setLiveCut(seconds).catch((e) => setError(String(e)));
+  };
+
   const togglePause = () => {
     live.pause(status?.state !== "paused").catch((e) => setError(String(e)));
   };
@@ -235,7 +247,7 @@ export function Live() {
           {exported ? "Saved" : "Export…"}
         </button>
       </div>
-      <div className="flex items-center gap-2 border-b px-4 py-1.5" style={{ borderColor: "var(--line)" }}>
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5" style={{ borderColor: "var(--line)" }}>
         {liveNow && (
           <>
             <button
@@ -252,6 +264,26 @@ export function Live() {
           </>
         )}
         <div className="flex-1" />
+        {cut != null && (
+          <label
+            className="flex items-center gap-1.5 text-[12px]"
+            title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
+          >
+            Text every
+            <select
+              value={cut}
+              onChange={(e) => chooseCut(Number(e.target.value))}
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{ background: "var(--field)", borderColor: "var(--border)" }}
+            >
+              {(CUTS.includes(cut) ? CUTS : [...CUTS, cut].sort((a, b) => a - b)).map((c) => (
+                <option key={c} value={c}>
+                  {c} s
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {language && (
           <label
             className="flex items-center gap-1.5 text-[12px]"

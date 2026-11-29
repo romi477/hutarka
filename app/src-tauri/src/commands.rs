@@ -333,6 +333,23 @@ pub fn set_meeting_language(
     })
 }
 
+/// The live transcript's longest piece of continuous speech, in seconds
+/// (kept to 4-15); a meeting recording now uses it from its open piece.
+#[tauri::command]
+pub fn set_live_cut(app: AppHandle, seconds: u64) -> Result<(), String> {
+    let seconds = seconds.clamp(
+        crate::settings::LIVE_CUT_MIN_S,
+        crate::settings::LIVE_CUT_MAX_S,
+    );
+    save_settings(&app, |s| {
+        s.live_cut_s = seconds;
+        Ok(())
+    })?;
+    app.state::<crate::meeting::Meetings>()
+        .set_max_piece_ms(seconds * 1000);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_microphone(app: AppHandle, uid: Option<String>) -> Result<(), String> {
     crate::microphone::choose(&app, uid)
