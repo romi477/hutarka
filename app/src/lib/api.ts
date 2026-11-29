@@ -175,7 +175,7 @@ export type MeetingStatus = {
 };
 
 export type Microphone = { uid: string; name: string; isDefault: boolean };
-export type MeetingMics = {
+export type Microphones = {
   chosen: string | null;
   devices: Microphone[];
   /** The chosen microphone (or the Mac default) is muted in macOS: it records silence. */
@@ -187,8 +187,12 @@ export const meeting = {
   start: () => invoke("meeting_start"),
   stop: () => invoke("meeting_stop"),
   openFolder: () => invoke("open_meetings_folder"),
-  mics: () => invoke<MeetingMics>("meeting_mics"),
-  setMic: (uid: string | null) => invoke("set_meeting_mic", { uid }),
+};
+
+/** The microphone dictation and meetings record from (Settings › General). */
+export const microphone = {
+  list: () => invoke<Microphones>("microphones"),
+  set: (uid: string | null) => invoke("set_microphone", { uid }),
 };
 
 export const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];

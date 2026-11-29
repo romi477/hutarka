@@ -1,4 +1,5 @@
-//! Microphone recording for dictation: the default input device, 16 kHz mono,
+//! Microphone recording for dictation: the chosen input device (Settings ›
+//! General), else the Mac's default; 16 kHz mono,
 //! kept in memory. The microphone is open only while a dictation records.
 
 use handy_recorder::{AudioChunk, EndReason, ErrorKind, Recorder, RecorderConfig, Sink};
@@ -70,19 +71,40 @@ pub struct Mic {
 }
 
 impl Mic {
-    /// Opens the default microphone and starts recording. `on_limit` runs once
+    /// Opens `device` (a CoreAudio UID; `None`, or a device that is not
+    /// connected, is the Mac's default input) and starts recording. `on_limit` runs once
     /// when the five-minute limit is reached, `on_failure` once when the
     /// microphone fails mid-recording; both on a recorder thread, so they
     /// should hand off to whoever calls [`Mic::stop`].
     pub fn start(
+        device: Option<&str>,
         on_limit: impl FnOnce() + Send + 'static,
         on_failure: impl FnOnce() + Send + 'static,
     ) -> Result<Mic, RecordError> {
-        let recorder =
-            Recorder::open_with_failure_handler(RecorderConfig::speech(), move |error| {
+        let on_failure = std::sync::Arc::new(std::sync::Mutex::new(Some(on_failure)));
+        let open = |device: Option<String>| {
+            let on_failure = on_failure.clone();
+            let config = RecorderConfig {
+                device,
+                ..RecorderConfig::speech()
+            };
+            Recorder::open_with_failure_handler(config, move |error| {
                 log::warn!("microphone failed: {error}");
-                on_failure();
-            })?;
+                if let Some(f) = on_failure.lock().ok().and_then(|mut f| f.take()) {
+                    f();
+                }
+            })
+        };
+        let recorder = match device {
+            Some(uid) => match open(Some(crate::microphone::recorder_id(uid))) {
+                Err(e) if e.kind() == ErrorKind::DeviceUnavailable => {
+                    log::warn!("microphone {uid} is not connected: using the default input");
+                    open(None)?
+                }
+                other => other?,
+            },
+            None => open(None)?,
+        };
         log::info!("recording from {}", recorder.info().device.name);
         let sink = LimitSink {
             samples: Vec::with_capacity(RATE * 30),

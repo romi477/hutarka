@@ -7,6 +7,7 @@ mod journal;
 mod keys;
 mod lookup;
 mod meeting;
+mod microphone;
 mod models;
 mod panel;
 mod paste;
@@ -102,8 +103,8 @@ pub fn run() {
             commands::meeting_start,
             commands::meeting_stop,
             commands::open_meetings_folder,
-            commands::meeting_mics,
-            commands::set_meeting_mic,
+            commands::microphones,
+            commands::set_microphone,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);
@@ -120,7 +121,7 @@ pub fn run() {
                 meeting::meetings_root(),
                 Box::new(move || tray::refresh(&on_change)),
             );
-            meetings.set_mic(app.state::<AppState>().settings().meeting_mic);
+            meetings.set_mic(app.state::<AppState>().settings().microphone);
             app.manage(meetings);
             popup::create(handle)?;
             panel::create(handle)?;

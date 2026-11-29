@@ -65,7 +65,7 @@ export function Settings() {
           (section === "general" ? (
             <GeneralPane view={view} onChange={reload} />
           ) : section === "audio" ? (
-            <AudioPane />
+            <AudioPane onOpenGeneral={() => setSection("general")} />
           ) : section === "speech" ? (
             <SpeechPane view={view} onChange={reload} />
           ) : (

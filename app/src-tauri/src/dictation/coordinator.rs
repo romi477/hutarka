@@ -326,7 +326,9 @@ fn start(app: &AppHandle, key: u16) {
     let target = Target::capture();
     let limit_app = app.clone();
     let lost_app = app.clone();
+    let device = app.state::<AppState>().settings().microphone;
     let mic = match Mic::start(
+        device.as_deref(),
         move || {
             log::info!("dictation {id}: five-minute limit reached");
             send(&limit_app, Command::LimitReached(id));

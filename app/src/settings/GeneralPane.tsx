@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { settings, type SettingsView } from "@/lib/api";
 import { ApiKeySection } from "./ApiKeySection";
+import { MicrophoneSection } from "./MicrophoneSection";
 
 export function GeneralPane({ view, onChange }: { view: SettingsView; onChange: () => void }) {
   const [hotkey, setHotkey] = useState(view.hotkey);
@@ -65,6 +66,7 @@ export function GeneralPane({ view, onChange }: { view: SettingsView; onChange: 
           A key combination such as Ctrl+Alt+T, Cmd+Shift+D or Alt+Space.
         </span>
       </section>
+      <MicrophoneSection />
       <ApiKeySection view={view} onChange={onChange} />
     </>
   );

@@ -117,9 +117,9 @@ In the menu bar menu, at the top:
 
 - **Record meeting** starts. While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment).
 - The menu bar icon is steady cyan while recording, dim cyan while paused. A dictation during a meeting works as usual (its pulse shows over the cyan); its words are in `me.m4a` too.
-- **Microphone: <name>** shows the microphone meetings record from (while recording, the one actually recording) and opens the list: **Mac default (<its name>)** and every input device; the chosen one is checked. Choosing one during a recording switches at once. A headset plugged in appears within a few seconds. Choose the microphone you speak into in calls: Zoom picks its own in its settings, so the Mac default may be the built-in one even when you talk into a headset.
+- `me.m4a` is recorded from the microphone chosen in **Microphone** (see [Microphone](#microphone)); choosing another during a recording switches at once.
 - **Recent meetings**: the last five meeting folders; click opens one in Finder. **Open meetings folder** opens `~/Hutarka/meetings`.
-- A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`, and, even before recording, `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` when the meeting microphone is muted at the system level (it would record pure silence; Settings › Audio capture says the same).
+- A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`, and, even before recording, `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` (see [Microphone](#microphone)).
 
 Each recording is one folder, named by its start time:
 
@@ -141,17 +141,26 @@ hutarka transcribe ~/Hutarka/meetings/2026-11-29_1614 > transcript.md
 
 **If something breaks mid-call.** The recorder runs as a separate process. If it stops by itself, Hutarka starts it again within a second and the recording goes on in part files (`me.1.m4a`, …), joined into one `me.m4a` and one `them.m4a` on Stop; a few seconds around the restart are lost. After five restarts in one meeting it gives up and says "The recorder kept stopping". Quitting Hutarka while recording finishes the files first (at most 15 s). If Hutarka itself was killed, the parts are joined the next time it starts; what was recorded up to the last 5 seconds is kept.
 
+## Microphone
+
+One choice for dictation and meetings: menu bar › **Microphone: <name>**, or Settings › General › **Microphone**. The list has **Mac default (<its name>)** and every input device; the chosen one is checked. The menu's title shows the microphone in use (while a meeting records, the one actually recording). A headset plugged in appears within a few seconds.
+
+- Choose the microphone you speak into, such as a headset. Zoom and other call apps pick their own microphone in their settings, so the Mac default may be the built-in one even when you talk into a headset.
+- The next dictation uses the new choice; a meeting recording switches at once.
+- If the chosen microphone is not connected, dictation and meetings use the Mac's default input.
+- When macOS has the microphone muted (Audio MIDI Setup › Input › Mute), it gives pure silence; the menu shows `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` and Settings › General says the same, even before you record.
+
 ## Settings
 
 Menu bar › Settings… (⌘,).
 
-- **General**: the hotkey (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) and the Anthropic API key.
+- **General**: the hotkey (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`), the [Microphone](#microphone) for dictation and meetings, and the Anthropic API key.
 - **Translation** (also the popup's language menu › Edit prompts…): the languages you translate into and every prompt the translator sends.
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language…** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
 - **Speech**: the permissions dictation needs, the speech models (GigaAM v3 for Russian, 274 MB; Whisper Large v3 Turbo, 886 MB; Parakeet Ultra for English and 24 more European languages, 740 MB; each with Download with progress and Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms). Every shipped mode prompt keeps a word said twice in a row (a slip, or a garbled word and its clear repeat) only once, unless it was repeated for emphasis.
-- **Audio capture**: meeting recording: its state with Record meeting / Stop, the **Microphone** (the same choice as in the menu bar, remembered between launches), the meetings folder (Open), and the System audio and Microphone permissions, with a button to System Settings when one is not allowed. System audio reads "Not checked yet" until a recording has run a few seconds.
+- **Audio capture**: meeting recording: its state with Record meeting / Stop, the microphone recording now (**Change…** opens General), the meetings folder (Open), and the System audio and Microphone permissions, with a button to System Settings when one is not allowed. System audio reads "Not checked yet" until a recording has run a few seconds.
 
 When a new version ships different default prompts, a prompt you never edited switches to the new text by itself; an edited prompt is kept as it is. To get the new default for an edited prompt, press Reset to default on it.
 
@@ -182,7 +191,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - **Another dictation app reacts to the same key.** Give the mode another key in Settings › Speech.
 - **The popup opens empty although text is selected (browser, Electron app).** These often hide the selection from Accessibility; Hutarka then copies it with ⌘C. Make sure the text is really selected and the window is focused, or paste the text into the field.
 - **`me.m4a` is silent although the right microphone is chosen.** The microphone is muted in macOS (the menu then says so). Open Audio MIDI Setup (⌘ Space, `Audio MIDI Setup`), select the microphone on the left, and on the **Input** tab uncheck **Mute** in the **Master** row (and in row **1** if checked). System Settings › Sound has no such switch.
-- **Your voice in `me.m4a` is very quiet.** The built-in microphone is recording while you talk into a headset. Menu bar › Microphone: choose the headset.
+- **Your voice is very quiet (in `me.m4a`, or dictation mishears).** The built-in microphone is recording while you talk into a headset. Menu bar › Microphone: choose the headset.
 - **`them.m4a` is silent.** Settings › Audio capture › System audio. If it shows allowed but the file is still silent after a rebuild: `tccutil reset AudioCapture dev.hutarka.app`, record again and allow.
 - **Something else fails.** Look at the log file above.
 
@@ -191,5 +200,4 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - The translator hotkey is a key combination; double-tap triggers are for dictation only.
 - Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo or Parakeet Ultra can be downloaded and chosen per mode for other languages.
 - Only Anthropic models.
-- The meeting microphone choice applies to meetings only; dictation records from the Mac's default input (System Settings › Sound).
 - Meetings are not transcribed in the app and do not appear in History; use `hutarka transcribe`.

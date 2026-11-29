@@ -11,6 +11,7 @@ use crate::dictation::coordinator::Dictation;
 use crate::journal;
 use crate::lookup::AppState;
 use crate::meeting::{self, Meetings, State};
+use crate::microphone;
 use crate::windows;
 
 /// The menu's `Recording · 12:34` line, updated every second without
@@ -18,7 +19,7 @@ use crate::windows;
 static TIME_LINE: Mutex<Option<MenuItem<Wry>>> = Mutex::new(None);
 /// The microphones in the Microphone submenu, by position (`mic-<i>`), and
 /// the list the menu was built from, to rebuild it when devices change.
-static MICS: Mutex<Vec<meeting::Microphone>> = Mutex::new(Vec::new());
+static MICS: Mutex<Vec<microphone::Microphone>> = Mutex::new(Vec::new());
 /// Whether the menu was built with the muted-microphone line.
 static MUTED: Mutex<bool> = Mutex::new(false);
 
@@ -96,6 +97,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             menu.append(&MenuItem::new(app, label, false, None::<&str>)?)?;
         }
     }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    append_mics(app, &menu)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
@@ -175,17 +178,6 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     if let Some(notice) = notice {
         menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
     }
-    let muted = meeting::chosen_mic_muted(app);
-    if muted {
-        menu.append(&MenuItem::new(
-            app,
-            meeting::MUTED_LABEL,
-            false,
-            None::<&str>,
-        )?)?;
-    }
-    *MUTED.lock().unwrap_or_else(|p| p.into_inner()) = muted;
-    append_mics(app, menu)?;
     let recent = meeting::folders::recent(meetings.root(), RECENT);
     let submenu = Submenu::with_id(app, "meetings", "Recent meetings", !recent.is_empty())?;
     for (i, dir) in recent.iter().enumerate() {
@@ -209,13 +201,13 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// `Microphone: <name>` with the Mac's default input and every device;
-/// the chosen one is checked. A choice made while recording switches the
-/// recording at once.
+/// `Microphone: <name>` with the Mac's default input and every device, the
+/// chosen one checked, for dictation and meetings (a meeting recording
+/// switches at once); a line when macOS has it muted.
 fn append_mics(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
-    let mics = meeting::microphones();
-    let chosen = app.state::<AppState>().settings().meeting_mic;
-    let label = format!("Microphone: {}", meeting::mic_label(app, &mics));
+    let mics = microphone::list();
+    let chosen = app.state::<AppState>().settings().microphone;
+    let label = format!("Microphone: {}", microphone::label(app, &mics));
     let submenu = Submenu::with_id(app, "mics", label, true)?;
     let default_name = mics
         .iter()
@@ -253,6 +245,16 @@ fn append_mics(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     }
     menu.append(&submenu)?;
     *MICS.lock().unwrap_or_else(|p| p.into_inner()) = mics;
+    let muted = microphone::chosen_muted(app);
+    if muted {
+        menu.append(&MenuItem::new(
+            app,
+            microphone::MUTED_LABEL,
+            false,
+            None::<&str>,
+        )?)?;
+    }
+    *MUTED.lock().unwrap_or_else(|p| p.into_inner()) = muted;
     Ok(())
 }
 
@@ -272,7 +274,7 @@ fn mic_action(app: &AppHandle, id: &str) {
         };
         Some(mic.uid.clone())
     };
-    if let Err(e) = meeting::choose_mic(app, uid) {
+    if let Err(e) = microphone::choose(app, uid) {
         log::error!("cannot choose the microphone: {e}");
     }
 }
@@ -288,10 +290,10 @@ pub fn start_clock(app: &AppHandle) {
             std::thread::sleep(std::time::Duration::from_secs(1));
             tick = tick.wrapping_add(1);
             if tick.is_multiple_of(3) {
-                let now = meeting::microphones();
+                let now = microphone::list();
                 let changed = *MICS.lock().unwrap_or_else(|p| p.into_inner()) != now
                     || *MUTED.lock().unwrap_or_else(|p| p.into_inner())
-                        != meeting::chosen_mic_muted(&app);
+                        != microphone::chosen_muted(&app);
                 if changed {
                     refresh(&app);
                 }

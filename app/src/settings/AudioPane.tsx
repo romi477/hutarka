@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { meeting, speech, type MeetingMics, type MeetingStatus, type SpeechPermissions } from "@/lib/api";
+import { meeting, speech, type MeetingStatus, type SpeechPermissions } from "@/lib/api";
 import { Permission, SectionTitle } from "./SpeechPane";
 
 function clock(ms: number): string {
@@ -12,24 +12,18 @@ function clock(ms: number): string {
 const muted = { color: "var(--muted)" };
 
 /** Settings › Audio capture: meeting recording (audio only). */
-export function AudioPane() {
+export function AudioPane({ onOpenGeneral }: { onOpenGeneral: () => void }) {
   const [status, setStatus] = useState<MeetingStatus | null>(null);
   const [perms, setPerms] = useState<SpeechPermissions | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mics, setMics] = useState<MeetingMics | null>(null);
 
   useEffect(() => {
     const load = () => meeting.status().then(setStatus);
-    const loadMics = () => meeting.mics().then(setMics);
     load();
-    loadMics();
     speech.permissions().then(setPerms);
     const timer = setInterval(load, 1000);
-    // Devices come and go: a headset plugged in shows up within a few seconds.
-    const micTimer = setInterval(loadMics, 3000);
     return () => {
       clearInterval(timer);
-      clearInterval(micTimer);
     };
   }, []);
 
@@ -83,50 +77,17 @@ export function AudioPane() {
         </p>
       </section>
 
-      {mics && (
-        <section className="flex flex-col gap-1.5">
-          <SectionTitle>Microphone</SectionTitle>
-          <select
-            aria-label="Meeting microphone"
-            value={mics.chosen ?? ""}
-            onChange={(e) => {
-              const uid = e.target.value || null;
-              setMics({ ...mics, chosen: uid });
-              run(meeting.setMic(uid));
-            }}
-            className="h-[28px] max-w-[360px] rounded-md border px-2"
-            style={{ background: "var(--field)", borderColor: "var(--border)" }}
-          >
-            <option value="">
-              Mac default{mics.devices.find((d) => d.isDefault) ? ` (${mics.devices.find((d) => d.isDefault)!.name})` : ""}
-            </option>
-            {mics.devices.map((d) => (
-              <option key={d.uid} value={d.uid}>
-                {d.name}
-              </option>
-            ))}
-            {mics.chosen && !mics.devices.some((d) => d.uid === mics.chosen) && (
-              <option value={mics.chosen}>{mics.chosen} (not connected)</option>
-            )}
-          </select>
-          {mics.muted && (
-            <span className="text-[12px]" style={{ color: "var(--warn)" }}>
-              Muted in macOS: it records silence. Open Audio MIDI Setup, select the microphone, and uncheck Mute on the
-              Input tab.
-            </span>
-          )}
-          {on && status.micName && (
-            <span className="text-[12px]" style={muted}>
-              Recording from {status.micName}
-            </span>
-          )}
-          <p className="m-0 text-[12px]" style={muted}>
-            The microphone meetings record from; also in the menu bar (Microphone). Choose the one you speak into in
-            calls (a headset), not necessarily the one Zoom shows: Zoom picks its own. Changing it during a recording
-            switches at once. If the chosen one is unplugged, the recording goes on with the Mac's own microphone.
-          </p>
-        </section>
-      )}
+      <section className="flex flex-col gap-1.5">
+        <SectionTitle>Microphone</SectionTitle>
+        <div className="flex items-center gap-2.5 py-1">
+          <span className="min-w-0 flex-1">
+            {on && status.micName ? `Recording from ${status.micName}` : "The microphone chosen in General"}
+          </span>
+          <button type="button" onClick={onOpenGeneral} className="btn h-[26px] rounded-md px-3 text-[12px]">
+            Change…
+          </button>
+        </div>
+      </section>
 
       <section className="flex flex-col gap-1.5">
         <SectionTitle>Meetings folder</SectionTitle>
