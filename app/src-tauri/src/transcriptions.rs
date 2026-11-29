@@ -175,6 +175,12 @@ impl Transcriptions {
     fn work(&self, mut job: Arc<Job>) {
         loop {
             let cancelled = || job.cancel.load(Ordering::Acquire);
+            log::info!(
+                "transcribing {} with {}",
+                job.dir.display(),
+                catalog::entry(job.model).name
+            );
+            let started = std::time::Instant::now();
             let result = (self.runner)(&job.dir, job.model, &cancelled, &|progress| {
                 let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some((_, status)) = &mut queue.running {
@@ -182,6 +188,11 @@ impl Transcriptions {
                     (self.emit)(status.clone());
                 }
             });
+            let took = started.elapsed().as_secs_f64();
+            match &result {
+                Ok(rows) => log::info!("transcribed {rows} lines in {took:.1} s"),
+                Err(e) => log::warn!("transcription ended after {took:.1} s: {e}"),
+            }
             let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.running = None;
             let status = match result {
