@@ -70,6 +70,9 @@ pub struct Status {
     pub live_error: Option<String>,
     #[serde(serialize_with = "live_warning_label")]
     pub live_warning: Option<LiveWarning>,
+    /// The folder of the latest recording started in live mode (now or
+    /// before), for the Live window.
+    pub live_dir: Option<PathBuf>,
 }
 
 fn warning_label<S: serde::Serializer>(w: &Option<Warning>, s: S) -> Result<S::Ok, S::Error> {
@@ -112,6 +115,7 @@ struct Inner {
     /// The chosen microphone's CoreAudio UID; `None` is the default input.
     mic: Option<String>,
     live_error: Option<String>,
+    live_dir: Option<PathBuf>,
 }
 
 struct Meeting {
@@ -199,6 +203,7 @@ impl Meetings {
             live: false,
             live_error: inner.live_error.clone(),
             live_warning: None,
+            live_dir: inner.live_dir.clone(),
         };
         if let Some(m) = &inner.state {
             status.state = if m.paused {
@@ -273,6 +278,9 @@ impl Meetings {
         inner.system_audio = None;
         let generation = inner.generation;
         let mic = inner.mic.clone();
+        if mode == Mode::Live {
+            inner.live_dir = Some(dir.clone());
+        }
         let live = match mode {
             Mode::AudioOnly => None,
             Mode::Live => match self.make_live(&dir, generation) {
@@ -302,13 +310,18 @@ impl Meetings {
                 Ok(())
             }
             Err(e) => {
+                let msg = format!("Cannot start the recorder: {e}");
+                log::error!("{msg}");
+                inner.error = Some(msg.clone());
+                if mode == Mode::Live {
+                    inner.live_dir = None;
+                }
+                // Its callbacks take this lock.
+                drop(inner);
                 if let Some(live) = live {
                     live.finish(Duration::ZERO);
                 }
                 folders::remove_if_empty(&dir);
-                let msg = format!("Cannot start the recorder: {e}");
-                log::error!("{msg}");
-                inner.error = Some(msg.clone());
                 Err(msg)
             }
         }
@@ -1256,6 +1269,20 @@ exit 0
         );
         assert_eq!(*f.lines.lock().unwrap(), lines);
         assert!(!f.meetings.status().live);
+    }
+
+    #[test]
+    fn live_dir_stays_after_stop_and_audio_only_keeps_it() {
+        let f = fake(Opts::default());
+        assert_eq!(f.meetings.status().live_dir, None);
+        f.meetings.start_with(Mode::Live).unwrap();
+        let dir = f.meetings.status().dir.unwrap();
+        assert_eq!(f.meetings.status().live_dir.as_ref(), Some(&dir));
+        f.meetings.stop();
+        assert_eq!(f.meetings.status().live_dir.as_ref(), Some(&dir));
+        f.meetings.start().unwrap();
+        f.meetings.stop();
+        assert_eq!(f.meetings.status().live_dir, Some(dir));
     }
 
     #[test]

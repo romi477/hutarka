@@ -38,12 +38,17 @@ fn shown(meetings: &Meetings) -> (Option<PathBuf>, LiveStatus) {
         .clone()
         .or(status.live_warning.map(|w| w.label().to_string()));
     let live_now = status.state != State::Idle && (status.live || status.live_error.is_some());
+    // The live meeting now or the last one, even with no lines yet; else
+    // (it was renamed or removed, or none since Hutarka started) the newest
+    // folder with a live transcript.
     let dir = if live_now {
         status.dir.clone()
     } else {
-        meeting::folders::recent(meetings.root(), usize::MAX)
-            .into_iter()
-            .find(|d| d.join(journal::FILE).is_file())
+        status.live_dir.clone().filter(|d| d.is_dir()).or_else(|| {
+            meeting::folders::recent(meetings.root(), usize::MAX)
+                .into_iter()
+                .find(|d| d.join(journal::FILE).is_file())
+        })
     };
     let state = match status.state {
         _ if !live_now => "ended",

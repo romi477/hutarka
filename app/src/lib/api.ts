@@ -177,6 +177,8 @@ export type MeetingStatus = {
   /** Why a live transcript was asked for but is not written. */
   liveError: string | null;
   liveWarning: string | null;
+  /** The folder of the latest live recording (now or before). */
+  liveDir: string | null;
 };
 
 export type Microphone = { uid: string; name: string; isDefault: boolean };
