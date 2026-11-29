@@ -218,6 +218,7 @@ impl Meetings {
     }
 
     /// Starts an audio-only recording.
+    #[cfg(test)]
     pub fn start(&self) -> Result<(), String> {
         self.start_with(Mode::AudioOnly)
     }

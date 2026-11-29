@@ -140,13 +140,22 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     // the main thread.
     let mut time_item = None;
     if status.state == State::Idle {
-        menu.append(&MenuItem::with_id(
+        let record = Submenu::with_id(app, "meeting-record", "Record meeting", true)?;
+        record.append(&MenuItem::with_id(
             app,
-            "meeting-record",
-            "Record meeting",
+            "meeting-record-audio",
+            "Audio only",
             true,
             None::<&str>,
         )?)?;
+        record.append(&MenuItem::with_id(
+            app,
+            "meeting-record-live",
+            "Live transcript",
+            true,
+            None::<&str>,
+        )?)?;
+        menu.append(&record)?;
     } else {
         let line = MenuItem::new(app, time_line(&status), false, None::<&str>)?;
         menu.append(&line)?;
@@ -170,6 +179,15 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
             !status.stopping,
             None::<&str>,
         )?)?;
+        if status.live || status.live_error.is_some() {
+            menu.append(&MenuItem::with_id(
+                app,
+                "meeting-live-show",
+                "Show live transcript",
+                true,
+                None::<&str>,
+            )?)?;
+        }
     }
     *TIME_LINE.lock().unwrap_or_else(|p| p.into_inner()) = time_item;
     let notice = status
@@ -177,6 +195,13 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         .clone()
         .or(status.warning.map(|w| w.label().to_string()));
     if let Some(notice) = notice {
+        menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
+    }
+    let live_notice = status
+        .live_error
+        .clone()
+        .or(status.live_warning.map(|w| w.label().to_string()));
+    if let Some(notice) = live_notice {
         menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
     }
     let recent = meeting::folders::recent(meetings.root(), RECENT);
@@ -323,12 +348,13 @@ fn reveal(path: &std::path::Path) {
 fn meeting_action(app: &AppHandle, id: &str) -> bool {
     let handle = app.clone();
     match id {
-        "meeting-record" => {
+        "meeting-record-audio" | "meeting-record-live" => {
+            let live = id == "meeting-record-live";
             std::thread::spawn(move || {
-                let _ = handle.state::<Meetings>().start();
-                refresh(&handle);
+                let _ = crate::start_meeting(&handle, live);
             });
         }
+        "meeting-live-show" => crate::live_window::open(app),
         "meeting-pause" => {
             app.state::<Meetings>().pause();
             refresh(app);

@@ -5,6 +5,7 @@ mod commands;
 mod dictation;
 mod journal;
 mod keys;
+mod live_window;
 mod lookup;
 mod meeting;
 mod microphone;
@@ -105,6 +106,9 @@ pub fn run() {
             commands::open_meetings_folder,
             commands::microphones,
             commands::set_microphone,
+            live_window::live_snapshot,
+            live_window::live_set_pinned,
+            live_window::live_copy_all,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);
@@ -120,7 +124,10 @@ pub fn run() {
             let meetings = meeting::Meetings::new(
                 meeting::helper_path(),
                 meeting::meetings_root(),
-                Box::new(move || tray::refresh(&on_change)),
+                Box::new(move || {
+                    tray::refresh(&on_change);
+                    live_window::emit_status(&on_change);
+                }),
             )
             .with_live(
                 meeting::live_factory(models_dir),
@@ -165,6 +172,11 @@ pub fn start_meeting(app: &AppHandle, live: bool) -> Result<(), String> {
     };
     let result = app.state::<meeting::Meetings>().start_with(mode);
     tray::refresh(app);
+    if live && result.is_ok() {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || live_window::open(&handle));
+    }
+    live_window::emit_status(app);
     result
 }
 
