@@ -6,6 +6,7 @@ mod dictation;
 mod journal;
 mod keys;
 mod lookup;
+mod meeting;
 mod models;
 mod panel;
 mod paste;
