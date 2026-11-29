@@ -11,10 +11,31 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::folders;
+use super::live::journal::Line;
+use super::live::{Live, LiveWarning, Transcriber};
 use super::protocol::{Event, Warning, read_events};
 
 /// Restarts after a crash, per meeting; the next crash ends the meeting.
 const MAX_RESTARTS: u32 = 5;
+/// Stop waits this long for the live transcript to catch up.
+const LIVE_WAIT: Duration = Duration::from_secs(20);
+/// After the helper exits, Stop waits this long for its last output to be
+/// read (the live transcript's last words).
+const READER_WAIT: Duration = Duration::from_secs(2);
+
+/// How a recording starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    AudioOnly,
+    /// Audio plus `live.jsonl`, written as people speak.
+    Live,
+}
+
+/// Makes the recognizer of a live meeting (its folder given); an error is
+/// shown and the meeting records audio only.
+pub type LiveFactory = Box<dyn Fn(&Path) -> Result<Arc<dyn Transcriber>, String> + Send + Sync>;
+/// Called for every live line written, from any thread.
+pub type OnLine = Arc<dyn Fn(&Line) + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,9 +63,23 @@ pub struct Status {
     pub system_audio: Option<bool>,
     /// The microphone recording now (while recording).
     pub mic_name: Option<String>,
+    /// The recording writes a live transcript.
+    pub live: bool,
+    /// Why a live transcript was asked for but is not written; kept until
+    /// the next recording.
+    pub live_error: Option<String>,
+    #[serde(serialize_with = "live_warning_label")]
+    pub live_warning: Option<LiveWarning>,
 }
 
 fn warning_label<S: serde::Serializer>(w: &Option<Warning>, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_some(&w.map(|w| w.label()))
+}
+
+fn live_warning_label<S: serde::Serializer>(
+    w: &Option<LiveWarning>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
     s.serialize_some(&w.map(|w| w.label()))
 }
 
@@ -63,6 +98,8 @@ pub fn elapsed_label(ms: u64) -> String {
 struct Run {
     child: Arc<Mutex<Child>>,
     stdin: Option<ChildStdin>,
+    /// Signalled when its output has been read to the end.
+    read: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 #[derive(Default)]
@@ -74,6 +111,7 @@ struct Inner {
     system_audio: Option<bool>,
     /// The chosen microphone's CoreAudio UID; `None` is the default input.
     mic: Option<String>,
+    live_error: Option<String>,
 }
 
 struct Meeting {
@@ -87,6 +125,9 @@ struct Meeting {
     warning: Option<Warning>,
     /// The microphone recording now, as the helper reports it.
     mic_name: Option<String>,
+    /// The live transcript, shared with the runs' readers.
+    live: Option<Arc<Live>>,
+    live_warning: Option<LiveWarning>,
 }
 
 pub struct Meetings {
@@ -97,6 +138,8 @@ pub struct Meetings {
     /// while another one was finishing it.
     ended: Arc<Condvar>,
     on_change: Arc<dyn Fn() + Send + Sync>,
+    live_factory: Option<Arc<LiveFactory>>,
+    on_line: OnLine,
     stop_timeout: Duration,
     restart_delay: Duration,
 }
@@ -111,10 +154,19 @@ impl Meetings {
             inner: Arc::default(),
             ended: Arc::default(),
             on_change: Arc::from(on_change),
+            live_factory: None,
+            on_line: Arc::new(|_| {}),
             // Finishing pads a pause up to Stop: about 8 s for an hour.
             stop_timeout: Duration::from_secs(30),
             restart_delay: Duration::from_secs(1),
         }
+    }
+
+    /// Lets recordings start in [`Mode::Live`].
+    pub fn with_live(mut self, factory: LiveFactory, on_line: OnLine) -> Self {
+        self.live_factory = Some(Arc::new(factory));
+        self.on_line = on_line;
+        self
     }
 
     #[cfg(test)]
@@ -144,6 +196,9 @@ impl Meetings {
             error: inner.error.clone(),
             system_audio: inner.system_audio,
             mic_name: None,
+            live: false,
+            live_error: inner.live_error.clone(),
+            live_warning: None,
         };
         if let Some(m) = &inner.state {
             status.state = if m.paused {
@@ -156,17 +211,57 @@ impl Meetings {
             status.elapsed_ms = m.started.elapsed().as_millis() as u64;
             status.warning = m.warning;
             status.mic_name = m.mic_name.clone();
+            status.live = m.live.is_some();
+            status.live_warning = m.live_warning;
         }
         status
     }
 
-    /// Starts a recording in a new folder; does nothing while one is on.
+    /// Starts an audio-only recording.
     pub fn start(&self) -> Result<(), String> {
+        self.start_with(Mode::AudioOnly)
+    }
+
+    /// The live transcript of the meeting `generation` in `dir`.
+    fn make_live(&self, dir: &Path, generation: u64) -> Result<Live, String> {
+        let factory = self
+            .live_factory
+            .as_ref()
+            .ok_or("Live transcript is not available")?;
+        let transcriber = factory(dir)?;
+        let on_line = self.on_line.clone();
+        let this = self.handle();
+        Live::start(
+            dir,
+            transcriber,
+            Box::new(move |line| on_line(line)),
+            Box::new(move |w| {
+                log::warn!("{}", w.label());
+                {
+                    let mut inner = this.lock();
+                    if inner.generation != generation {
+                        return;
+                    }
+                    if let Some(m) = inner.state.as_mut() {
+                        m.live_warning = Some(w);
+                    }
+                }
+                (this.on_change)();
+            }),
+        )
+        .map_err(|e| format!("Cannot write the live transcript: {e}"))
+    }
+
+    /// Starts a recording in a new folder; does nothing while one is on.
+    /// A live transcript that cannot start leaves an audio-only recording
+    /// and says why in `live_error`.
+    pub fn start_with(&self, mode: Mode) -> Result<(), String> {
         let mut inner = self.lock();
         if inner.state.is_some() {
             return Ok(());
         }
         inner.error = None;
+        inner.live_error = None;
         let now = chrono::Local::now().naive_local();
         let dir = folders::new_folder(&self.root, now).map_err(|e| {
             let msg = format!("Cannot create the meeting folder: {e}");
@@ -177,7 +272,18 @@ impl Meetings {
         inner.system_audio = None;
         let generation = inner.generation;
         let mic = inner.mic.clone();
-        match self.spawn(&dir, 0, 0, mic.as_deref(), generation) {
+        let live = match mode {
+            Mode::AudioOnly => None,
+            Mode::Live => match self.make_live(&dir, generation) {
+                Ok(live) => Some(Arc::new(live)),
+                Err(e) => {
+                    log::error!("{e}");
+                    inner.live_error = Some(e);
+                    None
+                }
+            },
+        };
+        match self.spawn(&dir, 0, 0, mic.as_deref(), generation, live.clone()) {
             Ok(run) => {
                 log::info!("meeting recording started in {}", dir.display());
                 inner.state = Some(Meeting {
@@ -189,10 +295,15 @@ impl Meetings {
                     run: Some(run),
                     warning: None,
                     mic_name: None,
+                    live,
+                    live_warning: None,
                 });
                 Ok(())
             }
             Err(e) => {
+                if let Some(live) = live {
+                    live.finish(Duration::ZERO);
+                }
                 folders::remove_if_empty(&dir);
                 let msg = format!("Cannot start the recorder: {e}");
                 log::error!("{msg}");
@@ -269,12 +380,19 @@ impl Meetings {
         (self.on_change)();
         if let Some(run) = run {
             self.wait_or_kill(&run.child);
+            if let Some(read) = run.read {
+                let _ = read.recv_timeout(READER_WAIT);
+            }
         }
         self.finish(&dir, restarts, None);
     }
 
     /// Joins any parts and clears the meeting; `error` ends it with one.
     fn finish(&self, dir: &Path, restarts: u32, error: Option<String>) {
+        let live = self.lock().state.as_mut().and_then(|m| m.live.take());
+        if let Some(live) = live {
+            live.finish(LIVE_WAIT);
+        }
         let joined = if restarts > 0 {
             join(&self.helper, dir)
         } else {
@@ -347,6 +465,7 @@ impl Meetings {
         start_ms: u64,
         mic: Option<&str>,
         generation: u64,
+        live: Option<Arc<Live>>,
     ) -> std::io::Result<Run> {
         let mut command = Command::new(&self.helper);
         command.arg("record").arg("--dir").arg(dir);
@@ -374,12 +493,17 @@ impl Meetings {
                 }
             });
         }
+        let (read_tx, read) = std::sync::mpsc::channel();
         if let Some(stdout) = stdout {
             let this = self.handle();
             let child = child.clone();
-            std::thread::spawn(move || this.watch(stdout, child, generation));
+            std::thread::spawn(move || this.watch(stdout, child, generation, live, read_tx));
         }
-        Ok(Run { child, stdin })
+        Ok(Run {
+            child,
+            stdin,
+            read: Some(read),
+        })
     }
 
     /// A copy that shares the state, for threads.
@@ -390,6 +514,8 @@ impl Meetings {
             inner: self.inner.clone(),
             ended: self.ended.clone(),
             on_change: self.on_change.clone(),
+            live_factory: self.live_factory.clone(),
+            on_line: self.on_line.clone(),
             stop_timeout: self.stop_timeout,
             restart_delay: self.restart_delay,
         }
@@ -397,8 +523,21 @@ impl Meetings {
 
     /// Reads one run's output to its end; an end that nobody asked for is a
     /// crash, and the run is replaced by the next part.
-    fn watch(&self, stdout: impl std::io::Read, child: Arc<Mutex<Child>>, generation: u64) {
+    fn watch(
+        &self,
+        stdout: impl std::io::Read,
+        child: Arc<Mutex<Child>>,
+        generation: u64,
+        live: Option<Arc<Live>>,
+        read: std::sync::mpsc::Sender<()>,
+    ) {
         let result = read_events(BufReader::new(stdout), |event| {
+            if let Event::Pcm { track, ms, samples } = &event {
+                if let Some(live) = &live {
+                    live.push(*track, *ms, samples);
+                }
+                return;
+            }
             if let Event::Mic { name } = &event {
                 log::info!("meeting microphone: {}", name.as_deref().unwrap_or("none"));
                 {
@@ -457,6 +596,7 @@ impl Meetings {
         if let Err(e) = result {
             log::warn!("yogurt-audio output: {e}");
         }
+        let _ = read.send(());
         // Polled, so Stop can still reach the child (and kill it) meanwhile.
         let status = loop {
             match lock(&child).try_wait() {
@@ -522,14 +662,15 @@ impl Meetings {
             return;
         }
         m.restarts += 1;
-        let (dir, part, start_ms, paused) = (
+        let (dir, part, start_ms, paused, live) = (
             m.dir.clone(),
             m.restarts,
             m.started.elapsed().as_millis() as u64,
             m.paused,
+            m.live.clone(),
         );
         let mic = inner.mic.clone();
-        match self.spawn(&dir, part, start_ms, mic.as_deref(), generation) {
+        match self.spawn(&dir, part, start_ms, mic.as_deref(), generation, live) {
             Ok(mut run) => {
                 log::info!("yogurt-audio restarted as part {part}");
                 if paused {
@@ -611,6 +752,9 @@ fn join(helper: &Path, dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meeting::live::Transcriber;
+    use crate::meeting::live::journal::read_lines;
+    use crate::meeting::protocol::Track;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -620,6 +764,46 @@ mod tests {
         log: PathBuf,
         meetings: Meetings,
         changes: Arc<AtomicUsize>,
+        /// Live lines as `on_line` gave them.
+        lines: Arc<Mutex<Vec<Line>>>,
+    }
+
+    /// Answers `piece of N ms` for each piece.
+    struct Pieces;
+    impl Transcriber for Pieces {
+        fn transcribe(&self, pcm: Vec<f32>) -> Result<Vec<hutarka_speech::Segment>, String> {
+            let len = pcm.len() as u64 / 16;
+            Ok(vec![hutarka_speech::Segment {
+                start_ms: 0,
+                end_ms: len,
+                text: format!("piece of {len} ms"),
+            }])
+        }
+    }
+
+    /// What the helper prints for `ms` of audio on both tracks from
+    /// meeting time `from`: quiet, 2 s of speech, quiet.
+    fn pcm_lines(from: u64, ms: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for frame in 0..ms / 100 {
+            let at = from + frame as u64 * 100;
+            let talking = (1000..3000).contains(&(frame * 100));
+            for track in ["me", "them"] {
+                out.extend(
+                    format!("{{\"ms\":{at},\"n\":1600,\"t\":\"pcm\",\"track\":\"{track}\"}}\n")
+                        .bytes(),
+                );
+                for i in 0..1600 {
+                    let v = if talking {
+                        0.05 * (i as f32 * 0.0864).sin()
+                    } else {
+                        0.0
+                    };
+                    out.extend(v.to_le_bytes());
+                }
+            }
+        }
+        out
     }
 
     #[derive(Default)]
@@ -635,6 +819,11 @@ mod tests {
         join_fails: bool,
         /// Report that them.m4a cannot be written.
         track_error: bool,
+        /// Print 5 s of audio on both tracks (part N from meeting time
+        /// N * 10 s).
+        pcm: bool,
+        /// The live transcript's model is not downloaded.
+        model_missing: bool,
     }
 
     /// A stand-in for `yogurt-audio`: writes the files its arguments name,
@@ -672,6 +861,7 @@ echo x > "$dir/me$suffix.m4a"; echo x > "$dir/them$suffix.m4a"
 echo '{{"name":"Mic","t":"mic","uid":null}}'
 {sys}
 {track}
+[ -f "{pcm}.$part" ] && cat "{pcm}.$part"
 case " {crash} " in *" $part "*) sleep 0.2; exit 1;; esac
 {ignore}
 while read line; do
@@ -681,6 +871,7 @@ done
 exit 0
 "#,
             log = log.display(),
+            pcm = dir.path().join("pcm").display(),
             crash = o.crash,
             join = if o.join_fails {
                 "echo 'join: unreadable me.1.m4a' >&2; exit 1"
@@ -699,6 +890,12 @@ exit 0
             },
         );
         std::fs::write(&script, body).unwrap();
+        if o.pcm {
+            for part in 0..3u64 {
+                let bytes = pcm_lines(part * 10_000, 5000);
+                std::fs::write(dir.path().join(format!("pcm.{part}")), bytes).unwrap();
+            }
+        }
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let changes = Arc::new(AtomicUsize::new(0));
         let counter = changes.clone();
@@ -716,12 +913,26 @@ exit 0
             Duration::from_millis(stop_timeout),
             Duration::from_millis(50),
         );
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let seen = lines.clone();
+        let missing = o.model_missing;
+        let meetings = meetings.with_live(
+            Box::new(move |_| {
+                if missing {
+                    Err("Live transcript needs Parakeet Ultra".to_string())
+                } else {
+                    Ok(Arc::new(Pieces) as Arc<dyn Transcriber>)
+                }
+            }),
+            Arc::new(move |line: &Line| seen.lock().unwrap().push(line.clone())),
+        );
         Fake {
             _dir: dir,
             root,
             log,
             meetings,
             changes,
+            lines,
         }
     }
 
@@ -1016,6 +1227,97 @@ exit 0
             f.meetings.status().error.as_deref(),
             Some("Not saving the system audio: disk full")
         );
+    }
+
+    #[test]
+    fn live_meeting_writes_live_jsonl() {
+        let f = fake(Opts {
+            pcm: true,
+            ..Default::default()
+        });
+        f.meetings.start_with(Mode::Live).unwrap();
+        let status = f.meetings.status();
+        assert!(status.live && status.live_error.is_none());
+        let dir = status.dir.unwrap();
+        wait_for("helper started", || log(&f).contains("record --dir"));
+        f.meetings.stop();
+        let lines = read_lines(&dir).unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.track == Track::Me && l.start_ms == 1000)
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.track == Track::Them && l.start_ms == 1000)
+        );
+        assert_eq!(*f.lines.lock().unwrap(), lines);
+        assert!(!f.meetings.status().live);
+    }
+
+    #[test]
+    fn audio_only_meeting_writes_no_live_file() {
+        let f = fake(Opts {
+            pcm: true,
+            ..Default::default()
+        });
+        f.meetings.start().unwrap();
+        let dir = f.meetings.status().dir.unwrap();
+        assert!(!f.meetings.status().live);
+        wait_for("helper started", || log(&f).contains("record --dir"));
+        f.meetings.stop();
+        assert_eq!(files(&dir), ["me.m4a", "them.m4a"]);
+    }
+
+    #[test]
+    fn missing_model_records_audio_and_reports() {
+        let f = fake(Opts {
+            pcm: true,
+            model_missing: true,
+            ..Default::default()
+        });
+        f.meetings.start_with(Mode::Live).unwrap();
+        let status = f.meetings.status();
+        assert_eq!(status.state, State::Recording);
+        assert!(!status.live);
+        assert_eq!(
+            status.live_error.as_deref(),
+            Some("Live transcript needs Parakeet Ultra")
+        );
+        let dir = status.dir.unwrap();
+        f.meetings.stop();
+        assert_eq!(files(&dir), ["me.m4a", "them.m4a"]);
+        // Shown until the next recording.
+        assert!(f.meetings.status().live_error.is_some());
+        f.meetings.start().unwrap();
+        assert!(f.meetings.status().live_error.is_none());
+        f.meetings.stop();
+    }
+
+    #[test]
+    fn restart_keeps_live_lines_numbered() {
+        let f = fake(Opts {
+            pcm: true,
+            crash: "0",
+            ..Default::default()
+        });
+        f.meetings.start_with(Mode::Live).unwrap();
+        let dir = f.meetings.status().dir.unwrap();
+        wait_for("restarted", || log(&f).contains("--part 1"));
+        wait_for("lines of both parts", || f.lines.lock().unwrap().len() >= 4);
+        f.meetings.stop();
+        let lines = read_lines(&dir).unwrap();
+        assert_eq!(lines.iter().map(|l| l.n).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        // Part 1 carries on at meeting time 10 s.
+        let after: Vec<Track> = lines
+            .iter()
+            .filter(|l| l.start_ms == 11_000)
+            .map(|l| l.track)
+            .collect();
+        assert_eq!(after.len(), 2, "{lines:?}");
+        assert!(after.contains(&Track::Me) && after.contains(&Track::Them));
     }
 
     #[test]

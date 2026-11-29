@@ -5,6 +5,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const SETTINGS: &str = "settings";
 const HISTORY: &str = "history";
+/// The live transcript window.
+pub const LIVE: &str = "live";
 
 /// Shows the Settings window, creating it on first use. `section` selects a
 /// pane ("general", "translator", "audio", "speech").

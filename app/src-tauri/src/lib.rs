@@ -23,7 +23,7 @@ mod tray;
 mod windows;
 
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
-use tauri::{ActivationPolicy, AppHandle, Manager, Wry};
+use tauri::{ActivationPolicy, AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::lookup::AppState;
@@ -114,12 +114,19 @@ pub fn run() {
             let hotkey = settings.hotkey.clone();
             app.manage(AppState::new(settings));
             let models_dir = app.path().app_data_dir()?.join("models");
-            app.manage(dictation::coordinator::Dictation::new(models_dir));
+            app.manage(dictation::coordinator::Dictation::new(models_dir.clone()));
             let on_change = handle.clone();
+            let on_line = handle.clone();
             let meetings = meeting::Meetings::new(
                 meeting::helper_path(),
                 meeting::meetings_root(),
                 Box::new(move || tray::refresh(&on_change)),
+            )
+            .with_live(
+                meeting::live_factory(models_dir),
+                std::sync::Arc::new(move |line| {
+                    let _ = on_line.emit_to(windows::LIVE, "live:line", line);
+                }),
             );
             meetings.set_mic(app.state::<AppState>().settings().microphone);
             app.manage(meetings);
@@ -147,6 +154,18 @@ pub fn run() {
         }),
         Err(e) => eprintln!("hutarka: cannot start: {e}"),
     }
+}
+
+/// Starts a meeting recording, live or audio only; the menu follows.
+pub fn start_meeting(app: &AppHandle, live: bool) -> Result<(), String> {
+    let mode = if live {
+        meeting::Mode::Live
+    } else {
+        meeting::Mode::AudioOnly
+    };
+    let result = app.state::<meeting::Meetings>().start_with(mode);
+    tray::refresh(app);
+    result
 }
 
 /// Quitting while a meeting records: its files are finished and joined

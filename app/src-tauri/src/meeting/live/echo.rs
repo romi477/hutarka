@@ -1,8 +1,8 @@
 //! Ported from Yogurt (MIT), app/src/main/asr/echo.ts:
 //! https://github.com/FrigadeHQ/yogurt/blob/26e49a41f7a3d87acb9761ca76d5d27314d963d3/app/src/main/asr/echo.ts
 //! Changed in Hutarka: Rust; the audio evidence is a trait ([`EchoAudio`])
-//! instead of an options object; the after-meeting sweep (`echoIds`) is not
-//! ported.
+//! instead of an options object; the after-meeting sweep (`echoIds`) and
+//! the verbatim-copy count (no longer evidence in Yogurt) are not ported.
 //!
 //! Without headphones the mic hears the other side's voice from the
 //! speakers, so the same words land on both tracks. The computer's own sound
@@ -31,9 +31,6 @@ const TAIL_MS: i64 = 500;
 /// A line the audio calls pure still needs this many of its words in their
 /// line at that moment, at the long-line share.
 const PURE_SHARED: usize = 3;
-/// A long line of theirs on the mic almost word for word at the same moment.
-const VERBATIM_TOKENS: usize = 5;
-const VERBATIM: f64 = 0.8;
 
 /// A recognized line: meeting time and text.
 #[derive(Debug, Clone, PartialEq)]
@@ -308,19 +305,6 @@ fn echo_match(m: &Seg, them: &[Seg], audio: &mut dyn EchoAudio) -> Option<Confid
     None
 }
 
-/// A long line of theirs on the mic almost word for word at the same moment.
-pub fn is_verbatim_copy(m: &Seg, them: &[Seg]) -> bool {
-    if tokens(&m.text).len() < VERBATIM_TOKENS {
-        return false;
-    }
-    them.iter().any(|o| {
-        t(m.start_ms) <= t(o.end_ms) + WINDOW_MS
-            && t(m.end_ms) >= t(o.start_ms) - WINDOW_MS
-            && tokens(&o.text).len() >= VERBATIM_TOKENS
-            && token_overlap(&m.text, &o.text) >= VERBATIM
-    })
-}
-
 /// Whether a me line is an echo of their lines, and how sure. Without echo
 /// heard in the audio nothing is an echo: with headphones a short reply
 /// that repeats their words is the person's own.
@@ -559,27 +543,6 @@ mod tests {
             };
             assert!(!dropped(span(m, 11_000, 14_000), &both, not_then), "{m}");
         }
-    }
-
-    #[test]
-    fn a_long_verbatim_copy_is_told_apart_from_a_reply() {
-        let them_a = [span(
-            "yeah I think we can ship it on Friday if design is right",
-            10_000,
-            16_000,
-        )];
-        let them_b = [
-            span("so I think we should do that now", 9000, 11_000),
-            span("and yes I can send it so you have it", 11_200, 14_000),
-        ];
-        assert!(is_verbatim_copy(
-            &span("yeah I think we can ship it on Friday", 10_100, 13_000),
-            &them_a
-        ));
-        assert!(!is_verbatim_copy(
-            &span("Yes, I think so.", 11_000, 12_500),
-            &them_b
-        ));
     }
 
     #[test]

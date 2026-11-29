@@ -130,6 +130,7 @@ impl EchoDetector {
     }
 
     /// Windows where the mic followed their track.
+    #[cfg(test)]
     pub fn windows(&self) -> usize {
         self.lags.len()
     }

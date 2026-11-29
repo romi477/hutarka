@@ -39,26 +39,40 @@ pub fn speaker(track: Track) -> &'static str {
 }
 
 pub struct Journal {
-    file: File,
+    path: std::path::PathBuf,
+    /// Opened at the first line, so a meeting with no speech has no file.
+    file: Option<File>,
     next: u64,
 }
 
 impl Journal {
-    /// Opens (or creates) `dir/live.jsonl`; numbering continues after the
-    /// lines already there.
+    /// `dir/live.jsonl`, created at the first line; numbering continues
+    /// after the lines already there.
     pub fn open(dir: &Path) -> io::Result<Journal> {
         let last = read_lines(dir)?.last().map_or(0, |l| l.n);
-        let path = dir.join(FILE);
-        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
-        // A row cut off by a crash is ended, so the next one starts clean.
-        let bytes = std::fs::read(&path)?;
-        if bytes.last().is_some_and(|&b| b != b'\n') {
-            file.write_all(b"\n")?;
-        }
         Ok(Journal {
-            file,
+            path: dir.join(FILE),
+            file: None,
             next: last + 1,
         })
+    }
+
+    fn file(&mut self) -> io::Result<&mut File> {
+        if self.file.is_none() {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+            // A row cut off by a crash is ended, so the next one starts clean.
+            let bytes = std::fs::read(&self.path)?;
+            if bytes.last().is_some_and(|&b| b != b'\n') {
+                file.write_all(b"\n")?;
+            }
+            self.file = Some(file);
+        }
+        self.file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("no file"))
     }
 
     /// Writes one line and flushes it.
@@ -82,8 +96,9 @@ impl Journal {
         };
         let mut row = serde_json::to_vec(&line).map_err(io::Error::other)?;
         row.push(b'\n');
-        self.file.write_all(&row)?;
-        self.file.flush()?;
+        let file = self.file()?;
+        file.write_all(&row)?;
+        file.flush()?;
         self.next += 1;
         Ok(line)
     }
@@ -228,5 +243,12 @@ mod tests {
     fn no_file_is_no_lines() {
         let dir = tempfile::tempdir().unwrap();
         assert!(read_lines(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn no_file_until_the_first_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let _j = Journal::open(dir.path()).unwrap();
+        assert!(!dir.path().join(FILE).exists());
     }
 }

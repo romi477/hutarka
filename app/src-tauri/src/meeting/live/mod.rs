@@ -7,9 +7,6 @@
 //! (one engine); no partials, no Apple speech, no names or respelling; echo
 //! lines are written marked instead of hidden in a store.
 
-// Not wired into meetings until the session task of step 06; removed then.
-#![allow(dead_code)]
-
 pub mod chunker;
 pub mod echo;
 pub mod echo_detect;
