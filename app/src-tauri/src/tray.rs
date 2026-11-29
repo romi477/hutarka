@@ -132,7 +132,7 @@ fn time_line(status: &meeting::Status) -> String {
 }
 
 /// The meeting items: Record, or the recording's time with Pause/Resume and
-/// Stop; a warning or error line; Recent meetings; Open meetings folder.
+/// Stop; a warning or error line; Recent meetings (the folder itself opens from Settings › Audio capture).
 fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     let meetings = app.state::<Meetings>();
     let status = meetings.status();
@@ -217,13 +217,6 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         )?)?;
     }
     menu.append(&submenu)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "meetings-folder",
-        "Open meetings folder",
-        true,
-        None::<&str>,
-    )?)?;
     Ok(())
 }
 
@@ -365,13 +358,6 @@ fn meeting_action(app: &AppHandle, id: &str) -> bool {
         }
         "meeting-stop" => {
             std::thread::spawn(move || handle.state::<Meetings>().stop());
-        }
-        "meetings-folder" => {
-            let root = app.state::<Meetings>().root().to_path_buf();
-            if let Err(e) = std::fs::create_dir_all(&root) {
-                log::error!("cannot create {}: {e}", root.display());
-            }
-            reveal(&root);
         }
         _ => {
             let Some(i) = id

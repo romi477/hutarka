@@ -303,6 +303,10 @@ export const live = {
   copyAll: () => invoke("live_copy_all"),
   /** Save panel, then a Markdown file; false when cancelled. */
   exportMd: () => invoke<boolean>("live_export"),
+  /** Pause or Resume the meeting, as in the menu. */
+  pause: (paused: boolean) => invoke("live_pause", { paused }),
+  /** Stop the meeting; the window hears `ended` once its files are done. */
+  stop: () => invoke("live_stop"),
   onLine: (f: (line: LiveLine) => void): Promise<UnlistenFn> =>
     listen<LiveLine>("live:line", (e) => f(e.payload)),
   onStatus: (f: (status: LiveStatus) => void): Promise<UnlistenFn> =>

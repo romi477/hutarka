@@ -16,16 +16,24 @@ use crate::settings::MeetingLanguage;
 
 pub use session::{LiveFactory, Meetings, Mode, State, Status, elapsed_label};
 
-/// A live meeting's model in its own worker process; the worker exits when
-/// the meeting's transcript is done with it.
+/// A live meeting's recognizer in its own worker process; the worker exits
+/// when the meeting's transcript is done with it. Each piece goes to the
+/// model of the Meeting language at that moment, so changing it mid-meeting
+/// applies from the next piece (the worker swaps the model, ~1 s).
 struct Local {
     engine: LocalEngine,
-    model: ModelId,
+    language: Arc<dyn Fn() -> MeetingLanguage + Send + Sync>,
+}
+
+impl Local {
+    fn model(&self) -> ModelId {
+        live_model((self.language)())
+    }
 }
 
 impl live::Transcriber for Local {
     fn transcribe(&self, pcm: Vec<f32>) -> Result<Vec<Segment>, String> {
-        match self.engine.transcribe(self.model, pcm, None, &|| false) {
+        match self.engine.transcribe(self.model(), pcm, None, &|| false) {
             Ok(segments) => Ok(segments),
             Err(SpeechError::Empty) => Ok(Vec::new()),
             Err(e) => Err(e.to_string()),
@@ -33,8 +41,8 @@ impl live::Transcriber for Local {
     }
 }
 
-/// The model live meetings recognize with, for Settings › Audio capture's
-/// Meeting language.
+/// The model live meetings recognize with, for the Meeting language
+/// (Settings › Audio capture, and the Live window).
 pub fn live_model(language: MeetingLanguage) -> ModelId {
     match language {
         MeetingLanguage::Auto => ModelId::ParakeetUltra,
@@ -42,12 +50,13 @@ pub fn live_model(language: MeetingLanguage) -> ModelId {
     }
 }
 
-/// Live meetings recognize with the Meeting language's model (read when a
-/// recording starts), apart from dictation's engine.
+/// Live meetings recognize with the Meeting language's model, apart from
+/// dictation's engine. A recording starts only when that model is there.
 pub fn live_factory(
     models_dir: PathBuf,
     language: impl Fn() -> MeetingLanguage + Send + Sync + 'static,
 ) -> LiveFactory {
+    let language: Arc<dyn Fn() -> MeetingLanguage + Send + Sync> = Arc::new(language);
     Box::new(move |_dir| {
         let model = live_model(language());
         if !catalog::path_of(&models_dir, model).is_file() {
@@ -58,7 +67,7 @@ pub fn live_factory(
         }
         let engine = Arc::new(Local {
             engine: LocalEngine::new(models_dir.clone()),
-            model,
+            language: language.clone(),
         });
         let warm = engine.clone();
         std::thread::spawn(move || warm.engine.preload(model));
@@ -96,6 +105,26 @@ pub fn state(app: &AppHandle) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_change_reaches_the_next_piece() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let russian = Arc::new(AtomicBool::new(false));
+        let flag = russian.clone();
+        let local = Local {
+            engine: LocalEngine::new(PathBuf::from("/nonexistent")),
+            language: Arc::new(move || {
+                if flag.load(Ordering::SeqCst) {
+                    MeetingLanguage::Russian
+                } else {
+                    MeetingLanguage::Auto
+                }
+            }),
+        };
+        assert_eq!(local.model(), ModelId::ParakeetUltra);
+        russian.store(true, Ordering::SeqCst);
+        assert_eq!(local.model(), ModelId::GigaamV3E2eRnnt);
+    }
 
     #[test]
     fn meeting_language_picks_the_live_model() {

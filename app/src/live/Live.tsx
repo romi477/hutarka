@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { live, type LiveLine, type LiveStatus } from "@/lib/api";
+import {
+  live,
+  settings,
+  speech,
+  type LiveLine,
+  type LiveStatus,
+  type MeetingLanguage,
+  type ModelInfo,
+} from "@/lib/api";
+
+/** Meeting language choices and their models (Rust `meeting::live_model`). */
+const LANGUAGES: { value: MeetingLanguage; label: string; model: string }[] = [
+  { value: "auto", label: "Auto", model: "parakeet-ultra" },
+  { value: "russian", label: "Russian", model: "gigaam-v3-e2e-rnnt" },
+];
 
 /** `1:05`, or `1:02:05` past an hour (as the menu shows meeting time). */
 function clock(ms: number): string {
@@ -41,6 +55,9 @@ export function Live() {
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
+  const [language, setLanguage] = useState<MeetingLanguage | null>(null);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [stopping, setStopping] = useState(false);
   const [now, setNow] = useState(Date.now());
   // When the status arrived, so the clock can run on between updates.
   const statusAt = useRef(Date.now());
@@ -81,6 +98,21 @@ export function Live() {
       offReload.then((f) => f());
     };
   }, [load]);
+
+  // The language and models can change in Settings: read them again on focus.
+  useEffect(() => {
+    const read = () => {
+      settings.get().then((s) => setLanguage(s.meeting_language));
+      speech.models().then(setModels);
+    };
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, []);
+
+  useEffect(() => {
+    if (status?.state !== "recording" && status?.state !== "paused") setStopping(false);
+  }, [status?.state]);
 
   useEffect(() => {
     if (status?.state !== "recording") return;
@@ -132,6 +164,25 @@ export function Live() {
       .catch((e) => setError(String(e)));
   };
 
+  const chooseLanguage = (next: MeetingLanguage) => {
+    setLanguage(next);
+    settings.setMeetingLanguage(next).catch((e) => setError(String(e)));
+  };
+
+  const togglePause = () => {
+    live.pause(status?.state !== "paused").catch((e) => setError(String(e)));
+  };
+
+  const stop = () => {
+    setStopping(true);
+    live.stop().catch((e) => {
+      setStopping(false);
+      setError(String(e));
+    });
+  };
+
+  const ready = (model: string) => models.find((m) => m.id === model)?.status.state === "ready";
+
   let title = "No live transcript yet";
   if (status?.state === "recording") {
     title = `Recording · ${clock(status.elapsedMs + (now - statusAt.current))}`;
@@ -178,6 +229,45 @@ export function Live() {
         >
           {exported ? "Saved" : "Export…"}
         </button>
+      </div>
+      <div className="flex items-center gap-2 border-b px-4 py-1.5" style={{ borderColor: "var(--line)" }}>
+        {liveNow && (
+          <>
+            <button
+              type="button"
+              onClick={togglePause}
+              disabled={stopping}
+              className="btn h-6 rounded-md px-2 text-[12px]"
+            >
+              {status?.state === "paused" ? "Resume" : "Pause"}
+            </button>
+            <button type="button" onClick={stop} disabled={stopping} className="btn h-6 rounded-md px-2 text-[12px]">
+              {stopping ? "Stopping…" : "Stop"}
+            </button>
+          </>
+        )}
+        <div className="flex-1" />
+        {language && (
+          <label
+            className="flex items-center gap-1.5 text-[12px]"
+            title="The speech model for both sides; a change applies from the next phrase"
+          >
+            Language
+            <select
+              value={language}
+              onChange={(e) => chooseLanguage(e.target.value as MeetingLanguage)}
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{ background: "var(--field)", borderColor: "var(--border)" }}
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.value} value={l.value} disabled={models.length > 0 && !ready(l.model)}>
+                  {l.label}
+                  {models.length > 0 && !ready(l.model) ? " (model not downloaded)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       {problem && (
         <div className="border-b px-4 py-1.5 text-[12px]" style={{ color: "var(--warn)", borderColor: "var(--line)" }}>

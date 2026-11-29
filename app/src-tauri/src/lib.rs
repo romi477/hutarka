@@ -110,6 +110,8 @@ pub fn run() {
             live_window::live_set_pinned,
             live_window::live_copy_all,
             live_window::live_export,
+            live_window::live_pause,
+            live_window::live_stop,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);

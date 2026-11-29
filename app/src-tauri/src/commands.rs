@@ -320,8 +320,8 @@ pub fn microphones(app: AppHandle, state: State<'_, AppState>) -> Microphones {
     }
 }
 
-/// Settings › Audio capture's Meeting language; a meeting already recording
-/// keeps the model it started with.
+/// The Meeting language (Settings › Audio capture, Live window); a meeting
+/// recording now uses it from its next phrase.
 #[tauri::command]
 pub fn set_meeting_language(
     app: AppHandle,

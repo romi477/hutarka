@@ -106,7 +106,7 @@ export function AudioPane() {
           <p className="m-0 text-[12px]" style={muted}>
             The model for live transcripts, both sides. Auto finds the language of each piece (English, Polish and
             more), and now and then mistakes a short Russian phrase for another language. Russian writes Russian
-            only: English speech comes out garbled. A recording keeps the model it started with.
+            only: English speech comes out garbled. Also in the Live window; a change applies from the next phrase.
           </p>
         </section>
       )}

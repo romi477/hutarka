@@ -156,6 +156,26 @@ pub fn live_set_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Pause or Resume from the window, as in the menu.
+#[tauri::command]
+pub fn live_pause(app: AppHandle, paused: bool) {
+    let meetings = app.state::<Meetings>();
+    if paused {
+        meetings.pause();
+    } else {
+        meetings.resume();
+    }
+    crate::tray::refresh(&app);
+    emit_status(&app);
+}
+
+/// Stop from the window: the files are finished in the background, and the
+/// window hears `ended` when they are.
+#[tauri::command]
+pub fn live_stop(app: AppHandle) {
+    std::thread::spawn(move || app.state::<Meetings>().stop());
+}
+
 #[tauri::command]
 pub fn live_copy_all(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
