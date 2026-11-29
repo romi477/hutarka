@@ -207,7 +207,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 | Meetings (one folder each: `me.m4a`, `them.m4a`, `live.jsonl` for a live transcript) | `~/Hutarka/meetings/YYYY-MM-DD_HHMM/` |
 | Speech models | `~/Library/Application Support/dev.hutarka.app/models/` |
 | Settings and API key | `~/Library/Application Support/dev.hutarka.app/settings.json` |
-| Log (never contains the key or the selected text) | `~/Library/Logs/dev.hutarka.app/Hutarka.log` |
+| Log (never contains the key or the selected text) | `~/Library/Logs/dev.hutarka.app/Hutarka.log` (up to 10 MB, then moved aside; the five previous files are kept next to it) |
 
 ## Troubleshooting
 

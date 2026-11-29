@@ -351,69 +351,39 @@ export function Live() {
         className="flex flex-col gap-1 border-b px-4 py-2"
         style={{ borderColor: "var(--line)" }}
       >
-        {status?.folder ? (
-          <>
-            <MeetingName
-              key={JSON.stringify([status.folder, status.name])}
-              folder={status.folder}
-              name={status.name}
-            />
-            <div
-              className="truncate text-[11px]"
-              style={{ color: "var(--muted)" }}
-            >
-              {details}
-            </div>
-          </>
-        ) : (
-          <div className="text-[13px] font-semibold">No meeting</div>
-        )}
-      </div>
-      <div
-        className="flex items-center gap-2 border-b px-4 py-1.5"
-        style={{ borderColor: "var(--line)" }}
-      >
-        <label
-          className="flex h-6 items-center gap-1.5 text-[12px]"
-          title="Keep above other windows, on every Space"
-        >
-          <input
-            type="checkbox"
-            checked={pinned}
-            onChange={togglePin}
-            className="m-0 h-3.5 w-3.5"
-          />
-          Pin
-        </label>
-        <div className="flex-1" />
-        {status?.folder && (
-          <button
-            type="button"
-            className={button}
-            onClick={() =>
-              live.reveal(status.folder).catch((e) => setError(String(e)))
-            }
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            {status?.folder ? (
+              <MeetingName
+                key={JSON.stringify([status.folder, status.name])}
+                folder={status.folder}
+                name={status.name}
+              />
+            ) : (
+              <div className="text-[13px] font-semibold">No meeting</div>
+            )}
+          </div>
+          <label
+            className="flex h-6 items-center gap-1.5 text-[12px]"
+            title="Keep above other windows, on every Space"
           >
-            Show in Finder
-          </button>
+            <input
+              type="checkbox"
+              checked={pinned}
+              onChange={togglePin}
+              className="m-0 h-3.5 w-3.5"
+            />
+            Pin
+          </label>
+        </div>
+        {status?.folder && (
+          <div
+            className="truncate text-[11px]"
+            style={{ color: "var(--muted)" }}
+          >
+            {details}
+          </div>
         )}
-        <button
-          type="button"
-          onClick={copyAll}
-          disabled={shown.length === 0}
-          className={button}
-        >
-          {copied ? "Copied" : "Copy all"}
-        </button>
-        <button
-          type="button"
-          onClick={exportMd}
-          disabled={shown.length === 0}
-          className={button}
-          title="Save the transcript as a Markdown file"
-        >
-          {exported ? "Saved" : "Export…"}
-        </button>
       </div>
       <div
         className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
@@ -439,6 +409,91 @@ export function Live() {
             </button>
           </>
         )}
+        {liveNow && (
+          <>
+            {liveNow && status.mode === "live" && cut != null && (
+              <label
+                className="flex items-center gap-1.5 text-[12px]"
+                title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
+              >
+                Text every
+                <select
+                  value={cut}
+                  onChange={(e) => chooseCut(Number(e.target.value))}
+                  className="h-6 rounded-md border px-1.5 text-[12px]"
+                  style={{
+                    background: "var(--field)",
+                    borderColor: "var(--border)",
+                  }}
+                >
+                  {(CUTS.includes(cut)
+                    ? CUTS
+                    : [...CUTS, cut].sort((a, b) => a - b)
+                  ).map((c) => (
+                    <option key={c} value={c}>
+                      {c} s
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {chosen &&
+              status?.folder &&
+              (!liveNow || status.mode === "live") &&
+              !busy && (
+                <label
+                  className="flex items-center gap-1.5 text-[12px]"
+                  title="Speech recognition model for both tracks"
+                >
+                  {liveNow ? "Language" : "Model"}
+                  <select
+                    value={chosen}
+                    onChange={(e) => {
+                      const next = e.target.value as MeetingLanguage;
+                      if (liveNow) chooseLanguage(next);
+                      else
+                        setRunChoice({ folder: status.folder, language: next });
+                    }}
+                    className="h-6 rounded-md border px-1.5 text-[12px]"
+                    style={{
+                      background: "var(--field)",
+                      borderColor: "var(--border)",
+                    }}
+                  >
+                    {LANGUAGES.map((l) => (
+                      <option
+                        key={l.value}
+                        value={l.value}
+                        disabled={!ready(l.model)}
+                      >
+                        {l.label}
+                        {models.length > 0 && !ready(l.model)
+                          ? " (model not downloaded)"
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+          </>
+        )}
+        <div className="flex-1" />
+        {status?.folder && (
+          <button
+            type="button"
+            className={button}
+            onClick={() =>
+              live.reveal(status.folder).catch((e) => setError(String(e)))
+            }
+          >
+            Show in Finder
+          </button>
+        )}
+      </div>
+      <div
+        className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
+        style={{ borderColor: "var(--line)" }}
+      >
         {!liveNow && status?.sources.length === 2 && (
           <div
             role="group"
@@ -458,70 +513,48 @@ export function Live() {
             ))}
           </div>
         )}
-        <div className="flex-1" />
-        {liveNow && status.mode === "live" && cut != null && (
-          <label
-            className="flex items-center gap-1.5 text-[12px]"
-            title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
-          >
-            Text every
-            <select
-              value={cut}
-              onChange={(e) => chooseCut(Number(e.target.value))}
-              className="h-6 rounded-md border px-1.5 text-[12px]"
-              style={{
-                background: "var(--field)",
-                borderColor: "var(--border)",
-              }}
-            >
-              {(CUTS.includes(cut)
-                ? CUTS
-                : [...CUTS, cut].sort((a, b) => a - b)
-              ).map((c) => (
-                <option key={c} value={c}>
-                  {c} s
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {chosen &&
-          status?.folder &&
-          (!liveNow || status.mode === "live") &&
-          !busy && (
-            <label
-              className="flex items-center gap-1.5 text-[12px]"
-              title="Speech recognition model for both tracks"
-            >
-              {liveNow ? "Language" : "Model"}
-              <select
-                value={chosen}
-                onChange={(e) => {
-                  const next = e.target.value as MeetingLanguage;
-                  if (liveNow) chooseLanguage(next);
-                  else setRunChoice({ folder: status.folder, language: next });
-                }}
-                className="h-6 rounded-md border px-1.5 text-[12px]"
-                style={{
-                  background: "var(--field)",
-                  borderColor: "var(--border)",
-                }}
-              >
-                {LANGUAGES.map((l) => (
-                  <option
-                    key={l.value}
-                    value={l.value}
-                    disabled={!ready(l.model)}
+        {!liveNow && (
+          <>
+            {chosen &&
+              status?.folder &&
+              (!liveNow || status.mode === "live") &&
+              !busy && (
+                <label
+                  className="flex items-center gap-1.5 text-[12px]"
+                  title="Speech recognition model for both tracks"
+                >
+                  {liveNow ? "Language" : "Model"}
+                  <select
+                    value={chosen}
+                    onChange={(e) => {
+                      const next = e.target.value as MeetingLanguage;
+                      if (liveNow) chooseLanguage(next);
+                      else
+                        setRunChoice({ folder: status.folder, language: next });
+                    }}
+                    className="h-6 rounded-md border px-1.5 text-[12px]"
+                    style={{
+                      background: "var(--field)",
+                      borderColor: "var(--border)",
+                    }}
                   >
-                    {l.label}
-                    {models.length > 0 && !ready(l.model)
-                      ? " (model not downloaded)"
-                      : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+                    {LANGUAGES.map((l) => (
+                      <option
+                        key={l.value}
+                        value={l.value}
+                        disabled={!ready(l.model)}
+                      >
+                        {l.label}
+                        {models.length > 0 && !ready(l.model)
+                          ? " (model not downloaded)"
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+          </>
+        )}
         {!liveNow &&
           status?.folder &&
           (busy ? (
@@ -563,6 +596,24 @@ export function Live() {
                 : "Transcribe"}
             </button>
           ))}
+        <div className="flex-1" />
+        <button
+          type="button"
+          onClick={copyAll}
+          disabled={shown.length === 0}
+          className={button}
+        >
+          {copied ? "Copied" : "Copy all"}
+        </button>
+        <button
+          type="button"
+          onClick={exportMd}
+          disabled={shown.length === 0}
+          className={button}
+          title="Save the transcript as a Markdown file"
+        >
+          {exported ? "Saved" : "Export…"}
+        </button>
       </div>
       {problem && (
         <div
