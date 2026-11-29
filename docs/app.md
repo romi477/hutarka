@@ -171,7 +171,7 @@ One choice for dictation and meetings: menu bar › **Microphone: <name>**, or S
 
 - Choose the microphone you speak into, such as a headset. Zoom and other call apps pick their own microphone in their settings, so the Mac default may be the built-in one even when you talk into a headset.
 - The next dictation uses the new choice; a meeting recording switches at once.
-- If the chosen microphone is not connected, dictation and meetings use the Mac's default input.
+- When the chosen microphone is unplugged (or missing when Hutarka starts), the setting goes back to Mac default by itself, and a meeting recording switches to it at once. Plugged in again, choose it again.
 - When macOS has the microphone muted (Audio MIDI Setup › Input › Mute), it gives pure silence; the menu shows `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` and Settings › General says the same, even before you record.
 
 ## Settings

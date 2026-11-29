@@ -3,6 +3,9 @@
 //! and whether macOS has it muted.
 
 pub mod mute;
+mod watch;
+
+pub use watch::watch;
 
 use tauri::{AppHandle, Manager};
 

@@ -113,7 +113,7 @@ pub fn run() {
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);
             let handle = app.handle();
-            handle.set_menu(edit_menu(handle)?)?;
+            handle.set_menu(app_menu(handle)?)?;
             let settings = settings::load(handle);
             let hotkey = settings.hotkey.clone();
             app.manage(AppState::new(settings));
@@ -137,6 +137,7 @@ pub fn run() {
             );
             meetings.set_mic(app.state::<AppState>().settings().microphone);
             app.manage(meetings);
+            microphone::watch(handle);
             popup::create(handle)?;
             panel::create(handle)?;
             tray::build(handle)?;
@@ -203,7 +204,9 @@ fn finish_meeting(app: &AppHandle) {
 /// A menu bar app shows no menus, but without an Edit menu macOS gives the
 /// windows no ⌘C, ⌘V, ⌘X, ⌘A, ⌘Z. This hidden one makes them work in
 /// Settings (the popup does them itself: it never makes the app active).
-fn edit_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+/// The Window menu is where macOS puts its tiling commands (Window › Move &
+/// Resize, Fn-Ctrl-arrows); without it they do nothing in Hutarka's windows.
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let edit = Submenu::with_items(
         app,
         "Edit",
@@ -224,5 +227,15 @@ fn edit_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         &[&PredefinedMenuItem::quit(app, None)?],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit])
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+        ],
+    )?;
+    window.set_as_windows_menu_for_nsapp()?;
+    Menu::with_items(app, &[&app_menu, &edit, &window])
 }

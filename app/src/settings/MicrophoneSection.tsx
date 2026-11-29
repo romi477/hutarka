@@ -58,8 +58,8 @@ export function MicrophoneSection() {
       )}
       <span className="text-[12px]" style={muted}>
         Dictation and meetings record from it; also in the menu bar (Microphone). Choose the one you speak into, such as
-        a headset: Zoom picks its own in its settings. A meeting recording switches at once. If it is unplugged, the
-        Mac&apos;s own microphone is used.
+        a headset: Zoom picks its own in its settings. A meeting recording switches at once. Unplugged, it is forgotten:
+        the choice goes back to Mac default.
       </span>
     </section>
   );

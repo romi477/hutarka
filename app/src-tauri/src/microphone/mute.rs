@@ -42,7 +42,7 @@ fn default_input() -> Option<AudioObjectID> {
     (id != 0).then_some(id)
 }
 
-fn device_of(uid: &str) -> Option<AudioObjectID> {
+pub(super) fn device_of(uid: &str) -> Option<AudioObjectID> {
     let uid = CFString::from_str(uid);
     let uid_ref: *const CFString = &*uid;
     let mut id: AudioObjectID = 0;
