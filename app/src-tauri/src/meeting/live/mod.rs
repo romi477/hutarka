@@ -5,3 +5,5 @@
 #![allow(dead_code)]
 
 pub mod chunker;
+pub mod echo;
+pub mod echo_detect;
