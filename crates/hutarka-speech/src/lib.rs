@@ -3,10 +3,12 @@
 //! worker process and the local engine on top of it.
 
 pub mod catalog;
+mod decode;
 mod engine;
 #[allow(dead_code)] // Handy's streaming API and device listing, kept unused
 pub mod engine_supervisor;
 
+pub use decode::{DecodeError, decode};
 pub use engine::{LocalEngine, Segment, SpeechEngine, SpeechError, join_text};
 
 use serde::{Deserialize, Serialize};
