@@ -60,13 +60,6 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
-        "paste-last",
-        "Paste last dictation",
-        has_ok,
-        None::<&str>,
-    )?)?;
-    menu.append(&MenuItem::with_id(
-        app,
         "copy-last",
         "Copy last dictation",
         has_ok,
@@ -396,27 +389,6 @@ fn rebuild(app: &AppHandle) {
     }
 }
 
-/// Paste last dictation: once the menu has closed, the app the user was
-/// in is in front again.
-fn paste_last(app: &AppHandle) {
-    let recent = app.state::<Dictation>().recent();
-    let Some(text) = journal::last_ok(&recent).map(|r| r.text.clone()) else {
-        return;
-    };
-    let handle = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let result = if crate::selection::accessibility_trusted() {
-            crate::paste::paste_text(&handle, &text)
-        } else {
-            crate::paste::copy_text(&handle, &text)
-        };
-        if let Err(e) = result {
-            log::error!("paste last dictation: {e}");
-        }
-    });
-}
-
 fn copy(app: &AppHandle, text: &str) {
     if let Err(e) = crate::paste::copy_text(app, text) {
         log::error!("copy dictation: {e}");
@@ -432,7 +404,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "translate" => crate::lookup::trigger(app),
-            "paste-last" => paste_last(app),
             "copy-last" => {
                 let recent = app.state::<Dictation>().recent();
                 if let Some(r) = journal::last_ok(&recent) {

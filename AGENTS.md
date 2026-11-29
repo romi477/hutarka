@@ -151,7 +151,7 @@ A replacement for Reverso Context: select text anywhere, press a hotkey, a popup
 ## App surfaces
 
 - **Menu bar icon** (Handy's `tray.rs`), the main entry point. Shows state (idle / dictating / recording a meeting). Quick menu:
-  - Paste last text, Copy last text (both: last result after LLM; a submenu offers the raw ASR text too). Handy already has "copy last transcript".
+  - Copy last text (last result after LLM; a submenu offers the raw ASR text too). Handy already has "copy last transcript".
   - Recent results: the last few dictations/translations, click to copy.
   - **Record meeting** submenu with two choices: "Audio only" and "Live transcript" (see Meetings); Stop. The current meeting shows its title, duration and mode.
   - **Transcribe file**: pick an audio/video file, get a transcript in History (Handy already decodes files via symphonia).
