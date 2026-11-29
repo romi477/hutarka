@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { meetings, type MeetingRow } from "@/lib/api";
+import { meetings, transcribe, type MeetingRow } from "@/lib/api";
 import { dayLabel, timeLabel } from "./dates";
 
 /** A folder's start time from its name (`2026-11-29_1430…`, local time). */
@@ -51,30 +51,63 @@ function ActionButton({
 
 function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
   const at = started(m.folder);
+  const count = m.transcribed ? m.transcriptLines : m.lines;
+  const detail = m.transcribed ? "Transcribed" : "Live transcript";
   const facts = [
-    at ? timeLabel(at) : null,
-    m.recording ? "recording now" : m.durationMs != null ? length(m.durationMs) : null,
-    m.live ? `Live transcript, ${m.lines} ${m.lines === 1 ? "line" : "lines"}` : "Audio only",
+    m.name && at ? timeLabel(at) : null,
+    m.recording
+      ? "recording now"
+      : m.durationMs != null
+        ? length(m.durationMs)
+        : null,
+    m.transcribing
+      ? "Transcribing…"
+      : m.transcribed || m.live
+        ? `${detail}, ${count} ${count === 1 ? "line" : "lines"}`
+        : "Audio only",
   ].filter(Boolean);
-  const hasText = m.live && m.lines > 0;
+  const hasText = m.lines > 0 || m.transcriptLines > 0;
   return (
     <div
       className="flex flex-col gap-1.5 border-b px-5 py-3 hover:shadow-[inset_0_0_0_1px_var(--accent)]"
       style={{ borderColor: "var(--line)" }}
     >
-      <div className="selectable truncate text-[13px] font-medium">{m.folder}</div>
+      <div className="selectable truncate text-[13px] font-medium">
+        {m.name || (at ? timeLabel(at) : m.folder)}
+      </div>
       <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1 truncate text-[11px]" style={{ color: "var(--muted)" }}>
+        <div
+          className="min-w-0 flex-1 truncate text-[11px]"
+          style={{ color: "var(--muted)" }}
+        >
           {facts.join(" · ")}
         </div>
-        {m.live && <ActionButton label="Open" run={() => meetings.open(m.folder)} onError={onError} />}
+        <ActionButton
+          label="Open"
+          run={() => meetings.open(m.folder)}
+          onError={onError}
+        />
         {hasText && (
-          <ActionButton label="Copy all" done="Copied" run={() => meetings.copy(m.folder)} onError={onError} />
+          <ActionButton
+            label="Copy all"
+            done="Copied"
+            run={() => meetings.copy(m.folder)}
+            onError={onError}
+          />
         )}
         {hasText && (
-          <ActionButton label="Export…" done="Saved" run={() => meetings.exportMd(m.folder)} onError={onError} />
+          <ActionButton
+            label="Export…"
+            done="Saved"
+            run={() => meetings.exportMd(m.folder)}
+            onError={onError}
+          />
         )}
-        <ActionButton label="Show in Finder" run={() => meetings.reveal(m.folder)} onError={onError} />
+        <ActionButton
+          label="Show in Finder"
+          run={() => meetings.reveal(m.folder)}
+          onError={onError}
+        />
       </div>
     </div>
   );
@@ -96,9 +129,26 @@ export function Meetings() {
   }, []);
 
   useEffect(() => {
-    load();
+    const off = transcribe.onStatus((job) => {
+      if (job.state === "running" || job.state === "waiting") {
+        setRows(
+          (prev) =>
+            prev?.map((m) =>
+              m.folder === job.folder && !m.transcribing
+                ? { ...m, transcribing: true }
+                : m,
+            ) ?? null,
+        );
+      } else load();
+    });
+    const renamed = meetings.onRenamed(load);
+    Promise.all([off, renamed]).then(load);
     window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    return () => {
+      off.then((f) => f());
+      renamed.then((f) => f());
+      window.removeEventListener("focus", load);
+    };
   }, [load]);
 
   const groups: { day: string; items: MeetingRow[] }[] = [];
@@ -118,7 +168,10 @@ export function Meetings() {
         </div>
       )}
       {rows && rows.length === 0 && (
-        <div className="px-5 py-10 text-center text-[13px]" style={{ color: "var(--muted)" }}>
+        <div
+          className="px-5 py-10 text-center text-[13px]"
+          style={{ color: "var(--muted)" }}
+        >
           No meetings yet. Start one from the menu bar: Record meeting.
         </div>
       )}

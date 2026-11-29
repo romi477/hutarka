@@ -15,6 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+libc = "0.2"
 hutarka-llm = { path = "../../crates/hutarka-llm" }
 hutarka-speech = { path = "../../crates/hutarka-speech" }
 tauri = { version = "2.11.5", features = ["macos-private-api", "tray-icon", "image-png"] }

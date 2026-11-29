@@ -38,6 +38,19 @@ pub fn speaker(track: Track) -> &'static str {
     }
 }
 
+pub fn line(n: u64, track: Track, start_ms: u64, end_ms: u64, text: &str) -> Line {
+    Line {
+        n,
+        start_ms,
+        end_ms,
+        track,
+        speaker: speaker(track).to_string(),
+        kind: "speech".to_string(),
+        text: text.to_string(),
+        echo: false,
+    }
+}
+
 pub struct Journal {
     path: std::path::PathBuf,
     /// Opened at the first line, so a meeting with no speech has no file.
@@ -84,16 +97,8 @@ impl Journal {
         text: &str,
         echo: bool,
     ) -> io::Result<Line> {
-        let line = Line {
-            n: self.next,
-            start_ms,
-            end_ms,
-            track,
-            speaker: speaker(track).to_string(),
-            kind: "speech".to_string(),
-            text: text.to_string(),
-            echo,
-        };
+        let mut line = line(self.next, track, start_ms, end_ms, text);
+        line.echo = echo;
         let mut row = serde_json::to_vec(&line).map_err(io::Error::other)?;
         row.push(b'\n');
         let file = self.file()?;
@@ -107,7 +112,11 @@ impl Journal {
 /// The lines of `dir/live.jsonl`; none when there is no file. A row that is
 /// not a line (a crash in the middle of writing it) is skipped.
 pub fn read_lines(dir: &Path) -> io::Result<Vec<Line>> {
-    let file = match File::open(dir.join(FILE)) {
+    read_file(dir, FILE)
+}
+
+pub fn read_file(dir: &Path, file: &str) -> io::Result<Vec<Line>> {
+    let reader = match File::open(dir.join(file)) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
@@ -115,12 +124,12 @@ pub fn read_lines(dir: &Path) -> io::Result<Vec<Line>> {
     let mut out = Vec::new();
     // Bytes, not text: a row cut inside a letter must not hide the rows
     // before it.
-    for row in BufReader::new(file).split(b'\n') {
+    for row in BufReader::new(reader).split(b'\n') {
         let row = row?;
         match serde_json::from_slice::<Line>(&row) {
             Ok(line) => out.push(line),
             Err(_) if row.trim_ascii().is_empty() => {}
-            Err(e) => log::warn!("{FILE}: skipped a broken row: {e}"),
+            Err(e) => log::warn!("{file}: skipped a broken row: {e}"),
         }
     }
     Ok(out)

@@ -3,8 +3,10 @@
 
 pub mod folders;
 pub mod live;
+pub mod name;
 pub mod protocol;
 pub mod session;
+pub mod transcribe;
 
 use std::path::PathBuf;
 use std::sync::Arc;

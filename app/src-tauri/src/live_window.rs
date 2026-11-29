@@ -12,21 +12,27 @@ use crate::meeting::live::journal::{self, Line};
 use crate::meeting::{self, Meetings, State, elapsed_label};
 use crate::windows::LIVE;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveStatus {
     /// `recording`, `paused` or `ended` (also: nothing recorded yet).
     pub state: &'static str,
     pub elapsed_ms: u64,
+    pub duration_ms: Option<u64>,
+    pub name: Option<String>,
+    pub mode: &'static str,
+    pub sources: Vec<&'static str>,
+    pub job: Option<crate::transcriptions::JobStatus>,
     /// The meeting folder's name, empty when there is none.
     pub folder: String,
     /// Why the live transcript is not written, or what went wrong in it.
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct LiveSnapshot {
     pub lines: Vec<Line>,
+    pub source: String,
     pub status: LiveStatus,
 }
 
@@ -64,61 +70,80 @@ fn folder_name(dir: &Path) -> String {
 
 /// What the window shows now.
 fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
-    shown(&app.state::<Meetings>(), app.state::<Viewing>().get())
-}
-
-/// The meeting the window shows: one opened from History, else the live
-/// recording now, else the newest folder with a live transcript.
-fn shown(meetings: &Meetings, viewing: Option<PathBuf>) -> (Option<PathBuf>, LiveStatus) {
+    let meetings = app.state::<Meetings>();
     let status = meetings.status();
-    let live_dir = status
+    let active = status
         .dir
         .as_deref()
-        .filter(|_| status.live && status.state != State::Idle);
-    if let Some(dir) = viewed(viewing.as_deref(), live_dir) {
-        let folder = folder_name(&dir);
-        let view = LiveStatus {
-            state: "ended",
-            elapsed_ms: 0,
-            folder,
-            error: None,
-        };
-        return (Some(dir), view);
-    }
-    let error = status
-        .live_error
-        .clone()
-        .or(status.live_warning.map(|w| w.label().to_string()));
-    let live_now = status.state != State::Idle && (status.live || status.live_error.is_some());
-    // The live meeting now or the last one, even with no lines yet; else
-    // (it was renamed or removed, or none since Hutarka started) the newest
-    // folder with a live transcript.
-    let dir = if live_now {
-        status.dir.clone()
-    } else {
-        status.live_dir.clone().filter(|d| d.is_dir()).or_else(|| {
-            meeting::folders::recent(meetings.root(), usize::MAX)
+        .filter(|_| status.state != State::Idle);
+    let dir = viewed(app.state::<Viewing>().get().as_deref(), active)
+        .or_else(|| active.map(Path::to_owned))
+        .or_else(|| status.last_dir.clone().filter(|p| p.is_dir()))
+        .or_else(|| {
+            meeting::folders::recent(meetings.root(), 1)
                 .into_iter()
-                .find(|d| d.join(journal::FILE).is_file())
-        })
+                .next()
+        });
+    let recording = active.is_some() && active == dir.as_deref();
+    let last = dir.is_some() && dir == status.last_dir;
+    let sources = dir.as_deref().map(available_sources).unwrap_or_default();
+    let live = if recording {
+        status.live
+    } else {
+        sources.contains(&"live") || (last && status.last_live)
     };
-    let state = match status.state {
-        _ if !live_now => "ended",
-        State::Paused => "paused",
-        _ => "recording",
-    };
-    let folder = dir.as_deref().map(folder_name).unwrap_or_default();
-    let live_status = LiveStatus {
-        state,
-        elapsed_ms: if live_now { status.elapsed_ms } else { 0 },
-        folder,
-        error: if live_now || status.state == State::Idle {
-            error
+    let view = LiveStatus {
+        state: if !recording {
+            "ended"
+        } else if status.state == State::Paused {
+            "paused"
         } else {
-            None
+            "recording"
         },
+        mode: if live { "live" } else { "audio" },
+        elapsed_ms: if recording { status.elapsed_ms } else { 0 },
+        duration_ms: dir
+            .as_deref()
+            .filter(|_| !recording)
+            .and_then(crate::meeting_history::duration),
+        folder: dir.as_deref().map(folder_name).unwrap_or_default(),
+        name: dir.as_deref().and_then(meeting::name::read),
+        job: dir.as_deref().and_then(|p| {
+            app.state::<crate::transcriptions::Transcriptions>()
+                .status(p)
+        }),
+        sources,
+        error: (recording || last)
+            .then(|| {
+                status
+                    .live_error
+                    .or_else(|| status.live_warning.map(|w| w.label().to_string()))
+            })
+            .flatten(),
     };
-    (dir, live_status)
+    (dir, view)
+}
+
+fn available_sources(dir: &Path) -> Vec<&'static str> {
+    [
+        ("transcript", meeting::transcribe::FILE),
+        ("live", journal::FILE),
+    ]
+    .into_iter()
+    .filter_map(|(source, file)| dir.join(file).is_file().then_some(source))
+    .collect()
+}
+
+fn source_file(dir: &Path, source: Option<&str>) -> Result<(&'static str, &'static str), String> {
+    match source {
+        Some("transcript") => Ok(("transcript", meeting::transcribe::FILE)),
+        Some("live") => Ok(("live", journal::FILE)),
+        None if dir.join(meeting::transcribe::FILE).is_file() => {
+            Ok(("transcript", meeting::transcribe::FILE))
+        }
+        None => Ok(("live", journal::FILE)),
+        Some(_) => Err("Unknown transcript source".into()),
+    }
 }
 
 /// Tells an open Live window the meeting's state (on every status change).
@@ -126,7 +151,10 @@ pub fn emit_status(app: &AppHandle) {
     if app.get_webview_window(LIVE).is_none() {
         return;
     }
-    let (_, status) = current(app);
+    let (dir, status) = current(app);
+    if let (Some(dir), Some(win)) = (dir, app.get_webview_window(LIVE)) {
+        let _ = win.set_title(&meeting::name::label(&dir));
+    }
     let _ = app.emit_to(LIVE, "live:status", status);
 }
 
@@ -145,13 +173,20 @@ pub fn open_folder(app: &AppHandle, dir: PathBuf) {
 
 fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LIVE) {
+        emit_status(app);
         let _ = window.emit("live:reload", ());
         let _ = window.show();
         let _ = window.set_focus();
         return;
     }
     let built = WebviewWindowBuilder::new(app, LIVE, WebviewUrl::App("src/live/index.html".into()))
-        .title("Live transcript")
+        .title(
+            current(app)
+                .0
+                .as_deref()
+                .map(meeting::name::label)
+                .unwrap_or_else(|| "Meeting".into()),
+        )
         .inner_size(400.0, 520.0)
         .min_inner_size(300.0, 240.0)
         .build();
@@ -195,13 +230,23 @@ fn export_text(folder: &str, lines: &[Line]) -> String {
 }
 
 #[tauri::command]
-pub fn live_snapshot(app: AppHandle) -> Result<LiveSnapshot, String> {
+pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnapshot, String> {
     let (dir, status) = current(&app);
-    let lines = match dir {
-        Some(dir) => journal::read_lines(&dir).map_err(|e| e.to_string())?,
-        None => Vec::new(),
+    let (source, lines) = match dir {
+        Some(dir) => {
+            let (source, file) = source_file(&dir, source.as_deref())?;
+            (
+                source,
+                journal::read_file(&dir, file).map_err(|e| e.to_string())?,
+            )
+        }
+        None => ("live", Vec::new()),
     };
-    Ok(LiveSnapshot { lines, status })
+    Ok(LiveSnapshot {
+        lines,
+        status,
+        source: source.into(),
+    })
 }
 
 /// Pinned: above other windows, on every Space.
@@ -237,16 +282,20 @@ pub fn live_stop(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn live_copy_all(app: AppHandle) -> Result<(), String> {
+pub fn live_copy_all(app: AppHandle, source: Option<String>) -> Result<(), String> {
     match current(&app).0 {
-        Some(dir) => copy_meeting(&app, &dir),
+        Some(dir) => copy_source(&app, &dir, source.as_deref()),
         None => copy_meeting_lines(&app, &[]),
     }
 }
 
 /// Copies `dir`'s transcript as `[1:05] Them: text` lines.
 pub fn copy_meeting(app: &AppHandle, dir: &Path) -> Result<(), String> {
-    let lines = journal::read_lines(dir).map_err(|e| e.to_string())?;
+    copy_source(app, dir, None)
+}
+
+fn copy_source(app: &AppHandle, dir: &Path, source: Option<&str>) -> Result<(), String> {
+    let lines = journal::read_file(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
     copy_meeting_lines(app, &lines)
 }
 
@@ -260,19 +309,27 @@ fn copy_meeting_lines(app: &AppHandle, lines: &[Line]) -> Result<(), String> {
 /// Asks where to save the shown transcript as Markdown and writes it.
 /// `false` when the save panel was cancelled.
 #[tauri::command]
-pub async fn live_export(app: AppHandle) -> Result<bool, String> {
+pub async fn live_export(app: AppHandle, source: Option<String>) -> Result<bool, String> {
     let Some(dir) = current(&app).0 else {
         return Err("no live transcript to export".into());
     };
-    export_meeting(&app, &dir, LIVE)
+    export_source(&app, &dir, LIVE, source.as_deref())
 }
 
 /// Save panel over the window `parent`, then `dir`'s transcript as
 /// Markdown; `false` when cancelled. Blocks: call it off the main thread.
 pub fn export_meeting(app: &AppHandle, dir: &Path, parent: &str) -> Result<bool, String> {
+    export_source(app, dir, parent, None)
+}
+fn export_source(
+    app: &AppHandle,
+    dir: &Path,
+    parent: &str,
+    source: Option<&str>,
+) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
     let folder = folder_name(dir);
-    let lines = journal::read_lines(dir).map_err(|e| e.to_string())?;
+    let lines = journal::read_file(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
     let mut panel = app
         .dialog()
         .file()
@@ -286,9 +343,32 @@ pub fn export_meeting(app: &AppHandle, dir: &Path, parent: &str) -> Result<bool,
         return Ok(false);
     };
     let path = path.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&path, export_text(&folder, &lines))
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    std::fs::write(
+        &path,
+        export_text(&meeting::name::read(dir).unwrap_or(folder), &lines),
+    )
+    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(true)
+}
+
+#[tauri::command]
+pub fn live_set_name(app: AppHandle, folder: String, name: String) -> Result<(), String> {
+    let meetings = app.state::<Meetings>();
+    let dir = crate::meeting_history::folder_in(meetings.root(), &folder)?;
+    let jobs = app.state::<crate::transcriptions::Transcriptions>();
+    let moved = jobs.while_idle(&dir, || meetings.set_name(&dir, &name))?;
+    let viewing = app.state::<Viewing>();
+    if viewing.get().as_deref() == Some(&dir) {
+        viewing.set(Some(moved));
+    }
+    emit_status(&app);
+    let _ = app.emit("meeting:renamed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn live_reveal(app: AppHandle, folder: String) -> Result<(), String> {
+    crate::meeting_history::meeting_reveal(app, folder)
 }
 
 #[cfg(test)]
@@ -307,6 +387,19 @@ mod tests {
             text: text.into(),
             echo,
         }
+    }
+
+    #[test]
+    fn saved_transcript_is_preferred_and_live_remains_selectable() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::write(dir.join(journal::FILE), "").unwrap();
+        assert_eq!(source_file(dir, None).unwrap().0, "live");
+        std::fs::write(dir.join(meeting::transcribe::FILE), "").unwrap();
+        assert_eq!(available_sources(dir), ["transcript", "live"]);
+        assert_eq!(source_file(dir, None).unwrap().0, "transcript");
+        assert_eq!(source_file(dir, Some("live")).unwrap().1, journal::FILE);
+        assert!(source_file(dir, Some("../other")).is_err());
     }
 
     #[test]

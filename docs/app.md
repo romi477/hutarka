@@ -105,7 +105,7 @@ What happens:
 
 - **Copy last dictation**: the last successful one;
 - **Recent dictations**: the last five, click copies;
-- **History…**: a window with two tabs (the last one used is remembered). **Dictations**: all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with Copy and Copy raw; the entry under the pointer is outlined in cyan. It shows the newest 200; **Show older** at the bottom adds the next 200, back to the first dictation. **Meetings**: every meeting folder newest first, grouped by day, with its start time, length (the longer audio file; `recording now` for the one recording) and `Live transcript, N lines` or `Audio only`. A meeting with a live transcript has **Open** (shows it in the Live window), **Copy all** and **Export…** (the same text and Markdown as in the Live window); every meeting has **Show in Finder**. A folder renamed after the date still shows.
+- **History…**: a window with two tabs (the last one used is remembered). **Dictations**: all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with Copy and Copy raw; the entry under the pointer is outlined in cyan. It shows the newest 200; **Show older** at the bottom adds the next 200, back to the first dictation. **Meetings** lists recordings newest first by day and shows each meeting's name, start time, duration and transcription status. **Open** works for every meeting. **Copy all** and **Export…** use the whole-audio transcript when available, otherwise the live text. **Show in Finder** opens the recording folder.
 
 The menu also lists the modes with their keys.
 
@@ -115,10 +115,10 @@ Nothing joins or announces itself in the call. Recording is always started and s
 
 In the menu bar menu, at the top:
 
-- **Record meeting** › **Audio only** records the two audio files; nothing is recognized during the call. **Record meeting** › **Live transcript** records the same files and also writes what is said to `live.jsonl` as it is said, and opens the [Live window](#live-transcript). While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment; with a live transcript, until its last lines are written). A live recording also has **Show live transcript**.
+- **Record meeting** › **Audio only** records the two audio files; nothing is recognized during the call. **Record meeting** › **Live transcript** records the same files and also writes what is said to `live.jsonl` as it is said, and opens the [Live window](#live-transcript). While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment; with a live transcript, until its last lines are written). Use **Show meeting** in either mode to name the recording or see its controls. A named recording shows its name before the timer. The menu marks start and resume with ▶︎, pause with ⏸︎ and stop with ■.
 - The menu bar icon is steady cyan while recording, dim cyan while paused. A dictation during a meeting works as usual (its pulse shows over the cyan); its words are in `me.m4a` too.
 - `me.m4a` is recorded from the microphone chosen in **Microphone** (see [Microphone](#microphone)); choosing another during a recording switches at once.
-- **Recent meetings**: the last five meeting folders; click opens one in Finder. The meetings folder itself opens from Settings › Audio capture.
+- **Recent meetings**: the last five meetings. Select one to open its meeting window. The meetings folder itself opens from Settings › Audio capture.
 - A problem shows as a line in the menu: `No system audio: allow it in System Settings` (the other side is not recorded), `Microphone gone: back to the Mac's own`, `Audio device changed`, `No microphone`, `Not saving your microphone: …` or `Not saving the system audio: …` (that file can't be written, for example the disk is full: the timer goes on, but that side is not being kept), and, even before recording, `Microphone is muted in macOS: Audio MIDI Setup › Input › Mute` (see [Microphone](#microphone)).
 
 Each recording is one folder, named by its start time:
@@ -127,7 +127,9 @@ Each recording is one folder, named by its start time:
 ~/Hutarka/meetings/2026-11-29_1614/
   me.m4a       your microphone (the one chosen in Microphone)
   them.m4a     the computer's sound: everyone else in the call
-  live.jsonl   live transcript (Live transcript recordings with speech)
+  meeting.json       meeting name, when supplied
+  live.jsonl         live transcript (Live transcript recordings with speech)
+  transcript.jsonl   whole-audio transcript, after Transcribe
 ```
 
 Both files are on meeting time: a pause (also one that runs until Stop), or a moment when a device was switching, is silence in the file, so a line at 12:34 in one file and 12:34 in the other happened together. The audio is compressed for speech (about 7 MB per hour per file). Rename a folder freely; it stays in Recent meetings while its name starts with the date and time.
@@ -148,7 +150,13 @@ A **Live transcript** recording recognizes both tracks on this Mac while the cal
 
 Speech is cut at pauses (1 second of silence), so a line appears a second or two after the speaker pauses. Continuous talk is cut every 15 seconds, or as often as the Live window's **Text every** says (4, 6, 10 or 15 s, remembered, applied at once): shorter shows fast talk sooner, longer lets the model hear more at once. When such a cut falls mid-sentence (the words before it do not end with `.`, `?`, `!` or `…`), those words wait and join the next line, so one sentence is not split in two; that line appears one cut later. Words wait for one cut only: in nonstop talk with no sentence end, the joined line shows at the next cut anyway. Lines are the recognizer's own words, without correction or translation.
 
-**Live window.** Opens when a live recording starts; menu bar › **Show live transcript** brings it back. Under the header: **Pause** (then **Resume**) and **Stop** while the meeting records, as in the menu, **Text every** (see below) and **Language**, the Meeting language (a language whose model is not downloaded cannot be chosen). It shows the lines as they arrive, in time order: meeting time, **Me** or **Them**, text (selectable). It follows the newest line; scrolled up to read, it stays put and **Latest ↓** jumps back. The **Pin** checkbox keeps it above other windows and on every Space (not over full-screen apps); **Copy all** copies the transcript as `[1:05] Them: text` lines; **Export…** saves it as a Markdown file (`<meeting folder>.md` by default: the folder name as the title, then one `**[1:05] Them:** text` paragraph per line). After Stop it says `Meeting ended` and keeps the text; opened later, it shows the newest meeting that has a live transcript. History › Meetings › **Open** shows an older meeting in it, even during a live recording; **Show live transcript** in the menu, or a new live recording, brings it back to the live one.
+**Meeting window.** Open the current recording with **Show meeting**, or open a saved recording from **Recent meetings** or **History › Meetings**. Enter a title in **Name this meeting** and press Enter or leave the field to save it. During recording the audio stays in the original folder. After Stop the name appears after the date and time in Finder. Renaming a finished meeting updates its folder immediately. The full display name stays in `meeting.json`.
+
+**Pause**, **Resume** and **Stop** control the recording. Live recordings also have **Text every** and **Language**. Transcript lines show the timestamp, speaker and selectable text. Scroll up to read earlier lines and use **Latest ↓** to resume following. **Pin** keeps the window above other windows and on every Space.
+
+After Stop, select **Auto** (Parakeet Ultra) or **Russian** (GigaAM v3) and click **Transcribe**. Download the model in **Settings › Speech** first. Hutarka recognizes each available track locally and merges the timestamped segments into `transcript.jsonl`. You can close the window during recognition, watch the status in History, or reopen it to cancel. Additional meetings wait their turn. **Transcribe again** replaces the previous whole-audio transcript on success.
+
+When both transcripts exist, choose **From audio** or **Live**. **Copy all** and **Export…** use the selected text. The Markdown export uses the meeting name as its title. **Show in Finder** opens the folder with the audio and journals.
 
 **Echo.** Without headphones the microphone hears the other side from the speakers, and the same words would show twice. Hutarka compares the two tracks' audio; once it hears their voice on your microphone, a `Me` line that repeats what `Them` just said is marked as an echo (a `Me` line waits about 2 seconds for this). Echo lines stay in `live.jsonl` with `"echo":true` but are hidden in the window and left out of Copy all and Export. With headphones nothing is marked.
 
@@ -224,4 +232,4 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - The translator hotkey is a key combination; double-tap triggers are for dictation only.
 - Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo or Parakeet Ultra can be downloaded and chosen per mode for other languages.
 - Only Anthropic models.
-- Meetings do not appear in History. An audio-only meeting is not transcribed in the app (use `hutarka transcribe`); a live transcript is the recognizer's quick pass, without correction.
+- Meeting transcripts are the local recognizer's own words: no speaker names beyond Me and Them, no correction.

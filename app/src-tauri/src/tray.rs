@@ -111,6 +111,14 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
+const PLAY: &str = "\u{25B6}\u{FE0E}";
+const PAUSE: &str = "\u{23F8}\u{FE0E}";
+const STOP: &str = "\u{25A0}";
+
+fn action(glyph: &str, label: &str) -> String {
+    format!("{glyph} {label}")
+}
+
 /// `Recording · 12:34`, `Paused · 12:34` or `Finishing the recording…`.
 fn time_line(status: &meeting::Status) -> String {
     if status.stopping {
@@ -121,7 +129,11 @@ fn time_line(status: &meeting::Status) -> String {
     } else {
         "Recording"
     };
-    format!("{what} · {}", meeting::elapsed_label(status.elapsed_ms))
+    let elapsed = meeting::elapsed_label(status.elapsed_ms);
+    match &status.name {
+        Some(name) => format!("{what} · {name} · {elapsed}"),
+        None => format!("{what} · {elapsed}"),
+    }
 }
 
 /// The meeting items: Record, or the recording's time with Pause/Resume and
@@ -137,14 +149,14 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         record.append(&MenuItem::with_id(
             app,
             "meeting-record-audio",
-            "Audio only",
+            action(PLAY, "Audio only"),
             true,
             None::<&str>,
         )?)?;
         record.append(&MenuItem::with_id(
             app,
             "meeting-record-live",
-            "Live transcript",
+            action(PLAY, "Live transcript"),
             true,
             None::<&str>,
         )?)?;
@@ -154,9 +166,9 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         menu.append(&line)?;
         time_item = Some(line);
         let (id, label) = if status.state == State::Paused {
-            ("meeting-resume", "Resume")
+            ("meeting-resume", action(PLAY, "Resume"))
         } else {
-            ("meeting-pause", "Pause")
+            ("meeting-pause", action(PAUSE, "Pause"))
         };
         menu.append(&MenuItem::with_id(
             app,
@@ -168,19 +180,17 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         menu.append(&MenuItem::with_id(
             app,
             "meeting-stop",
-            "Stop recording",
+            action(STOP, "Stop recording"),
             !status.stopping,
             None::<&str>,
         )?)?;
-        if status.live || status.live_error.is_some() {
-            menu.append(&MenuItem::with_id(
-                app,
-                "meeting-live-show",
-                "Show live transcript",
-                true,
-                None::<&str>,
-            )?)?;
-        }
+        menu.append(&MenuItem::with_id(
+            app,
+            "meeting-show",
+            "Show meeting",
+            true,
+            None::<&str>,
+        )?)?;
     }
     *TIME_LINE.lock().unwrap_or_else(|p| p.into_inner()) = time_item;
     let notice = status
@@ -199,12 +209,12 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     }
     let recent = meeting::folders::recent(meetings.root(), RECENT);
     let submenu = Submenu::with_id(app, "meetings", "Recent meetings", !recent.is_empty())?;
-    for (i, dir) in recent.iter().enumerate() {
+    for dir in &recent {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         submenu.append(&MenuItem::with_id(
             app,
-            format!("meeting-open-{i}"),
-            name,
+            format!("meeting-open-{name}"),
+            meeting::name::label(dir),
             true,
             None::<&str>,
         )?)?;
@@ -322,13 +332,6 @@ pub fn start_clock(app: &AppHandle) {
     });
 }
 
-/// Opens a folder in Finder.
-fn reveal(path: &std::path::Path) {
-    if let Err(e) = std::process::Command::new("open").arg(path).status() {
-        log::error!("cannot open {}: {e}", path.display());
-    }
-}
-
 /// The menu's meeting actions; Record and Stop block (Stop up to 30 s and
 /// the join), so they run off the main thread.
 fn meeting_action(app: &AppHandle, id: &str) -> bool {
@@ -340,7 +343,7 @@ fn meeting_action(app: &AppHandle, id: &str) -> bool {
                 let _ = crate::start_meeting(&handle, live);
             });
         }
-        "meeting-live-show" => crate::live_window::open(app),
+        "meeting-show" => crate::live_window::open(app),
         "meeting-pause" => {
             app.state::<Meetings>().pause();
             refresh(app);
@@ -353,15 +356,14 @@ fn meeting_action(app: &AppHandle, id: &str) -> bool {
             std::thread::spawn(move || handle.state::<Meetings>().stop());
         }
         _ => {
-            let Some(i) = id
-                .strip_prefix("meeting-open-")
-                .and_then(|i| i.parse::<usize>().ok())
-            else {
+            let Some(folder) = id.strip_prefix("meeting-open-") else {
                 return false;
             };
-            let meetings = app.state::<Meetings>();
-            if let Some(dir) = meeting::folders::recent(meetings.root(), RECENT).get(i) {
-                reveal(dir);
+            let dir = app.state::<Meetings>().root().join(folder);
+            if let Err(e) =
+                app.run_on_main_thread(move || crate::live_window::open_folder(&handle, dir))
+            {
+                log::error!("cannot open meeting window: {e}");
             }
         }
     }
@@ -434,6 +436,23 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_has_a_text_glyph_then_the_label() {
+        assert_eq!(action(PAUSE, "Pause"), "\u{23F8}\u{FE0E} Pause");
+    }
+
+    #[test]
+    fn time_line_shows_the_name() {
+        let mut status =
+            Meetings::new(Default::default(), Default::default(), Box::new(|| {})).status();
+        status.state = State::Recording;
+        status.elapsed_ms = 754_000;
+        status.name = Some("Ales".into());
+        assert_eq!(time_line(&status), "Recording · Ales · 12:34");
+        status.name = None;
+        assert_eq!(time_line(&status), "Recording · 12:34");
+    }
 
     #[test]
     fn recent_label_is_the_first_line_cut_at_40_chars() {

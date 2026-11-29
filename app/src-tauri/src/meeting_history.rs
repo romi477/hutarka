@@ -15,6 +15,10 @@ use crate::meeting::live::journal;
 pub struct MeetingRow {
     /// The folder's name, which is how the window names the meeting.
     pub folder: String,
+    pub name: Option<String>,
+    pub transcribed: bool,
+    pub transcript_lines: usize,
+    pub transcribing: bool,
     /// The longer of the two audio files; `None` while recording or when
     /// neither file can be read.
     pub duration_ms: Option<u64>,
@@ -26,24 +30,30 @@ pub struct MeetingRow {
     pub recording: bool,
 }
 
+pub fn duration(dir: &Path) -> Option<u64> {
+    ["me.m4a", "them.m4a"]
+        .iter()
+        .filter_map(|f| hutarka_speech::duration_ms(&dir.join(f)))
+        .max()
+}
+
 /// `dir`'s row; `now` is the meeting recording now (its files are still
 /// growing) and whether it is live: its `live.jsonl` only comes with the
 /// first line.
 pub fn row(dir: &Path, now: Option<(&Path, bool)>) -> MeetingRow {
     let recording = now.is_some_and(|(d, _)| d == dir);
     let live_now = recording && now.is_some_and(|(_, live)| live);
-    let duration_ms = if recording {
-        None
-    } else {
-        ["me.m4a", "them.m4a"]
-            .iter()
-            .filter_map(|f| hutarka_speech::duration_ms(&dir.join(f)))
-            .max()
-    };
+    let duration_ms = if recording { None } else { duration(dir) };
     let lines = journal::read_lines(dir)
         .map(|l| l.iter().filter(|l| !l.echo).count())
         .unwrap_or(0);
     MeetingRow {
+        name: crate::meeting::name::read(dir),
+        transcribed: dir.join(crate::meeting::transcribe::FILE).is_file(),
+        transcript_lines: journal::read_file(dir, crate::meeting::transcribe::FILE)
+            .map(|lines| lines.len())
+            .unwrap_or(0),
+        transcribing: false,
         folder: dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -83,7 +93,14 @@ pub fn meeting_list(app: AppHandle) -> Vec<MeetingRow> {
     let now = status.dir.as_deref().map(|d| (d, status.live));
     crate::meeting::folders::recent(meetings.root(), usize::MAX)
         .iter()
-        .map(|dir| row(dir, now))
+        .map(|dir| {
+            let mut item = row(dir, now);
+            item.transcribing = app
+                .state::<crate::transcriptions::Transcriptions>()
+                .status(dir)
+                .is_some();
+            item
+        })
         .collect()
 }
 
@@ -151,6 +168,22 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         assert!(row(&dir, Some((&dir, true))).live);
         assert!(!row(&dir, Some((&dir, false))).live);
+    }
+
+    #[test]
+    fn saved_name_and_whole_audio_transcript_are_listed() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        crate::meeting::name::write(dir, "План").unwrap();
+        std::fs::write(
+            dir.join(crate::meeting::transcribe::FILE),
+            format!("{}\n{}\n", live_line(1, false), live_line(2, false)),
+        )
+        .unwrap();
+        let r = row(dir, None);
+        assert_eq!(r.name.as_deref(), Some("План"));
+        assert!(r.transcribed);
+        assert_eq!(r.transcript_lines, 2);
     }
 
     #[test]

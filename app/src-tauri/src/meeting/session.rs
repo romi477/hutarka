@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::folders;
 use super::live::journal::Line;
 use super::live::{Live, LiveWarning, MaxPiece, Transcriber};
 use super::protocol::{Event, Warning, read_events};
+use super::{folders, name};
 
 /// Restarts after a crash, per meeting; the next crash ends the meeting.
 const MAX_RESTARTS: u32 = 5;
@@ -70,9 +70,10 @@ pub struct Status {
     pub live_error: Option<String>,
     #[serde(serialize_with = "live_warning_label")]
     pub live_warning: Option<LiveWarning>,
-    /// The folder of the latest recording started in live mode (now or
-    /// before), for the Live window.
-    pub live_dir: Option<PathBuf>,
+    /// The latest recording, including its new location after Stop.
+    pub last_dir: Option<PathBuf>,
+    pub last_live: bool,
+    pub name: Option<String>,
 }
 
 fn warning_label<S: serde::Serializer>(w: &Option<Warning>, s: S) -> Result<S::Ok, S::Error> {
@@ -115,10 +116,12 @@ struct Inner {
     /// The chosen microphone's CoreAudio UID; `None` is the default input.
     mic: Option<String>,
     live_error: Option<String>,
-    live_dir: Option<PathBuf>,
+    last_dir: Option<PathBuf>,
+    last_live: bool,
 }
 
 struct Meeting {
+    name: Option<String>,
     dir: PathBuf,
     started: Instant,
     paused: bool,
@@ -211,7 +214,9 @@ impl Meetings {
             live: false,
             live_error: inner.live_error.clone(),
             live_warning: None,
-            live_dir: inner.live_dir.clone(),
+            last_dir: inner.last_dir.clone(),
+            last_live: inner.last_live,
+            name: None,
         };
         if let Some(m) = &inner.state {
             status.state = if m.paused {
@@ -219,6 +224,7 @@ impl Meetings {
             } else {
                 State::Recording
             };
+            status.name = m.name.clone();
             status.stopping = m.stopping;
             status.dir = Some(m.dir.clone());
             status.elapsed_ms = m.started.elapsed().as_millis() as u64;
@@ -228,6 +234,27 @@ impl Meetings {
             status.live_warning = m.live_warning;
         }
         status
+    }
+
+    pub fn set_name(&self, dir: &Path, name: &str) -> Result<PathBuf, String> {
+        let mut inner = self.lock();
+        name::write(dir, name).map_err(|e| format!("Cannot save meeting name: {e}"))?;
+        let result = if let Some(m) = inner.state.as_mut().filter(|m| m.dir == dir) {
+            let trimmed = name.trim();
+            m.name = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+            Ok(dir.to_owned())
+        } else {
+            name::rename(dir)
+                .inspect(|new_dir| {
+                    if inner.last_dir.as_deref() == Some(dir) {
+                        inner.last_dir = Some(new_dir.clone());
+                    }
+                })
+                .map_err(|e| format!("Cannot rename meeting folder: {e}"))
+        };
+        drop(inner);
+        (self.on_change)();
+        result
     }
 
     /// Starts an audio-only recording.
@@ -287,9 +314,6 @@ impl Meetings {
         inner.system_audio = None;
         let generation = inner.generation;
         let mic = inner.mic.clone();
-        if mode == Mode::Live {
-            inner.live_dir = Some(dir.clone());
-        }
         let live = match mode {
             Mode::AudioOnly => None,
             Mode::Live => match self.make_live(&dir, generation) {
@@ -304,7 +328,10 @@ impl Meetings {
         match self.spawn(&dir, 0, 0, mic.as_deref(), generation, live.clone()) {
             Ok(run) => {
                 log::info!("meeting recording started in {}", dir.display());
+                inner.last_dir = Some(dir.clone());
+                inner.last_live = live.is_some();
                 inner.state = Some(Meeting {
+                    name: name::read(&dir),
                     dir,
                     started: Instant::now(),
                     paused: false,
@@ -322,9 +349,6 @@ impl Meetings {
                 let msg = format!("Cannot start the recorder: {e}");
                 log::error!("{msg}");
                 inner.error = Some(msg.clone());
-                if mode == Mode::Live {
-                    inner.live_dir = None;
-                }
                 // Its callbacks take this lock.
                 drop(inner);
                 if let Some(live) = live {
@@ -423,6 +447,17 @@ impl Meetings {
         };
         {
             let mut inner = self.lock();
+            // Only a named meeting moves: an unnamed `<date>_<time>_2` keeps
+            // its folder.
+            let moved = if name::read(dir).is_some() {
+                name::rename(dir).unwrap_or_else(|e| {
+                    log::warn!("Cannot rename meeting folder {}: {e}", dir.display());
+                    dir.to_owned()
+                })
+            } else {
+                dir.to_owned()
+            };
+            inner.last_dir = Some(moved);
             inner.state = None;
             inner.generation += 1;
             if let Some(e) = &error {
@@ -1282,17 +1317,55 @@ exit 0
     }
 
     #[test]
-    fn live_dir_stays_after_stop_and_audio_only_keeps_it() {
+    fn name_set_while_recording_waits_for_stop() {
         let f = fake(Opts::default());
-        assert_eq!(f.meetings.status().live_dir, None);
         f.meetings.start_with(Mode::Live).unwrap();
         let dir = f.meetings.status().dir.unwrap();
-        assert_eq!(f.meetings.status().live_dir.as_ref(), Some(&dir));
+        assert_eq!(f.meetings.set_name(&dir, " Ales ").unwrap(), dir);
+        assert!(dir.is_dir());
+        assert_eq!(f.meetings.status().name.as_deref(), Some("Ales"));
         f.meetings.stop();
-        assert_eq!(f.meetings.status().live_dir.as_ref(), Some(&dir));
+        let status = f.meetings.status();
+        let renamed = status.last_dir.unwrap();
+        assert!(renamed.to_string_lossy().ends_with("_Ales"));
+        assert!(renamed.is_dir() && !dir.exists());
+        assert!(status.last_live);
+    }
+
+    #[test]
+    fn finished_meeting_renames_at_once() {
+        let f = fake(Opts::default());
         f.meetings.start().unwrap();
         f.meetings.stop();
-        assert_eq!(f.meetings.status().live_dir, Some(dir));
+        let dir = f.meetings.status().last_dir.unwrap();
+        let renamed = f.meetings.set_name(&dir, "Sync").unwrap();
+        assert!(renamed.to_string_lossy().ends_with("_Sync"));
+        assert!(renamed.is_dir() && !dir.exists());
+        assert_eq!(f.meetings.status().last_dir, Some(renamed));
+    }
+
+    #[test]
+    fn second_meeting_in_a_minute_keeps_its_folder_without_a_name() {
+        let f = fake(Opts::default());
+        f.meetings.start().unwrap();
+        f.meetings.stop();
+        f.meetings.start().unwrap();
+        let dir = f.meetings.status().dir.unwrap();
+        f.meetings.stop();
+        assert_eq!(f.meetings.status().last_dir, Some(dir.clone()));
+        assert!(dir.is_dir());
+    }
+
+    #[test]
+    fn meeting_without_a_name_keeps_its_folder() {
+        let f = fake(Opts::default());
+        f.meetings.start().unwrap();
+        let dir = f.meetings.status().dir;
+        assert_eq!(f.meetings.status().last_dir, dir);
+        f.meetings.stop();
+        let status = f.meetings.status();
+        assert_eq!(status.last_dir, dir);
+        assert!(!status.last_live);
     }
 
     #[test]

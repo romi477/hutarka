@@ -1,0 +1,247 @@
+//! Recognize the finished audio tracks and publish their merged journal.
+use super::{live::journal, protocol::Track};
+use hutarka_speech::{LocalEngine, ModelId, Segment, SpeechError, decode};
+use serde::Serialize;
+use std::{
+    fs,
+    io::{BufWriter, Write},
+    path::Path,
+};
+
+pub const FILE: &str = "transcript.jsonl";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub track: Track,
+    pub done_ms: u64,
+    pub total_ms: u64,
+}
+
+pub trait Recognize {
+    fn recognize(
+        &self,
+        pcm: Vec<f32>,
+        on_piece: &dyn Fn(usize, usize),
+    ) -> Result<Vec<Segment>, String>;
+}
+
+pub struct Local<'a> {
+    pub engine: LocalEngine,
+    pub model: ModelId,
+    pub cancelled: &'a dyn Fn() -> bool,
+}
+
+impl Recognize for Local<'_> {
+    fn recognize(
+        &self,
+        pcm: Vec<f32>,
+        on_piece: &dyn Fn(usize, usize),
+    ) -> Result<Vec<Segment>, String> {
+        match self
+            .engine
+            .transcribe_with_progress(self.model, pcm, None, self.cancelled, on_piece)
+        {
+            Ok(segments) => Ok(segments),
+            Err(SpeechError::Empty) => Ok(vec![]),
+            Err(SpeechError::Cancelled) => Err("cancelled".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+pub fn run(
+    dir: &Path,
+    recognizer: &dyn Recognize,
+    cancelled: &dyn Fn() -> bool,
+    on_progress: &dyn Fn(Progress),
+) -> Result<usize, String> {
+    let check = || {
+        if cancelled() {
+            Err("cancelled".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    let mut tracks = vec![];
+    for (track, file) in [(Track::Me, "me.m4a"), (Track::Them, "them.m4a")] {
+        check()?;
+        let path = dir.join(file);
+        if path.try_exists().map_err(|e| e.to_string())? {
+            tracks.push((track, decode(&path).map_err(|e| format!("{file}: {e}"))?));
+        }
+    }
+    if tracks.is_empty() {
+        return Err("no audio in this meeting".into());
+    }
+    let mut rows = vec![];
+    for (track, pcm) in tracks {
+        check()?;
+        let total_ms = pcm.len() as u64 / 16; // decoded mono PCM at 16 kHz
+        let report = |done_ms| {
+            on_progress(Progress {
+                track,
+                done_ms,
+                total_ms,
+            })
+        };
+        report(0);
+        let segments = recognizer.recognize(pcm, &|done, total| {
+            if total > 0 {
+                report(total_ms * done as u64 / total as u64);
+            }
+        })?;
+        check()?;
+        report(total_ms);
+        rows.extend(segments.into_iter().map(|s| (track, s)));
+    }
+    rows.sort_by_key(|(track, s)| (s.start_ms, *track == Track::Them));
+    let tmp = dir.join("transcript.jsonl.tmp");
+    let write = || -> Result<(), String> {
+        let mut writer = BufWriter::new(fs::File::create(&tmp).map_err(|e| e.to_string())?);
+        for (i, (track, s)) in rows.iter().enumerate() {
+            check()?;
+            let row = journal::line(i as u64 + 1, *track, s.start_ms, s.end_ms, &s.text);
+            serde_json::to_writer(&mut writer, &row).map_err(|e| e.to_string())?;
+            writer.write_all(b"\n").map_err(|e| e.to_string())?;
+        }
+        writer.flush().map_err(|e| e.to_string())?;
+        check()?;
+        fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())
+    };
+    if let Err(e) = write() {
+        let _ = fs::remove_file(tmp);
+        return Err(e);
+    }
+    Ok(rows.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+
+    struct Fake(RefCell<VecDeque<Vec<Segment>>>);
+    impl Recognize for Fake {
+        fn recognize(
+            &self,
+            _: Vec<f32>,
+            piece: &dyn Fn(usize, usize),
+        ) -> Result<Vec<Segment>, String> {
+            piece(1, 2);
+            piece(2, 2);
+            Ok(self.0.borrow_mut().pop_front().unwrap())
+        }
+    }
+
+    fn fake(tracks: &[&[(u64, &str)]]) -> Fake {
+        Fake(RefCell::new(
+            tracks
+                .iter()
+                .map(|track| {
+                    track
+                        .iter()
+                        .map(|&(start_ms, text)| Segment {
+                            start_ms,
+                            end_ms: start_ms + 1000,
+                            text: text.into(),
+                        })
+                        .collect()
+                })
+                .collect(),
+        ))
+    }
+
+    fn audio(dir: &Path, name: &str) {
+        // afconvert accepts raw big-endian PCM wrapped in an AU header.
+        let raw = dir.join("silence.au");
+        let mut bytes = b".snd".to_vec();
+        for field in [24u32, 32000, 3, 16000, 1] {
+            bytes.extend(field.to_be_bytes());
+        }
+        bytes.resize(24 + 32000, 0);
+        fs::write(&raw, bytes).unwrap();
+        assert!(
+            std::process::Command::new("/usr/bin/afconvert")
+                .args(["-f", "m4af", "-d", "aac"])
+                .arg(raw)
+                .arg(dir.join(name))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    #[test]
+    fn both_tracks_merge_with_progress_and_me_first_on_ties() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        audio(dir, "me.m4a");
+        audio(dir, "them.m4a");
+        let progress = RefCell::new(Vec::new());
+        assert_eq!(
+            run(
+                dir,
+                &fake(&[&[(0, "a"), (3000, "c")], &[(0, "b")]]),
+                &|| false,
+                &|p| progress.borrow_mut().push(p)
+            )
+            .unwrap(),
+            3
+        );
+        let rows = journal::read_file(dir, FILE).unwrap();
+        let fields: Vec<_> = rows
+            .iter()
+            .map(|r| (r.n, r.track, r.speaker.as_str(), r.text.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (1, Track::Me, "Me", "a"),
+                (2, Track::Them, "Them", "b"),
+                (3, Track::Me, "Me", "c")
+            ]
+        );
+        for track in [Track::Me, Track::Them] {
+            let events = progress.borrow();
+            let last = events.iter().rfind(|p| p.track == track).unwrap();
+            assert!(last.total_ms > 0);
+            assert_eq!(last.done_ms, last.total_ms);
+        }
+    }
+
+    #[test]
+    fn one_track_rerun_can_replace_text_with_silence() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        audio(dir, "them.m4a");
+        assert_eq!(
+            run(dir, &fake(&[&[(0, "hello")]]), &|| false, &|_| {}).unwrap(),
+            1
+        );
+        assert_eq!(run(dir, &fake(&[&[]]), &|| false, &|_| {}).unwrap(), 0);
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), b"");
+    }
+
+    #[test]
+    fn missing_audio_and_cancellation_publish_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        assert_eq!(
+            run(dir, &fake(&[]), &|| false, &|_| {}).unwrap_err(),
+            "no audio in this meeting"
+        );
+        audio(dir, "me.m4a");
+        let cancelled = Cell::new(false);
+        assert_eq!(
+            run(dir, &fake(&[&[(0, "a")]]), &|| cancelled.get(), &|p| {
+                cancelled.set(p.done_ms > 0)
+            })
+            .unwrap_err(),
+            "cancelled"
+        );
+        assert!(!dir.join(FILE).exists());
+        assert!(!dir.join("transcript.jsonl.tmp").exists());
+    }
+}

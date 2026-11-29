@@ -1955,6 +1955,7 @@ dependencies = [
  "handy-recorder",
  "hutarka-llm",
  "hutarka-speech",
+ "libc",
  "log",
  "objc2",
  "objc2-app-kit",

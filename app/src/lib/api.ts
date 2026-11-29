@@ -44,9 +44,14 @@ export const popup = {
   onSnapshot: (cb: (s: Snapshot) => void): Promise<UnlistenFn> =>
     listen<Snapshot>("popup:snapshot", (e) => cb(e.payload)),
   rerun: (to: Lang, explain: boolean) => invoke("rerun", { to, explain }),
-  choose: (to: Lang, explain: boolean) => invoke("choose_target", { to, explain }),
-  translate: (text: string, to: Lang, explain: boolean, fromSelection: boolean) =>
-    invoke("translate_text", { text, to, explain, fromSelection }),
+  choose: (to: Lang, explain: boolean) =>
+    invoke("choose_target", { to, explain }),
+  translate: (
+    text: string,
+    to: Lang,
+    explain: boolean,
+    fromSelection: boolean,
+  ) => invoke("translate_text", { text, to, explain, fromSelection }),
   copy: () => invoke("copy_result"),
   clear: () => invoke("clear_popup"),
   pin: (pinned: boolean) => invoke("pin_popup", { pinned }),
@@ -57,9 +62,11 @@ export const popup = {
   clipboardText: () => invoke<string>("clipboard_text"),
   replace: () => invoke("replace_result"),
   close: () => invoke("close_popup"),
-  resize: (height: number, width: number) => invoke("resize_popup", { height, width }),
+  resize: (height: number, width: number) =>
+    invoke("resize_popup", { height, width }),
   dragged: () => invoke("popup_dragged"),
-  openSettings: (section?: string) => invoke("open_settings", { section: section ?? null }),
+  openSettings: (section?: string) =>
+    invoke("open_settings", { section: section ?? null }),
   openAccessibility: () => invoke("open_accessibility"),
 };
 
@@ -123,7 +130,8 @@ export const TRIGGER_KEYS: { key: TriggerKey; label: string }[] = [
   { key: "fn", label: "Fn" },
 ];
 
-export type SpeechModelId = "gigaam-v3-e2e-rnnt" | "whisper-large-v3-turbo" | "parakeet-ultra";
+export type SpeechModelId =
+  "gigaam-v3-e2e-rnnt" | "whisper-large-v3-turbo" | "parakeet-ultra";
 
 /** A dictation mode: double-tap `key`, speak `language`, run `prompt`. */
 export interface Mode {
@@ -159,12 +167,19 @@ export const speech = {
   models: () => invoke<ModelInfo[]>("list_models"),
   download: (id: SpeechModelId) => invoke("download_model", { id }),
   deleteModel: (id: SpeechModelId) => invoke("delete_model", { id }),
-  onModelsChanged: (cb: () => void): Promise<UnlistenFn> => listen("models:changed", () => cb()),
-  onProgress: (cb: (p: { id: SpeechModelId; done: number; size: number }) => void): Promise<UnlistenFn> =>
-    listen<{ id: SpeechModelId; done: number; size: number }>("models:progress", (e) => cb(e.payload)),
+  onModelsChanged: (cb: () => void): Promise<UnlistenFn> =>
+    listen("models:changed", () => cb()),
+  onProgress: (
+    cb: (p: { id: SpeechModelId; done: number; size: number }) => void,
+  ): Promise<UnlistenFn> =>
+    listen<{ id: SpeechModelId; done: number; size: number }>(
+      "models:progress",
+      (e) => cb(e.payload),
+    ),
   permissions: () => invoke<SpeechPermissions>("speech_permissions"),
-  openPrivacy: (kind: "microphone" | "system_audio" | "input_monitoring" | "accessibility") =>
-    invoke("open_privacy", { kind }),
+  openPrivacy: (
+    kind: "microphone" | "system_audio" | "input_monitoring" | "accessibility",
+  ) => invoke("open_privacy", { kind }),
 };
 
 /** A meeting recording, started from the menu bar. */
@@ -184,8 +199,10 @@ export type MeetingStatus = {
   /** Why a live transcript was asked for but is not written. */
   liveError: string | null;
   liveWarning: string | null;
-  /** The folder of the latest live recording (now or before). */
-  liveDir: string | null;
+  /** The folder of the latest recording (now or before). */
+  lastDir: string | null;
+  lastLive: boolean;
+  name: string | null;
 };
 
 export type Microphone = { uid: string; name: string; isDefault: boolean };
@@ -211,14 +228,16 @@ export const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];
 
 export const settings = {
   get: () => invoke<SettingsView>("get_settings"),
-  setPrompt: (id: PromptId, spec: PromptSpec) => invoke("set_prompt", { id, spec }),
+  setPrompt: (id: PromptId, spec: PromptSpec) =>
+    invoke("set_prompt", { id, spec }),
   resetPrompt: (id: PromptId) => invoke<PromptSpec>("reset_prompt", { id }),
   setApiKey: (key: string) => invoke("set_api_key", { key }),
   addTarget: (lang: Lang) => invoke("add_target", { lang }),
   removeTarget: (lang: Lang) => invoke("remove_target", { lang }),
   setDefaultTarget: (lang: Lang) => invoke("set_default_target", { lang }),
   setHotkey: (hotkey: string) => invoke("set_hotkey", { hotkey }),
-  setMeetingLanguage: (language: MeetingLanguage) => invoke("set_meeting_language", { language }),
+  setMeetingLanguage: (language: MeetingLanguage) =>
+    invoke("set_meeting_language", { language }),
   setLiveCut: (seconds: number) => invoke("set_live_cut", { seconds }),
   onSection: (cb: (section: string) => void): Promise<UnlistenFn> =>
     listen<string>("settings:section", (e) => cb(e.payload)),
@@ -273,13 +292,19 @@ export interface DictationRecord {
 
 export const history = {
   /** Newest first: `skip` newest left out, then up to `limit`. */
-  list: (skip: number, limit: number) => invoke<DictationRecord[]>("history_list", { skip, limit }),
+  list: (skip: number, limit: number) =>
+    invoke<DictationRecord[]>("history_list", { skip, limit }),
   copy: (text: string) => invoke("history_copy", { text }),
-  onReload: (cb: () => void): Promise<UnlistenFn> => listen("history:reload", () => cb()),
+  onReload: (cb: () => void): Promise<UnlistenFn> =>
+    listen("history:reload", () => cb()),
 };
 
 /** One meeting folder in History › Meetings (Rust `MeetingRow`). */
 export interface MeetingRow {
+  name: string | null;
+  transcribed: boolean;
+  transcriptLines: number;
+  transcribing: boolean;
   folder: string;
   /** The longer audio file; null while recording or unreadable. */
   durationMs: number | null;
@@ -293,6 +318,7 @@ export interface MeetingRow {
 export const meetings = {
   /** Every meeting, newest first. */
   list: () => invoke<MeetingRow[]>("meeting_list"),
+  onRenamed: (cb: () => void) => listen("meeting:renamed", cb),
   copy: (folder: string) => invoke("meeting_copy", { folder }),
   /** Save panel, then a Markdown file; false when cancelled. */
   exportMd: (folder: string) => invoke<boolean>("meeting_export", { folder }),
@@ -314,7 +340,30 @@ export type LiveLine = {
   echo?: boolean;
 };
 
+export type TranscriptSource = "transcript" | "live";
+
+export interface JobStatus {
+  folder: string;
+  state: "waiting" | "running" | "done" | "failed" | "cancelled";
+  progress: { track: "me" | "them"; doneMs: number; totalMs: number } | null;
+  error: string | null;
+}
+
+export const transcribe = {
+  start: (folder: string, language: MeetingLanguage) =>
+    invoke<void>("meeting_transcribe", { folder, language }),
+  cancel: (folder: string) =>
+    invoke<void>("meeting_transcribe_cancel", { folder }),
+  onStatus: (cb: (job: JobStatus) => void) =>
+    listen<JobStatus>("meeting:transcribe", (e) => cb(e.payload)),
+};
+
 export type LiveStatus = {
+  name: string | null;
+  mode: "audio" | "live";
+  sources: TranscriptSource[];
+  durationMs: number | null;
+  job: JobStatus | null;
   state: "recording" | "paused" | "ended";
   elapsedMs: number;
   /** The meeting folder's name; empty when there is none. */
@@ -324,11 +373,19 @@ export type LiveStatus = {
 
 /** The Live window. */
 export const live = {
-  snapshot: () => invoke<{ lines: LiveLine[]; status: LiveStatus }>("live_snapshot"),
+  snapshot: (source?: TranscriptSource) =>
+    invoke<{ lines: LiveLine[]; status: LiveStatus; source: TranscriptSource }>(
+      "live_snapshot",
+      { source },
+    ),
+  setName: (folder: string, name: string) =>
+    invoke<void>("live_set_name", { folder, name }),
+  reveal: (folder: string) => invoke<void>("live_reveal", { folder }),
   setPinned: (pinned: boolean) => invoke("live_set_pinned", { pinned }),
-  copyAll: () => invoke("live_copy_all"),
+  copyAll: (source: TranscriptSource) => invoke("live_copy_all", { source }),
   /** Save panel, then a Markdown file; false when cancelled. */
-  exportMd: () => invoke<boolean>("live_export"),
+  exportMd: (source: TranscriptSource) =>
+    invoke<boolean>("live_export", { source }),
   /** Pause or Resume the meeting, as in the menu. */
   pause: (paused: boolean) => invoke("live_pause", { paused }),
   /** Stop the meeting; the window hears `ended` once its files are done. */
@@ -337,5 +394,6 @@ export const live = {
     listen<LiveLine>("live:line", (e) => f(e.payload)),
   onStatus: (f: (status: LiveStatus) => void): Promise<UnlistenFn> =>
     listen<LiveStatus>("live:status", (e) => f(e.payload)),
-  onReload: (f: () => void): Promise<UnlistenFn> => listen("live:reload", () => f()),
+  onReload: (f: () => void): Promise<UnlistenFn> =>
+    listen("live:reload", () => f()),
 };

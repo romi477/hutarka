@@ -20,6 +20,7 @@ mod selection;
 mod session;
 mod settings;
 mod settings_file;
+mod transcriptions;
 mod translator;
 mod tray;
 mod windows;
@@ -110,6 +111,10 @@ pub fn run() {
             commands::set_meeting_language,
             commands::set_live_cut,
             live_window::live_snapshot,
+            live_window::live_set_name,
+            live_window::live_reveal,
+            transcriptions::meeting_transcribe,
+            transcriptions::meeting_transcribe_cancel,
             live_window::live_set_pinned,
             live_window::live_copy_all,
             live_window::live_export,
@@ -130,6 +135,10 @@ pub fn run() {
             app.manage(AppState::new(settings));
             let models_dir = app.path().app_data_dir()?.join("models");
             app.manage(dictation::coordinator::Dictation::new(models_dir.clone()));
+            app.manage(transcriptions::Transcriptions::new(
+                handle.clone(),
+                models_dir.clone(),
+            ));
             let on_change = handle.clone();
             let on_line = handle.clone();
             let language = handle.clone();
