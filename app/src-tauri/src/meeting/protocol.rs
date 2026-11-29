@@ -1,6 +1,7 @@
 //! Reads what `yogurt-audio record` writes to stdout: JSON lines, a `pcm`
 //! line followed by its float samples (protocol at the top of
-//! `app/native/yogurt-audio/main.swift`). Audio-only meetings drop the samples.
+//! `app/native/yogurt-audio/main.swift`). Audio-only meetings drop the samples;
+//! live ones transcribe them.
 
 use std::io::{self, BufRead, Read};
 
@@ -34,7 +35,25 @@ impl Warning {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A meeting track: the microphone or the computer's sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Track {
+    Me,
+    Them,
+}
+
+impl Track {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "me" => Some(Self::Me),
+            "them" => Some(Self::Them),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Warn(Warning),
     Mic {
@@ -48,7 +67,12 @@ pub enum Event {
         message: String,
     },
     Level,
-    Pcm,
+    /// 16 kHz mono samples of one track, the first at meeting time `ms`.
+    Pcm {
+        track: Track,
+        ms: u64,
+        samples: Vec<f32>,
+    },
     Other,
 }
 
@@ -74,14 +98,27 @@ pub fn read_events(mut r: impl BufRead, mut on: impl FnMut(Event)) -> io::Result
         let event = match value["t"].as_str() {
             Some("pcm") => {
                 let n = value["n"].as_u64().unwrap_or(0);
-                let skipped = io::copy(&mut (&mut r).take(n * 4), &mut io::sink())?;
-                if skipped < n * 4 {
+                let mut bytes = Vec::new();
+                (&mut r).take(n * 4).read_to_end(&mut bytes)?;
+                if (bytes.len() as u64) < n * 4 {
                     return Err(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
                         "yogurt-audio output ended inside audio samples",
                     ));
                 }
-                Event::Pcm
+                match value["track"].as_str().and_then(Track::from_name) {
+                    Some(track) => Event::Pcm {
+                        track,
+                        ms: value["ms"].as_f64().unwrap_or(0.0).max(0.0) as u64,
+                        samples: bytes
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|b| f32::from_le_bytes(*b))
+                            .collect(),
+                    },
+                    None => Event::Other,
+                }
             }
             Some("warn") => match value["code"].as_str().and_then(Warning::from_code) {
                 Some(w) => Event::Warn(w),
@@ -113,8 +150,12 @@ mod tests {
     }
 
     fn pcm(samples: &[f32]) -> Vec<u8> {
+        pcm_on("me", 0, samples)
+    }
+
+    fn pcm_on(track: &str, ms: u64, samples: &[f32]) -> Vec<u8> {
         let mut b = format!(
-            "{{\"ms\":0,\"n\":{},\"t\":\"pcm\",\"track\":\"me\"}}\n",
+            "{{\"ms\":{ms},\"n\":{},\"t\":\"pcm\",\"track\":\"{track}\"}}\n",
             samples.len()
         )
         .into_bytes();
@@ -125,13 +166,27 @@ mod tests {
     }
 
     #[test]
-    fn pcm_payload_is_skipped_and_next_line_read() {
-        let mut b = pcm(&[0.1, 0.2, 0.3]);
+    fn pcm_samples_are_read_and_next_line_too() {
+        let mut b = pcm_on("them", 480, &[0.1, 0.2, 0.3]);
         b.extend_from_slice(b"{\"code\":\"no-system-audio\",\"t\":\"warn\"}\n");
         assert_eq!(
             events(&b).unwrap(),
-            [Event::Pcm, Event::Warn(Warning::NoSystemAudio)]
+            [
+                Event::Pcm {
+                    track: Track::Them,
+                    ms: 480,
+                    samples: vec![0.1, 0.2, 0.3]
+                },
+                Event::Warn(Warning::NoSystemAudio)
+            ]
         );
+    }
+
+    #[test]
+    fn pcm_of_an_unknown_track_is_skipped() {
+        let mut b = pcm_on("other", 0, &[0.1, 0.2]);
+        b.extend_from_slice(b"{\"t\":\"level\",\"me\":0.1,\"them\":0}\n");
+        assert_eq!(events(&b).unwrap(), [Event::Other, Event::Level]);
     }
 
     #[test]
@@ -139,7 +194,9 @@ mod tests {
         // 0x0A0A0A0A as a float: every byte is a newline.
         let mut b = pcm(&[f32::from_le_bytes([10, 10, 10, 10]); 2]);
         b.extend_from_slice(b"{\"t\":\"level\",\"me\":0.1,\"them\":0}\n");
-        assert_eq!(events(&b).unwrap(), [Event::Pcm, Event::Level]);
+        let got = events(&b).unwrap();
+        assert!(matches!(&got[0], Event::Pcm { samples, .. } if samples.len() == 2));
+        assert_eq!(got[1], Event::Level);
     }
 
     #[test]
