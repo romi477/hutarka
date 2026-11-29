@@ -106,7 +106,7 @@ What happens:
 
 - **Paste last dictation**, **Copy last dictation**: the last successful one;
 - **Recent dictations**: the last five, click copies;
-- **History…**: a window with all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with Copy and Copy raw. It shows the newest 200; **Show older** at the bottom adds the next 200, back to the first dictation.
+- **History…**: a window with all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with Copy and Copy raw; the entry under the pointer is outlined in cyan. It shows the newest 200; **Show older** at the bottom adds the next 200, back to the first dictation.
 
 The menu also lists the modes with their keys.
 

@@ -47,7 +47,10 @@ function Entry({ r }: { r: DictationRecord }) {
     `ready ${seconds(r.stop_to_paste_ms)} after stop${r.model_was_loaded ? "" : " (model loading)"}`,
   ];
   return (
-    <div className="flex flex-col gap-1.5 border-b px-5 py-3" style={{ borderColor: "var(--line)" }}>
+    <div
+      className="flex flex-col gap-1.5 border-b px-5 py-3 hover:shadow-[inset_0_0_0_1px_var(--accent)]"
+      style={{ borderColor: "var(--line)" }}
+    >
       <div className="whitespace-pre-wrap text-[13px] leading-snug" style={{ color: "var(--fg)" }}>
         {r.text || <span style={{ color: "var(--muted)" }}>(empty)</span>}
       </div>
