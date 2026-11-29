@@ -39,6 +39,7 @@ pub trait Transcriber: Send + Sync {
 pub enum LiveWarning {
     FallingBehind,
     RecognitionFailed,
+    NotSaved,
 }
 
 impl LiveWarning {
@@ -46,6 +47,7 @@ impl LiveWarning {
         match self {
             Self::FallingBehind => "Live transcript is falling behind: some speech was skipped",
             Self::RecognitionFailed => "Live transcript: recognition failed for some speech",
+            Self::NotSaved => "Live transcript is not being saved: cannot write live.jsonl",
         }
     }
 }
@@ -205,7 +207,10 @@ impl Shared {
             .append(track, seg.start_ms, seg.end_ms, &seg.text, echo)
         {
             Ok(line) => out.lines.push(line),
-            Err(e) => log::error!("live transcript: cannot write {}: {e}", journal::FILE),
+            Err(e) => {
+                log::error!("live transcript: cannot write {}: {e}", journal::FILE);
+                self.warn(LiveWarning::NotSaved, out);
+            }
         }
     }
 
@@ -224,7 +229,9 @@ impl Shared {
             .filter(|s| !s.text.is_empty() && !(faint && is_silence_guess(&s.text)))
             .collect();
         let i = index(chunk.track);
-        if let Some(head) = self.unfinished[i].take() {
+        // The first line holds words carried from the last piece: it is not
+        // carried again, so nonstop speech still shows every piece or two.
+        let carried = self.unfinished[i].take().is_some_and(|head| {
             match segs.first_mut() {
                 Some(next) if next.start_ms <= head.end_ms + JOIN_GAP_MS => {
                     next.text = format!("{} {}", head.text, next.text);
@@ -232,8 +239,12 @@ impl Shared {
                 }
                 _ => segs.insert(0, head),
             }
-        }
-        if chunk.cut && segs.last().is_some_and(|s| !ends_sentence(&s.text)) {
+            true
+        });
+        if chunk.cut
+            && !(carried && segs.len() == 1)
+            && segs.last().is_some_and(|s| !ends_sentence(&s.text))
+        {
             self.unfinished[i] = segs.pop();
         }
         self.route(chunk.track, segs, hold, out);
@@ -449,6 +460,9 @@ impl Live {
                 wait.as_secs()
             );
             s.waiting = [VecDeque::new(), VecDeque::new()];
+            for track in [Track::Them, Track::Me] {
+                s.flush_unfinished(track, Duration::ZERO, &mut out);
+            }
             s.release(true, &self.timing, &mut out);
         }
         cv.notify_all();
@@ -538,6 +552,8 @@ mod tests {
     /// the call numbered `fail` (from 1) errors.
     struct Fake {
         delay: Duration,
+        /// The first call that waits `delay` (from 1).
+        delay_from: usize,
         fail: Option<usize>,
         calls: AtomicUsize,
         text: Option<&'static str>,
@@ -547,6 +563,7 @@ mod tests {
         fn new() -> Self {
             Fake {
                 delay: Duration::ZERO,
+                delay_from: 1,
                 fail: None,
                 calls: AtomicUsize::new(0),
                 text: None,
@@ -557,7 +574,9 @@ mod tests {
     impl Transcriber for Fake {
         fn transcribe(&self, pcm: Vec<f32>) -> Result<Vec<Segment>, String> {
             let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-            std::thread::sleep(self.delay);
+            if n >= self.delay_from {
+                std::thread::sleep(self.delay);
+            }
             if self.fail == Some(n) {
                 return Err("worker crashed".into());
             }
@@ -703,6 +722,56 @@ mod tests {
         let lines = read_lines(r.dir.path()).unwrap();
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "and then");
+    }
+
+    #[test]
+    fn unfinished_piece_is_written_when_stop_gives_up_on_the_next() {
+        let r = run(
+            Fake {
+                text: Some("and then"),
+                delay: Duration::from_secs(3),
+                delay_from: 2,
+                ..Fake::new()
+            },
+            quick(),
+        );
+        say(&r.live, Track::Them, 0, 1000, 20_000);
+        wait_for("the first piece", || {
+            lock(&r.live.shared.0).unfinished[1].is_some()
+        });
+        r.live.finish(Duration::from_millis(500));
+        let lines = read_lines(r.dir.path()).unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0].text, "and then");
+    }
+
+    #[test]
+    fn unfinished_words_are_carried_over_one_piece_only() {
+        let r = run(
+            Fake {
+                text: Some("and then"),
+                ..Fake::new()
+            },
+            Timing {
+                hold: Duration::ZERO,
+                ..quick()
+            },
+        );
+        // Nonstop speech: pieces cut at 15, 30, 45 s; none ends a sentence.
+        say(&r.live, Track::Them, 0, 0, 44_000);
+        wait_for("a line before Stop", || !r.lines.lock().unwrap().is_empty());
+        let first = r.lines.lock().unwrap()[0].clone();
+        assert_eq!(first.text, "and then and then");
+        r.live.finish(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn journal_that_cannot_be_written_is_warned() {
+        let r = run(Fake::new(), quick());
+        std::fs::remove_dir(r.dir.path()).unwrap();
+        say(&r.live, Track::Them, 0, 2000, 1000);
+        r.live.finish(Duration::from_secs(5));
+        assert_eq!(*r.warnings.lock().unwrap(), [LiveWarning::NotSaved]);
     }
 
     #[test]

@@ -26,10 +26,12 @@ pub struct MeetingRow {
     pub recording: bool,
 }
 
-/// `dir`'s row; `recording` is the meeting recording now, whose files are
-/// still growing.
-pub fn row(dir: &Path, recording: Option<&Path>) -> MeetingRow {
-    let recording = recording == Some(dir);
+/// `dir`'s row; `now` is the meeting recording now (its files are still
+/// growing) and whether it is live: its `live.jsonl` only comes with the
+/// first line.
+pub fn row(dir: &Path, now: Option<(&Path, bool)>) -> MeetingRow {
+    let recording = now.is_some_and(|(d, _)| d == dir);
+    let live_now = recording && now.is_some_and(|(_, live)| live);
     let duration_ms = if recording {
         None
     } else {
@@ -47,7 +49,7 @@ pub fn row(dir: &Path, recording: Option<&Path>) -> MeetingRow {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
         duration_ms,
-        live: dir.join(journal::FILE).is_file(),
+        live: live_now || dir.join(journal::FILE).is_file(),
         lines,
         recording,
     }
@@ -77,10 +79,11 @@ fn dir_of(app: &AppHandle, folder: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub fn meeting_list(app: AppHandle) -> Vec<MeetingRow> {
     let meetings = app.state::<Meetings>();
-    let now = meetings.status().dir;
+    let status = meetings.status();
+    let now = status.dir.as_deref().map(|d| (d, status.live));
     crate::meeting::folders::recent(meetings.root(), usize::MAX)
         .iter()
-        .map(|dir| row(dir, now.as_deref()))
+        .map(|dir| row(dir, now))
         .collect()
 }
 
@@ -142,6 +145,15 @@ mod tests {
     }
 
     #[test]
+    fn live_meeting_before_its_first_line_is_live() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("2026-11-29_1600");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(row(&dir, Some((&dir, true))).live);
+        assert!(!row(&dir, Some((&dir, false))).live);
+    }
+
+    #[test]
     fn audio_only_meeting_has_no_lines() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("2026-11-29_1600");
@@ -169,7 +181,7 @@ mod tests {
         // AAC adds priming and padding, more at 16 kHz.
         assert!((2900..=3200).contains(&ms), "{ms}");
         // Recording now: the files are still growing.
-        let r = row(&dir, Some(&dir));
+        let r = row(&dir, Some((&dir, false)));
         assert!(r.recording);
         assert_eq!(r.duration_ms, None);
     }

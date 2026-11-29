@@ -113,11 +113,13 @@ pub fn read_lines(dir: &Path) -> io::Result<Vec<Line>> {
         Err(e) => return Err(e),
     };
     let mut out = Vec::new();
-    for row in BufReader::new(file).lines() {
+    // Bytes, not text: a row cut inside a letter must not hide the rows
+    // before it.
+    for row in BufReader::new(file).split(b'\n') {
         let row = row?;
-        match serde_json::from_str::<Line>(&row) {
+        match serde_json::from_slice::<Line>(&row) {
             Ok(line) => out.push(line),
-            Err(_) if row.trim().is_empty() => {}
+            Err(_) if row.trim_ascii().is_empty() => {}
             Err(e) => log::warn!("{FILE}: skipped a broken row: {e}"),
         }
     }
@@ -200,6 +202,20 @@ mod tests {
             .unwrap();
         f.write_all(br#"{"n":2,"start_ms":5,"#).unwrap();
         assert_eq!(read_lines(dir.path()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn row_cut_inside_a_letter_keeps_the_rows_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut j = Journal::open(dir.path()).unwrap();
+        j.append(Track::Me, 0, 1, "Привет", false).unwrap();
+        let mut bytes = std::fs::read(dir.path().join(FILE)).unwrap();
+        bytes.extend_from_slice(r#"{"n":2,"text":"П"#.as_bytes());
+        bytes.pop(); // half of П
+        std::fs::write(dir.path().join(FILE), bytes).unwrap();
+        let lines = read_lines(dir.path()).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "Привет");
     }
 
     #[test]

@@ -67,29 +67,44 @@ export function Live() {
   const statusAt = useRef(Date.now());
   const folder = useRef<string | null>(null);
   const liveShown = useRef(false);
+  // Lines that came while a snapshot was on its way: merged into it.
+  const pending = useRef<LiveLine[] | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
+    pending.current = [];
     live
       .snapshot()
       .then((s) => {
+        const early = pending.current ?? [];
+        pending.current = null;
         folder.current = s.status.folder;
         liveShown.current = s.status.state !== "ended";
         statusAt.current = Date.now();
         setStatus(s.status);
-        setLines(s.lines);
+        // Live lines are those of the live meeting: kept only when it is shown.
+        const more = liveShown.current ? early.filter((l) => !s.lines.some((k) => k.n === l.n)) : [];
+        setLines([...s.lines, ...more]);
         setError("");
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => {
+        pending.current = null;
+        setError(String(e));
+      });
   }, []);
 
   useEffect(() => {
-    load();
     // Lines of the live meeting only: not while an older one is open.
     const offLine = live.onLine((line) => {
+      if (pending.current) {
+        pending.current.push(line);
+        return;
+      }
       if (!liveShown.current) return;
       setLines((prev) => (prev.some((l) => l.n === line.n) ? prev : [...prev, line]));
     });
+    // Listening first, so no line falls between the snapshot and the listener.
+    offLine.then(load);
     const offStatus = live.onStatus((s) => {
       // Another meeting: its own lines.
       if (s.folder !== folder.current) {
