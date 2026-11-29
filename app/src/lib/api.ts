@@ -297,6 +297,8 @@ export const live = {
   snapshot: () => invoke<{ lines: LiveLine[]; status: LiveStatus }>("live_snapshot"),
   setPinned: (pinned: boolean) => invoke("live_set_pinned", { pinned }),
   copyAll: () => invoke("live_copy_all"),
+  /** Save panel, then a Markdown file; false when cancelled. */
+  exportMd: () => invoke<boolean>("live_export"),
   onLine: (f: (line: LiveLine) => void): Promise<UnlistenFn> =>
     listen<LiveLine>("live:line", (e) => f(e.payload)),
   onStatus: (f: (status: LiveStatus) => void): Promise<UnlistenFn> =>

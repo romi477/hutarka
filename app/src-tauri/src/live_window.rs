@@ -103,15 +103,35 @@ pub fn open(app: &AppHandle) {
     }
 }
 
-/// The lines as text to paste: time order, echo lines left out,
-/// `[1:05] Them: text` per line.
-fn copy_text(lines: &[Line]) -> String {
+/// The lines a reader sees: time order, echo lines left out.
+fn shown_lines(lines: &[Line]) -> Vec<&Line> {
     let mut kept: Vec<&Line> = lines.iter().filter(|l| !l.echo).collect();
     kept.sort_by_key(|l| (l.start_ms, l.n));
-    kept.iter()
+    kept
+}
+
+/// The lines as text to paste: `[1:05] Them: text` per line.
+fn copy_text(lines: &[Line]) -> String {
+    shown_lines(lines)
+        .iter()
         .map(|l| format!("[{}] {}: {}", elapsed_label(l.start_ms), l.speaker, l.text))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The transcript as a Markdown file: the folder name as the title, then
+/// `**[1:05] Them:** text` paragraphs.
+fn export_text(folder: &str, lines: &[Line]) -> String {
+    let mut out = format!("# {folder}\n");
+    for l in shown_lines(lines) {
+        out.push_str(&format!(
+            "\n**[{}] {}:** {}\n",
+            elapsed_label(l.start_ms),
+            l.speaker,
+            l.text
+        ));
+    }
+    out
 }
 
 #[tauri::command]
@@ -149,6 +169,34 @@ pub fn live_copy_all(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Asks where to save the shown transcript as Markdown and writes it.
+/// `false` when the save panel was cancelled.
+#[tauri::command]
+pub async fn live_export(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (dir, status) = shown(&app.state::<Meetings>());
+    let Some(dir) = dir else {
+        return Err("no live transcript to export".into());
+    };
+    let lines = journal::read_lines(&dir).map_err(|e| e.to_string())?;
+    let mut panel = app
+        .dialog()
+        .file()
+        .set_title("Export transcript")
+        .set_file_name(format!("{}.md", status.folder))
+        .add_filter("Markdown", &["md"]);
+    if let Some(window) = app.get_webview_window(LIVE) {
+        panel = panel.set_parent(&window);
+    }
+    let Some(path) = panel.blocking_save_file() else {
+        return Ok(false);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, export_text(&status.folder, &lines))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +226,19 @@ mod tests {
         assert_eq!(
             copy_text(&lines),
             "[1:01] Me: Да, но миграцию раньше\n[1:05] Them: Can you share the plan?\n[1:02:05] Them: Bye"
+        );
+    }
+
+    #[test]
+    fn export_is_markdown_with_the_meeting_title() {
+        let lines = [
+            line(1, 65_000, Track::Them, "Can you share the plan?", false),
+            line(2, 61_000, Track::Me, "Да, но миграцию раньше", false),
+            line(3, 65_200, Track::Me, "can you share the plan", true),
+        ];
+        assert_eq!(
+            export_text("2026-11-29_1907_2", &lines),
+            "# 2026-11-29_1907_2\n\n**[1:01] Me:** Да, но миграцию раньше\n\n**[1:05] Them:** Can you share the plan?\n"
         );
     }
 }

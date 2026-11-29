@@ -57,6 +57,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_nspanel::init())
         .manage(popup::Anchor::default())
@@ -109,6 +110,7 @@ pub fn run() {
             live_window::live_snapshot,
             live_window::live_set_pinned,
             live_window::live_copy_all,
+            live_window::live_export,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);

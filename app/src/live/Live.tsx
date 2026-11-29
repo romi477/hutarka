@@ -39,6 +39,7 @@ export function Live() {
   const [error, setError] = useState("");
   const [pinned, setPinned] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [exported, setExported] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
   const [now, setNow] = useState(Date.now());
   // When the status arrived, so the clock can run on between updates.
@@ -120,6 +121,17 @@ export function Live() {
       .catch((e) => setError(String(e)));
   };
 
+  const exportMd = () => {
+    live
+      .exportMd()
+      .then((saved) => {
+        if (!saved) return;
+        setExported(true);
+        setTimeout(() => setExported(false), 1200);
+      })
+      .catch((e) => setError(String(e)));
+  };
+
   let title = "No live transcript yet";
   if (status?.state === "recording") {
     title = `Recording · ${clock(status.elapsedMs + (now - statusAt.current))}`;
@@ -142,14 +154,13 @@ export function Live() {
             </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={togglePin}
-          className={`${pinned ? "btn-primary" : "btn"} h-6 rounded-md px-2 text-[12px]`}
-          title={pinned ? "Stays above other windows, on every Space" : "Keep above other windows"}
+        <label
+          className="flex h-6 items-center gap-1.5 px-1 text-[12px]"
+          title="Keep above other windows, on every Space"
         >
-          {pinned ? "Pinned" : "Pin"}
-        </button>
+          <input type="checkbox" checked={pinned} onChange={togglePin} className="m-0 h-3.5 w-3.5" />
+          Pin
+        </label>
         <button
           type="button"
           onClick={copyAll}
@@ -157,6 +168,15 @@ export function Live() {
           className="btn h-6 rounded-md px-2 text-[12px]"
         >
           {copied ? "Copied" : "Copy all"}
+        </button>
+        <button
+          type="button"
+          onClick={exportMd}
+          disabled={shown.length === 0}
+          className="btn h-6 rounded-md px-2 text-[12px]"
+          title="Save the transcript as a Markdown file"
+        >
+          {exported ? "Saved" : "Export…"}
         </button>
       </div>
       {problem && (
