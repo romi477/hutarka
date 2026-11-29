@@ -9,6 +9,7 @@ This folder documents what exists and works today. Plans and design notes are no
 | Component | State | Docs |
 |---|---|---|
 | `hutarka` CLI: send text to an LLM with an explicit prompt, or translate it | available | [cli.md](cli.md) |
+| `hutarka transcribe`: speech in an audio file or a meeting folder to timed text, locally | available | [cli.md](cli.md#transcribe) |
 | Hutarka app: selection translator (menu bar, popup, editable prompts) | available | [app.md](app.md) |
 | Hutarka app: dictation (double-tap a key, local speech recognition, prompt, paste; history) | available | [app.md](app.md#dictation) |
 | Hutarka app: meeting capture | not built yet | — |
@@ -33,5 +34,6 @@ The repository is a Cargo workspace:
 | Crate | What it is |
 |---|---|
 | `crates/hutarka-llm` | Library: sends a prompt and a text to the Anthropic Messages API and returns the answer. Contains no prompts of its own. |
-| `crates/hutarka-cli` | The `hutarka` command-line tool, built on `hutarka-llm`. |
+| `crates/hutarka-speech` | Library: local speech recognition (transcribe-cpp in a worker process, model catalog, audio file decoding). Used by the app and the CLI. |
+| `crates/hutarka-cli` | The `hutarka` command-line tool, built on `hutarka-llm` and `hutarka-speech`. |
 | `app/` | The menu bar app (Tauri 2: Rust in `app/src-tauri`, React UI in `app/src`). Build and install with `scripts/app.sh install`, see [app.md](app.md). |

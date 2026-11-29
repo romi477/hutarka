@@ -2,7 +2,9 @@
 
 `hutarka` sends a text to an LLM (Anthropic API) together with a prompt you give it, and prints the answer. Use it to translate or rewrite text from the terminal, in pipes and in scripts.
 
-It is a standalone program. It does not need the Hutarka app, does not run in the background, and reads no app files. Each call is one short process: it sends one request, prints the answer and exits.
+`hutarka transcribe` turns speech in an audio file, or a recorded meeting, into text with timestamps, on this Mac. See [Transcribe](#transcribe).
+
+It is a standalone program. It does not need the Hutarka app running and does not run in the background. The only app files it reads are the speech models (read-only, for `transcribe`); never the app's settings or key. Each call is one short process: it does its work, prints the result and exits.
 
 ## Install
 
@@ -115,6 +117,44 @@ A partial answer is never printed as success: if the model stops for any reason 
 ## Timing and cost
 
 With the defaults (Haiku 5.5, effort `low`) a short translation takes about 0.7–0.9 s including process start. Each call is billed by Anthropic per token; a typical dictation-sized translation costs a small fraction of a cent.
+
+## Transcribe
+
+```
+hutarka transcribe <PATH> [--lang <CODE>] [--model <gigaam|parakeet|whisper-turbo>] [--json]
+```
+
+Recognizes speech locally with the same code and models as dictation in the app. No network, no key.
+
+- `PATH`: an audio or video file (WAV, M4A/AAC, MP3, AIFF, ALAC, or the sound of an MP4/MOV; not Opus/OGG), or a meeting folder with `me.*` (your microphone) and/or `them.*` (the other side). A folder's tracks are recognized separately and merged by time.
+- `--lang <CODE>`: the spoken language, passed to the model as a hint. `--lang ru` picks GigaAM.
+- `--model`: overrides the choice. `gigaam`: GigaAM v3, Russian only, fastest. `parakeet`: Parakeet Ultra, English and 24 more European languages, detects the language itself; the default when `--lang` is not `ru`. `whisper-turbo`: Whisper Large v3 Turbo, many languages, slower.
+- `--json`: one JSON object per line instead of text.
+
+The models are the ones downloaded in **Hutarka › Settings › Speech**, read from `~/Library/Application Support/dev.hutarka.app/models/`. `transcribe` does not download them. `HUTARKA_MODELS_DIR` (optional) points it at another folder; the tests use it.
+
+Output, one line per segment (a sentence, or speech up to a pause of 1.5 s):
+
+```
+[00:01:23] Me: Как продвигается задача?
+[00:01:25] Them: Всё хорошо, сегодня закончу тесты.
+```
+
+A single file has no `Me:`/`Them:` label. With `--json`:
+
+```
+{"start_ms":83000,"end_ms":84900,"track":"me","text":"Как продвигается задача?"}
+```
+
+(`track` is left out for a single file.) Save it next to a task with a redirect:
+
+```bash
+hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync > transcript.md
+```
+
+Progress and timing go to stderr (`hutarka: me: 12:30 of audio in 41.0 s (18x)`), so the redirect gets only the transcript. A silent track gives no lines.
+
+Exit codes: `0` printed; `1` failed: the model is not downloaded (the message names it and points to Settings › Speech), the file or folder is missing, the format is unsupported or broken, a folder has no `me.*`/`them.*` (or two `me.*` files), or nothing was recognized; `2` wrong flags or no `PATH`.
 
 ## Shell aliases
 

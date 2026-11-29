@@ -29,7 +29,7 @@ One user, one machine: the author's Apple Silicon MacBook. Hutarka is **not dist
 
 - **Platform**: macOS 14.4+ on Apple Silicon only. No Windows, no Linux. Delete cross-platform branches (`cfg(windows)`, `cfg(target_os = "linux")`, X11/Wayland fallbacks) instead of keeping them compiling.
 - **Language**: Rust for all app logic. TypeScript only for the settings UI.
-- **Layout**: Cargo workspace: `crates/hutarka-llm` (LLM core), `crates/hutarka-cli` (the `hutarka` binary), `app/src-tauri` (the Tauri app, package `hutarka-app`) with its React UI in `app/src`. The Swift `yogurt-audio` helper will sit beside them. Frontend tooling is npm.
+- **Layout**: Cargo workspace: `crates/hutarka-llm` (LLM core), `crates/hutarka-speech` (local speech recognition, shared by the app and the CLI), `crates/hutarka-cli` (the `hutarka` binary), `app/src-tauri` (the Tauri app, package `hutarka-app`) with its React UI in `app/src`. The Swift `yogurt-audio` helper will sit beside them. Frontend tooling is npm.
 - **Base**: a fresh Tauri 2 app that copies pieces of [Handy](https://github.com/cjpais/Handy) (Tauri 2, Rust backend, React frontend) as each step needs them (tray, panel, later shortcuts, ASR, paste), instead of importing all of Handy and cutting it down. Not a fork; we do not track upstream.
 - **UI**: React + Tailwind from Handy, kept small. **English only**: remove i18next and translation files, write UI strings inline.
 - **No auto-update**: remove `tauri-plugin-updater` and the update checker.
@@ -115,7 +115,7 @@ Dictation modes, the selection translator and meeting correction all do the same
 - in the app: stored in Settings (each mode's prompt, the selection translator's prompts), editable, with sensible starting values written into the default settings file, not into code;
 - in the CLI: passed explicitly as flags on every call.
 
-**CLI binary** (`hutarka`), a small standalone binary. It works whether or not the app is running: it never talks to the app, needs no daemon, and reads nothing from the app's files. Each call is one short process (request, answer, exit):
+**CLI binary** (`hutarka`), a small standalone binary. It works whether or not the app is running: it never talks to the app, needs no daemon, and reads nothing from the app's files except the speech models folder, read-only, for `hutarka transcribe` (never settings or the key). Each call is one short process (request, answer, exit):
 
 ```
 hutarka --prompt "Translate to English. IT field. Output only the translation." "текст"

@@ -119,11 +119,105 @@ fn timed(start: usize, len: usize, t: &Transcript) -> Vec<Segment> {
     if text.is_empty() {
         return Vec::new();
     }
+    // Word, then token times (GigaAM gives only tokens).
+    let words: Vec<Unit> = t
+        .words
+        .iter()
+        .map(|w| (w.t0_ms, w.t1_ms, format!(" {}", w.text.trim())))
+        .collect();
+    let tokens: Vec<Unit> = t
+        .tokens
+        .iter()
+        .map(|k| (k.t0_ms, k.t1_ms, k.text.replace('\u{2581}', " ")))
+        .collect();
+    for units in [words, tokens] {
+        if let Some(segments) = from_units(offset, text, &units) {
+            return segments;
+        }
+    }
     vec![Segment {
         start_ms: offset,
         end_ms: offset + ms(len),
         text: text.to_string(),
     }]
+}
+
+/// A silence this long between words starts a new segment.
+const PAUSE_MS: i64 = 1500;
+
+/// A word or token: start ms, end ms, text with a leading space where a word
+/// starts.
+type Unit = (i64, i64, String);
+
+/// Segments from timed words or tokens: one per sentence when the units spell
+/// `text`, else one from the first unit's start to the last unit's end.
+/// None when the units carry no times.
+fn from_units(offset: u64, text: &str, units: &[Unit]) -> Option<Vec<Segment>> {
+    let units: Vec<&Unit> = units.iter().filter(|u| !u.2.trim().is_empty()).collect();
+    let (first, last) = (units.first()?, units.last()?);
+    if !units.iter().any(|u| u.1 > u.0) {
+        return None;
+    }
+    let at = |t: i64| offset + t.max(0) as u64;
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let spelled: String = units.iter().map(|u| u.2.as_str()).collect();
+    if squash(&spelled) != squash(text) {
+        return Some(vec![Segment {
+            start_ms: at(first.0),
+            end_ms: at(last.1),
+            text: text.to_string(),
+        }]);
+    }
+    // Segments end at units ending in . ? ! … or before a pause of
+    // PAUSE_MS; their text is cut from `text` (which keeps the model's
+    // spacing) by non-space character count.
+    let mut out: Vec<Segment> = Vec::new();
+    let mut rest = text;
+    let mut sentence: Vec<&Unit> = Vec::new();
+    for (i, unit) in units.iter().enumerate() {
+        sentence.push(unit);
+        let ends = unit.2.trim_end().ends_with(['.', '?', '!', '…']);
+        let pause = units
+            .get(i + 1)
+            .is_some_and(|next| next.0 - unit.1 >= PAUSE_MS);
+        if ends || pause || i + 1 == units.len() {
+            let chars: usize = sentence.iter().map(|u| squash(&u.2).chars().count()).sum();
+            let (head, tail) = split_after_chars(rest, chars);
+            rest = tail;
+            let words = head.trim();
+            match out.last_mut() {
+                // Punctuation alone (a full stop timed late) ends the segment
+                // before it.
+                Some(prev) if !words.chars().any(char::is_alphanumeric) => {
+                    prev.text.push_str(words);
+                }
+                _ => out.push(Segment {
+                    start_ms: at(sentence[0].0),
+                    end_ms: at(unit.1),
+                    text: words
+                        .trim_start_matches([',', ';', ':'])
+                        .trim_start()
+                        .to_string(),
+                }),
+            }
+            sentence.clear();
+        }
+    }
+    Some(out)
+}
+
+/// `s` split after its first `n` non-whitespace characters.
+fn split_after_chars(s: &str, n: usize) -> (&str, &str) {
+    let mut seen = 0;
+    for (i, c) in s.char_indices() {
+        if seen == n {
+            return s.split_at(i);
+        }
+        if !c.is_whitespace() {
+            seen += 1;
+        }
+    }
+    (s, "")
 }
 
 /// transcribe-cpp in a worker process; one model loaded at a time.
@@ -379,6 +473,152 @@ mod tests {
         assert_eq!(
             timed(30 * RATE, 25 * RATE, &t),
             vec![seg(30_000, 55_000, "hello")]
+        );
+    }
+
+    fn token(t0_ms: i64, t1_ms: i64, text: &str) -> transcribe_cpp::Token {
+        transcribe_cpp::Token {
+            t0_ms,
+            t1_ms,
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn timed_tokens_give_one_segment_per_sentence() {
+        // GigaAM: no segments, SentencePiece tokens with times.
+        let t = Transcript {
+            text: "Всё хорошо. Закончу тесты?".into(),
+            tokens: vec![
+                token(4000, 4040, "▁Всё"),
+                token(4320, 4360, "▁хорошо"),
+                token(4800, 4840, "."),
+                token(5560, 5600, "▁За"),
+                token(5680, 5720, "кончу"),
+                token(6200, 6240, "▁тесты"),
+                token(6680, 6720, "?"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(30 * RATE, 30 * RATE, &t),
+            vec![
+                seg(34_000, 34_840, "Всё хорошо."),
+                seg(35_560, 36_720, "Закончу тесты?")
+            ]
+        );
+    }
+
+    #[test]
+    fn timed_words_give_one_segment_per_sentence() {
+        let word = |t0_ms, t1_ms, text: &str| transcribe_cpp::Word {
+            t0_ms,
+            t1_ms,
+            text: text.into(),
+            ..Default::default()
+        };
+        let t = Transcript {
+            text: "Hello team. Bye.".into(),
+            words: vec![
+                word(100, 300, "Hello"),
+                word(350, 600, "team."),
+                word(2000, 2300, "Bye."),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(0, 10 * RATE, &t),
+            vec![seg(100, 600, "Hello team."), seg(2000, 2300, "Bye.")]
+        );
+    }
+
+    #[test]
+    fn sentence_text_keeps_the_model_spacing() {
+        // The tokens miss a word start the text has ("в" + "новом").
+        let t = Transcript {
+            text: "Привет. Речь в новом модуле.".into(),
+            tokens: vec![
+                token(0, 40, "▁Привет"),
+                token(400, 440, "."),
+                token(1000, 1040, "▁Речь"),
+                token(1300, 1340, "▁в"),
+                token(1400, 1440, "новом"),
+                token(1800, 1840, "▁модуле"),
+                token(2000, 2040, "."),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(0, 10 * RATE, &t),
+            vec![
+                seg(0, 440, "Привет."),
+                seg(1000, 2040, "Речь в новом модуле.")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_pause_ends_a_segment_without_a_full_stop() {
+        let t = Transcript {
+            text: "Новый модуль, закончу тесты.".into(),
+            tokens: vec![
+                token(0, 40, "▁Новый"),
+                token(300, 340, "▁модуль"),
+                token(34_880, 34_920, ","),
+                token(35_080, 35_120, "▁закончу"),
+                token(36_200, 36_240, "▁тесты"),
+                token(37_480, 37_520, "."),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(0, 40 * RATE, &t),
+            vec![
+                seg(0, 340, "Новый модуль"),
+                seg(34_880, 37_520, "закончу тесты.")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_late_full_stop_joins_the_segment_before_it() {
+        let t = Transcript {
+            text: "Закончу тесты. Привет.".into(),
+            tokens: vec![
+                token(35_080, 35_120, "▁Закончу"),
+                token(35_640, 35_680, "▁тесты"),
+                token(67_480, 67_520, "."),
+                token(67_680, 67_720, "▁Привет"),
+                token(68_000, 68_040, "."),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(0, 70 * RATE, &t),
+            vec![
+                seg(35_080, 35_680, "Закончу тесты."),
+                seg(67_680, 68_040, "Привет.")
+            ]
+        );
+    }
+
+    #[test]
+    fn tokens_that_do_not_spell_the_text_bound_one_segment() {
+        // Post-processing changed the text ("двадцать" -> "20").
+        let t = Transcript {
+            text: "Сделаю 20 тестов.".into(),
+            tokens: vec![
+                token(1000, 1040, "▁Сделаю"),
+                token(1500, 1540, "▁двадцать"),
+                token(2000, 2040, "▁тестов"),
+                token(2300, 2340, "."),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            timed(0, 10 * RATE, &t),
+            vec![seg(1000, 2340, "Сделаю 20 тестов.")]
         );
     }
 

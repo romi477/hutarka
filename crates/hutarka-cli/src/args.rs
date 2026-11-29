@@ -4,6 +4,8 @@ use hutarka_llm::{DEFAULT_MODEL, Effort};
 /// Send text to an LLM with an explicit prompt and print the answer.
 ///
 /// Input: TEXT, or stdin when TEXT is omitted. Key: HUTARKA_API_KEY.
+///
+/// Speech to text: `hutarka transcribe --help`.
 #[derive(Debug, Parser)]
 #[command(name = "hutarka", version)]
 #[command(group(ArgGroup::new("instruction").required(true).multiple(false).args(["prompt", "to"])))]

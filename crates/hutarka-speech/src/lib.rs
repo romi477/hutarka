@@ -24,6 +24,16 @@ pub enum ModelId {
     ParakeetUltra,
 }
 
+/// The app's models folder, which the CLI reads too: `$HUTARKA_MODELS_DIR`,
+/// else `~/Library/Application Support/dev.hutarka.app/models`.
+pub fn default_models_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("HUTARKA_MODELS_DIR") {
+        return Some(dir.into());
+    }
+    let home = std::env::var_os("HOME")?;
+    Some(std::path::PathBuf::from(home).join("Library/Application Support/dev.hutarka.app/models"))
+}
+
 /// Call first thing in `main`: when this process was launched as the
 /// recognition worker (the executable re-launched by the engine supervisor),
 /// runs the worker and exits. Otherwise returns.
