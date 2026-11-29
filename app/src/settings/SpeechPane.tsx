@@ -23,7 +23,7 @@ function keyLabel(key: string): string {
   return TRIGGER_KEYS.find((k) => k.key === key)?.label ?? key;
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
+export function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <h2 className="m-0 text-[11px] font-semibold tracking-wide uppercase" style={{ color: "var(--muted)" }}>
       {children}
@@ -31,7 +31,7 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Permission({
+export function Permission({
   label,
   hint,
   ok,

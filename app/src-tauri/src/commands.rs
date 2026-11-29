@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::dictation::mode::{Mode, SpeechModelId};
@@ -264,12 +264,14 @@ pub fn speech_permissions() -> SpeechPermissions {
 }
 
 /// Opens the System Settings privacy pane for `kind`: "microphone",
-/// "input_monitoring" or "accessibility". Input Monitoring is also asked
+/// "system_audio", "input_monitoring" or "accessibility". Input Monitoring is also asked
 /// for, so Hutarka appears in its list.
 #[tauri::command]
 pub fn open_privacy(kind: String) {
     let pane = match kind.as_str() {
         "microphone" => "Privacy_Microphone",
+        // System Audio Recording sits in Screen & System Audio Recording.
+        "system_audio" => "Privacy_ScreenCapture",
         "input_monitoring" => {
             crate::dictation::keys_tap::request_input_monitoring();
             "Privacy_ListenEvent"
@@ -281,4 +283,33 @@ pub fn open_privacy(kind: String) {
             "x-apple.systempreferences:com.apple.preference.security?{pane}"
         ))
         .status();
+}
+
+#[tauri::command]
+pub fn meeting_status(meetings: State<'_, crate::meeting::Meetings>) -> crate::meeting::Status {
+    meetings.status()
+}
+
+#[tauri::command]
+pub fn meeting_start(app: AppHandle) -> Result<(), String> {
+    let result = app.state::<crate::meeting::Meetings>().start();
+    crate::tray::refresh(&app);
+    result
+}
+
+/// Returns at once; the menu and the pane follow the stop.
+#[tauri::command]
+pub fn meeting_stop(app: AppHandle) {
+    std::thread::spawn(move || app.state::<crate::meeting::Meetings>().stop());
+}
+
+#[tauri::command]
+pub fn open_meetings_folder(meetings: State<'_, crate::meeting::Meetings>) -> Result<(), String> {
+    let root = meetings.root();
+    std::fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+    std::process::Command::new("open")
+        .arg(root)
+        .status()
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }

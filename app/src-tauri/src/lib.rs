@@ -98,6 +98,10 @@ pub fn run() {
             panel::panel_snapshot,
             panel::panel_settings,
             commands::delete_mode,
+            commands::meeting_status,
+            commands::meeting_start,
+            commands::meeting_stop,
+            commands::open_meetings_folder,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);

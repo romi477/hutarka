@@ -137,11 +137,9 @@ pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
 }
 
 const CYAN: [u8; 3] = [50, 173, 230];
-/// The icon while a meeting records.
-const RED: [u8; 3] = [255, 59, 48];
-
-/// The icon when no dictation is showing: red while a meeting records,
-/// otherwise the template icon.
+/// The icon when no dictation is showing: steady cyan (the brand color;
+/// a dictation pulses it) while a meeting records, otherwise the template
+/// icon.
 pub fn show_rest_icon(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main") else {
         return;
@@ -151,7 +149,7 @@ pub fn show_rest_icon(app: &AppHandle) {
     {
         let _ = tray.set_icon_as_template(false);
         let _ = tray.set_icon(Some(Image::new_owned(
-            tint(rgba, RED, 1.0),
+            tint(rgba, CYAN, 1.0),
             *width,
             *height,
         )));

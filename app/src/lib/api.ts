@@ -156,8 +156,27 @@ export const speech = {
   onProgress: (cb: (p: { id: SpeechModelId; done: number; size: number }) => void): Promise<UnlistenFn> =>
     listen<{ id: SpeechModelId; done: number; size: number }>("models:progress", (e) => cb(e.payload)),
   permissions: () => invoke<SpeechPermissions>("speech_permissions"),
-  openPrivacy: (kind: "microphone" | "input_monitoring" | "accessibility") =>
+  openPrivacy: (kind: "microphone" | "system_audio" | "input_monitoring" | "accessibility") =>
     invoke("open_privacy", { kind }),
+};
+
+/** A meeting recording, from the menu bar or Settings › Audio capture. */
+export type MeetingStatus = {
+  state: "idle" | "recording" | "paused";
+  stopping: boolean;
+  dir: string | null;
+  elapsedMs: number;
+  warning: string | null;
+  error: string | null;
+  /** From the latest recording; null until one has run a few seconds. */
+  systemAudio: boolean | null;
+};
+
+export const meeting = {
+  status: () => invoke<MeetingStatus>("meeting_status"),
+  start: () => invoke("meeting_start"),
+  stop: () => invoke("meeting_stop"),
+  openFolder: () => invoke("open_meetings_folder"),
 };
 
 export const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];

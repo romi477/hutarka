@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { settings, type SettingsView } from "@/lib/api";
 import { GeneralPane } from "./GeneralPane";
-import { PlaceholderPane } from "./PlaceholderPane";
+import { AudioPane } from "./AudioPane";
 import { SpeechPane } from "./SpeechPane";
 import { TranslatorPane } from "./TranslatorPane";
 
@@ -65,7 +65,7 @@ export function Settings() {
           (section === "general" ? (
             <GeneralPane view={view} onChange={reload} />
           ) : section === "audio" ? (
-            <PlaceholderPane title="Audio capture" />
+            <AudioPane />
           ) : section === "speech" ? (
             <SpeechPane view={view} onChange={reload} />
           ) : (
