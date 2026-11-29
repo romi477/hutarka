@@ -348,40 +348,33 @@ export function Live() {
       style={{ background: "var(--bg-solid)", color: "var(--fg)" }}
     >
       <div
-        className="flex items-center gap-2 border-b px-4 py-2"
+        className="flex flex-col gap-1 border-b px-4 py-2"
         style={{ borderColor: "var(--line)" }}
       >
-        <div className="min-w-0 flex-1">
-          {status?.folder ? (
-            <>
-              <MeetingName
-                key={JSON.stringify([status.folder, status.name])}
-                folder={status.folder}
-                name={status.name}
-              />
-              <div
-                className="truncate text-[11px]"
-                style={{ color: "var(--muted)" }}
-              >
-                {details}
-              </div>
-            </>
-          ) : (
-            "No meeting"
-          )}
-        </div>
-        {status?.folder && (
-          <button
-            className={button}
-            onClick={() =>
-              live.reveal(status.folder).catch((e) => setError(String(e)))
-            }
-          >
-            Show in Finder
-          </button>
+        {status?.folder ? (
+          <>
+            <MeetingName
+              key={JSON.stringify([status.folder, status.name])}
+              folder={status.folder}
+              name={status.name}
+            />
+            <div
+              className="truncate text-[11px]"
+              style={{ color: "var(--muted)" }}
+            >
+              {details}
+            </div>
+          </>
+        ) : (
+          <div className="text-[13px] font-semibold">No meeting</div>
         )}
+      </div>
+      <div
+        className="flex items-center gap-2 border-b px-4 py-1.5"
+        style={{ borderColor: "var(--line)" }}
+      >
         <label
-          className="flex h-6 items-center gap-1.5 px-1 text-[12px]"
+          className="flex h-6 items-center gap-1.5 text-[12px]"
           title="Keep above other windows, on every Space"
         >
           <input
@@ -392,11 +385,23 @@ export function Live() {
           />
           Pin
         </label>
+        <div className="flex-1" />
+        {status?.folder && (
+          <button
+            type="button"
+            className={button}
+            onClick={() =>
+              live.reveal(status.folder).catch((e) => setError(String(e)))
+            }
+          >
+            Show in Finder
+          </button>
+        )}
         <button
           type="button"
           onClick={copyAll}
           disabled={shown.length === 0}
-          className="btn h-6 rounded-md px-2 text-[12px]"
+          className={button}
         >
           {copied ? "Copied" : "Copy all"}
         </button>
@@ -404,7 +409,7 @@ export function Live() {
           type="button"
           onClick={exportMd}
           disabled={shown.length === 0}
-          className="btn h-6 rounded-md px-2 text-[12px]"
+          className={button}
           title="Save the transcript as a Markdown file"
         >
           {exported ? "Saved" : "Export…"}
