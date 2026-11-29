@@ -41,7 +41,7 @@ export function Settings() {
   }, []);
 
   return (
-    <div className="flex h-screen" style={{ background: "var(--bg-solid)" }}>
+    <div className="no-scrollbars flex h-screen" style={{ background: "var(--bg-solid)" }}>
       <nav
         aria-label="Settings sections"
         className="flex w-[200px] shrink-0 flex-col gap-0.5 border-r px-2.5 py-3"

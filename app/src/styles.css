@@ -112,3 +112,14 @@ body {
   user-select: none;
   cursor: default;
 }
+
+/* Settings scrolls with the trackpad; macOS overlay scrollbars would cover
+   buttons near the right edge, so none are drawn there. */
+.no-scrollbars,
+.no-scrollbars * {
+  scrollbar-width: none;
+}
+.no-scrollbars::-webkit-scrollbar,
+.no-scrollbars *::-webkit-scrollbar {
+  display: none;
+}
