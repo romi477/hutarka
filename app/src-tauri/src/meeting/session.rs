@@ -41,6 +41,8 @@ pub struct Status {
     pub error: Option<String>,
     /// From the latest recording: `None` until one has run for a few seconds.
     pub system_audio: Option<bool>,
+    /// The microphone recording now (while recording).
+    pub mic_name: Option<String>,
 }
 
 fn warning_label<S: serde::Serializer>(w: &Option<Warning>, s: S) -> Result<S::Ok, S::Error> {
@@ -72,6 +74,8 @@ struct Inner {
     generation: u64,
     error: Option<String>,
     system_audio: Option<bool>,
+    /// The chosen microphone's CoreAudio UID; `None` is the default input.
+    mic: Option<String>,
 }
 
 struct Meeting {
@@ -83,6 +87,8 @@ struct Meeting {
     stopping: bool,
     run: Option<Run>,
     warning: Option<Warning>,
+    /// The microphone recording now, as the helper reports it.
+    mic_name: Option<String>,
 }
 
 pub struct Meetings {
@@ -134,6 +140,7 @@ impl Meetings {
             warning: None,
             error: inner.error.clone(),
             system_audio: inner.system_audio,
+            mic_name: None,
         };
         if let Some(m) = &inner.state {
             status.state = if m.paused {
@@ -145,6 +152,7 @@ impl Meetings {
             status.dir = Some(m.dir.clone());
             status.elapsed_ms = m.started.elapsed().as_millis() as u64;
             status.warning = m.warning;
+            status.mic_name = m.mic_name.clone();
             if status.system_audio.is_none()
                 && m.warning != Some(Warning::NoSystemAudio)
                 && m.run
@@ -173,7 +181,8 @@ impl Meetings {
         inner.generation += 1;
         inner.system_audio = None;
         let generation = inner.generation;
-        match self.spawn(&dir, 0, 0, generation) {
+        let mic = inner.mic.clone();
+        match self.spawn(&dir, 0, 0, mic.as_deref(), generation) {
             Ok(run) => {
                 log::info!("meeting recording started in {}", dir.display());
                 inner.state = Some(Meeting {
@@ -184,6 +193,7 @@ impl Meetings {
                     stopping: false,
                     run: Some(run),
                     warning: None,
+                    mic_name: None,
                 });
                 Ok(())
             }
@@ -194,6 +204,23 @@ impl Meetings {
                 inner.error = Some(msg.clone());
                 Err(msg)
             }
+        }
+    }
+
+    /// Chooses the microphone (a CoreAudio UID, `None` for the default
+    /// input); a recording switches to it without stopping.
+    pub fn set_mic(&self, uid: Option<String>) {
+        let mut inner = self.lock();
+        if inner.mic == uid {
+            return;
+        }
+        inner.mic = uid.clone();
+        if let Some(run) = inner.state.as_mut().and_then(|m| m.run.as_mut()) {
+            let command = match &uid {
+                Some(uid) => format!("mic {uid}"),
+                None => "mic auto".into(),
+            };
+            send(run, &command);
         }
     }
 
@@ -301,9 +328,19 @@ impl Meetings {
     }
 
     /// Starts one helper run and the threads that read its output.
-    fn spawn(&self, dir: &Path, part: u32, start_ms: u64, generation: u64) -> std::io::Result<Run> {
+    fn spawn(
+        &self,
+        dir: &Path,
+        part: u32,
+        start_ms: u64,
+        mic: Option<&str>,
+        generation: u64,
+    ) -> std::io::Result<Run> {
         let mut command = Command::new(&self.helper);
         command.arg("record").arg("--dir").arg(dir);
+        if let Some(mic) = mic {
+            command.args(["--mic", mic]);
+        }
         if part > 0 {
             command
                 .args(["--part", &part.to_string()])
@@ -353,6 +390,23 @@ impl Meetings {
     /// crash, and the run is replaced by the next part.
     fn watch(&self, stdout: impl std::io::Read, child: Arc<Mutex<Child>>, generation: u64) {
         let result = read_events(BufReader::new(stdout), |event| {
+            if let Event::Mic { name } = &event {
+                log::info!("meeting microphone: {}", name.as_deref().unwrap_or("none"));
+                {
+                    let mut inner = self.lock();
+                    if inner.generation != generation {
+                        return;
+                    }
+                    if let Some(m) = inner.state.as_mut() {
+                        m.mic_name = name.clone();
+                        // The switch is over: the new mic is recording.
+                        if m.warning == Some(Warning::DeviceChanged) {
+                            m.warning = None;
+                        }
+                    }
+                }
+                (self.on_change)();
+            }
             if let Event::Warn(w) = event {
                 log::warn!("yogurt-audio: {}", w.label());
                 {
@@ -435,7 +489,8 @@ impl Meetings {
             m.started.elapsed().as_millis() as u64,
             m.paused,
         );
-        match self.spawn(&dir, part, start_ms, generation) {
+        let mic = inner.mic.clone();
+        match self.spawn(&dir, part, start_ms, mic.as_deref(), generation) {
             Ok(mut run) => {
                 log::info!("yogurt-audio restarted as part {part}");
                 if paused {
@@ -611,11 +666,8 @@ exit 0
         assert!(log(&f).contains("stdin stop"));
         assert_eq!(files(&dir), ["me.m4a", "them.m4a"]);
         assert!(!log(&f).contains("join"), "no restart, no join");
-        assert_eq!(
-            f.changes.load(Ordering::SeqCst),
-            2,
-            "stopping, then stopped"
-        );
+        // The mic report, stopping, stopped.
+        assert!(f.changes.load(Ordering::SeqCst) >= 2);
     }
 
     #[test]
@@ -718,6 +770,43 @@ exit 0
         });
         assert!(started.elapsed() < Duration::from_secs(3));
         assert_eq!(f.meetings.status().state, State::Idle);
+    }
+
+    #[test]
+    fn start_passes_the_chosen_mic() {
+        let f = fake("", false, false);
+        f.meetings
+            .set_mic(Some("BuiltInHeadphoneInputDevice".into()));
+        f.meetings.start().unwrap();
+        wait_for("helper started", || log(&f).contains("record --dir"));
+        f.meetings.stop();
+        assert!(
+            log(&f).contains("--mic BuiltInHeadphoneInputDevice"),
+            "{}",
+            log(&f)
+        );
+    }
+
+    #[test]
+    fn switching_mic_while_recording_reaches_the_helper() {
+        let f = fake("", false, false);
+        f.meetings.start().unwrap();
+        wait_for("helper started", || log(&f).contains("record --dir"));
+        f.meetings.set_mic(Some("USB-1".into()));
+        f.meetings.set_mic(None);
+        f.meetings.stop();
+        let log = log(&f);
+        assert!(log.contains("stdin mic USB-1"), "{log}");
+        assert!(log.contains("stdin mic auto"), "{log}");
+    }
+
+    #[test]
+    fn mic_in_use_comes_from_the_helper() {
+        let f = fake("", false, false);
+        f.meetings.start().unwrap();
+        wait_for("mic reported", || f.meetings.status().mic_name.is_some());
+        assert_eq!(f.meetings.status().mic_name.as_deref(), Some("Mic"));
+        f.meetings.stop();
     }
 
     #[test]

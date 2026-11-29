@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use tauri::image::Image;
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 
@@ -16,6 +16,9 @@ use crate::windows;
 /// The menu's `Recording · 12:34` line, updated every second without
 /// rebuilding the menu (a rebuild would close it while open).
 static TIME_LINE: Mutex<Option<MenuItem<Wry>>> = Mutex::new(None);
+/// The microphones in the Microphone submenu, by position (`mic-<i>`), and
+/// the list the menu was built from, to rebuild it when devices change.
+static MICS: Mutex<Vec<meeting::Microphone>> = Mutex::new(Vec::new());
 
 /// Dictations in the Recent submenu.
 const RECENT: usize = 5;
@@ -170,6 +173,7 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     if let Some(notice) = notice {
         menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
     }
+    append_mics(app, menu)?;
     let recent = meeting::folders::recent(meetings.root(), RECENT);
     let submenu = Submenu::with_id(app, "meetings", "Recent meetings", !recent.is_empty())?;
     for (i, dir) in recent.iter().enumerate() {
@@ -193,12 +197,90 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Every second while a meeting records: the time line moves on.
+/// `Microphone: <name>` with the Mac's default input and every device;
+/// the chosen one is checked. A choice made while recording switches the
+/// recording at once.
+fn append_mics(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
+    let mics = meeting::microphones();
+    let chosen = app.state::<AppState>().settings().meeting_mic;
+    let label = format!("Microphone: {}", meeting::mic_label(app, &mics));
+    let submenu = Submenu::with_id(app, "mics", label, true)?;
+    let default_name = mics
+        .iter()
+        .find(|m| m.is_default)
+        .map_or_else(String::new, |m| format!(" ({})", m.name));
+    submenu.append(&CheckMenuItem::with_id(
+        app,
+        "mic-default",
+        format!("Mac default{default_name}"),
+        true,
+        chosen.is_none(),
+        None::<&str>,
+    )?)?;
+    submenu.append(&PredefinedMenuItem::separator(app)?)?;
+    for (i, mic) in mics.iter().enumerate() {
+        submenu.append(&CheckMenuItem::with_id(
+            app,
+            format!("mic-{i}"),
+            &mic.name,
+            true,
+            chosen.as_deref() == Some(mic.uid.as_str()),
+            None::<&str>,
+        )?)?;
+    }
+    if let Some(uid) = &chosen
+        && !mics.iter().any(|m| &m.uid == uid)
+    {
+        submenu.append(&CheckMenuItem::new(
+            app,
+            format!("{uid} (not connected)"),
+            false,
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    menu.append(&submenu)?;
+    *MICS.lock().unwrap_or_else(|p| p.into_inner()) = mics;
+    Ok(())
+}
+
+fn mic_action(app: &AppHandle, id: &str) {
+    let uid = if id == "mic-default" {
+        None
+    } else {
+        let Some(i) = id
+            .strip_prefix("mic-")
+            .and_then(|i| i.parse::<usize>().ok())
+        else {
+            return;
+        };
+        let mics = MICS.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(mic) = mics.get(i) else {
+            return;
+        };
+        Some(mic.uid.clone())
+    };
+    if let Err(e) = meeting::choose_mic(app, uid) {
+        log::error!("cannot choose the microphone: {e}");
+    }
+}
+
+/// Every second while a meeting records: the time line moves on. Every few
+/// seconds: a microphone plugged in or out rebuilds the menu.
 pub fn start_clock(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
+        let mut tick: u32 = 0;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
+            tick = tick.wrapping_add(1);
+            if tick.is_multiple_of(3) {
+                let now = meeting::microphones();
+                let changed = *MICS.lock().unwrap_or_else(|p| p.into_inner()) != now;
+                if changed {
+                    refresh(&app);
+                }
+            }
             let status = app.state::<Meetings>().status();
             if status.state == State::Idle {
                 continue;
@@ -326,6 +408,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             id if id.starts_with("meeting") => {
                 meeting_action(app, id);
             }
+            id if id.starts_with("mic-") => mic_action(app, id),
             id => {
                 if let Some(i) = id
                     .strip_prefix("recent-")

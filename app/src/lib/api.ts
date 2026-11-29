@@ -170,13 +170,20 @@ export type MeetingStatus = {
   error: string | null;
   /** From the latest recording; null until one has run a few seconds. */
   systemAudio: boolean | null;
+  /** The microphone recording now (while recording). */
+  micName: string | null;
 };
+
+export type Microphone = { uid: string; name: string; isDefault: boolean };
+export type MeetingMics = { chosen: string | null; devices: Microphone[] };
 
 export const meeting = {
   status: () => invoke<MeetingStatus>("meeting_status"),
   start: () => invoke("meeting_start"),
   stop: () => invoke("meeting_stop"),
   openFolder: () => invoke("open_meetings_folder"),
+  mics: () => invoke<MeetingMics>("meeting_mics"),
+  setMic: (uid: string | null) => invoke("set_meeting_mic", { uid }),
 };
 
 export const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];

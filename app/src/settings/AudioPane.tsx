@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { meeting, speech, type MeetingStatus, type SpeechPermissions } from "@/lib/api";
+import { meeting, speech, type MeetingMics, type MeetingStatus, type SpeechPermissions } from "@/lib/api";
 import { Permission, SectionTitle } from "./SpeechPane";
 
 function clock(ms: number): string {
@@ -16,13 +16,21 @@ export function AudioPane() {
   const [status, setStatus] = useState<MeetingStatus | null>(null);
   const [perms, setPerms] = useState<SpeechPermissions | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [mics, setMics] = useState<MeetingMics | null>(null);
 
   useEffect(() => {
     const load = () => meeting.status().then(setStatus);
+    const loadMics = () => meeting.mics().then(setMics);
     load();
+    loadMics();
     speech.permissions().then(setPerms);
     const timer = setInterval(load, 1000);
-    return () => clearInterval(timer);
+    // Devices come and go: a headset plugged in shows up within a few seconds.
+    const micTimer = setInterval(loadMics, 3000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(micTimer);
+    };
   }, []);
 
   if (!status) return null;
@@ -75,6 +83,45 @@ export function AudioPane() {
         </p>
       </section>
 
+      {mics && (
+        <section className="flex flex-col gap-1.5">
+          <SectionTitle>Microphone</SectionTitle>
+          <select
+            aria-label="Meeting microphone"
+            value={mics.chosen ?? ""}
+            onChange={(e) => {
+              const uid = e.target.value || null;
+              setMics({ ...mics, chosen: uid });
+              run(meeting.setMic(uid));
+            }}
+            className="h-[28px] max-w-[360px] rounded-md border px-2"
+            style={{ background: "var(--field)", borderColor: "var(--border)" }}
+          >
+            <option value="">
+              Mac default{mics.devices.find((d) => d.isDefault) ? ` (${mics.devices.find((d) => d.isDefault)!.name})` : ""}
+            </option>
+            {mics.devices.map((d) => (
+              <option key={d.uid} value={d.uid}>
+                {d.name}
+              </option>
+            ))}
+            {mics.chosen && !mics.devices.some((d) => d.uid === mics.chosen) && (
+              <option value={mics.chosen}>{mics.chosen} (not connected)</option>
+            )}
+          </select>
+          {on && status.micName && (
+            <span className="text-[12px]" style={muted}>
+              Recording from {status.micName}
+            </span>
+          )}
+          <p className="m-0 text-[12px]" style={muted}>
+            The microphone meetings record from; also in the menu bar (Microphone). Choose the one you speak into in
+            calls (a headset), not necessarily the one Zoom shows: Zoom picks its own. Changing it during a recording
+            switches at once. If the chosen one is unplugged, the recording goes on with the Mac's own microphone.
+          </p>
+        </section>
+      )}
+
       <section className="flex flex-col gap-1.5">
         <SectionTitle>Meetings folder</SectionTitle>
         <div className="flex items-center gap-2.5 py-1">
@@ -112,8 +159,7 @@ export function AudioPane() {
           />
         )}
         <p className="m-0 text-[12px]" style={muted}>
-          Microphone: the Mac's default input (System Settings › Sound). Without system audio, <code>them.m4a</code> stays
-          silent.
+          Without system audio, <code>them.m4a</code> stays silent.
         </p>
       </section>
     </div>

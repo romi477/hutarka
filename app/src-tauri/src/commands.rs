@@ -313,3 +313,24 @@ pub fn open_meetings_folder(meetings: State<'_, crate::meeting::Meetings>) -> Re
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingMics {
+    /// The chosen microphone's UID; `None` is the Mac's default input.
+    pub chosen: Option<String>,
+    pub devices: Vec<crate::meeting::Microphone>,
+}
+
+#[tauri::command]
+pub fn meeting_mics(state: State<'_, AppState>) -> MeetingMics {
+    MeetingMics {
+        chosen: state.settings().meeting_mic,
+        devices: crate::meeting::microphones(),
+    }
+}
+
+#[tauri::command]
+pub fn set_meeting_mic(app: AppHandle, uid: Option<String>) -> Result<(), String> {
+    crate::meeting::choose_mic(&app, uid)
+}

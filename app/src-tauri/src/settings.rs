@@ -53,6 +53,10 @@ pub struct Settings {
     pub prompts: Prompts,
     /// Dictation modes, in Settings order. No id and no key twice.
     pub modes: Vec<Mode>,
+    /// The microphone meetings record from: a CoreAudio device UID, or
+    /// `None` for the Mac's default input.
+    #[serde(default)]
+    pub meeting_mic: Option<String>,
 }
 
 impl Default for Settings {
@@ -126,6 +130,7 @@ fn shipped() -> &'static Shipped {
                 targets,
                 prompts: f.prompts,
                 modes: f.modes,
+                meeting_mic: None,
             },
             template,
             previous_templates: f.previous_translate_templates,
@@ -463,6 +468,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
     take(obj.get("api_key"), "api_key", &mut s.api_key, &mut bad);
     take(obj.get("hotkey"), "hotkey", &mut s.hotkey, &mut bad);
     take(obj.get("explain"), "explain", &mut s.explain, &mut bad);
+    take(
+        obj.get("meeting_mic"),
+        "meeting_mic",
+        &mut s.meeting_mic,
+        &mut bad,
+    );
     match obj.get("targets") {
         None => {}
         Some(Value::Array(cards)) => {
@@ -580,6 +591,17 @@ mod tests {
 
     fn langs(targets: &[Target]) -> Vec<(Lang, bool)> {
         targets.iter().map(|t| (t.lang, t.default)).collect()
+    }
+
+    #[test]
+    fn meeting_mic_is_kept_and_absent_means_default_input() {
+        let (s, bad) = from_stored(json!({"meeting_mic": "BuiltInHeadphoneInputDevice"}));
+        assert_eq!(
+            s.meeting_mic.as_deref(),
+            Some("BuiltInHeadphoneInputDevice")
+        );
+        assert!(bad.is_empty());
+        assert_eq!(from_stored(json!({})).0.meeting_mic, None);
     }
 
     #[test]

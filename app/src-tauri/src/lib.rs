@@ -102,6 +102,8 @@ pub fn run() {
             commands::meeting_start,
             commands::meeting_stop,
             commands::open_meetings_folder,
+            commands::meeting_mics,
+            commands::set_meeting_mic,
         ])
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);
@@ -113,11 +115,13 @@ pub fn run() {
             let models_dir = app.path().app_data_dir()?.join("models");
             app.manage(dictation::coordinator::Dictation::new(models_dir));
             let on_change = handle.clone();
-            app.manage(meeting::Meetings::new(
+            let meetings = meeting::Meetings::new(
                 meeting::helper_path(),
                 meeting::meetings_root(),
                 Box::new(move || tray::refresh(&on_change)),
-            ));
+            );
+            meetings.set_mic(app.state::<AppState>().settings().meeting_mic);
+            app.manage(meetings);
             popup::create(handle)?;
             panel::create(handle)?;
             tray::build(handle)?;
