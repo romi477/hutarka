@@ -38,6 +38,13 @@ pub fn speaker(track: Track) -> &'static str {
     }
 }
 
+/// The lines a reader sees: time order, echo lines left out.
+pub fn shown(lines: &[Line]) -> Vec<&Line> {
+    let mut kept: Vec<&Line> = lines.iter().filter(|l| !l.echo).collect();
+    kept.sort_by_key(|l| (l.start_ms, l.n));
+    kept
+}
+
 pub fn line(n: u64, track: Track, start_ms: u64, end_ms: u64, text: &str) -> Line {
     Line {
         n,

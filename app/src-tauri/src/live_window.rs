@@ -198,16 +198,9 @@ fn show(app: &AppHandle) {
     }
 }
 
-/// The lines a reader sees: time order, echo lines left out.
-fn shown_lines(lines: &[Line]) -> Vec<&Line> {
-    let mut kept: Vec<&Line> = lines.iter().filter(|l| !l.echo).collect();
-    kept.sort_by_key(|l| (l.start_ms, l.n));
-    kept
-}
-
 /// The lines as text to paste: `[1:05] Them: text` per line.
 fn copy_text(lines: &[Line]) -> String {
-    shown_lines(lines)
+    journal::shown(lines)
         .iter()
         .map(|l| format!("[{}] {}: {}", elapsed_label(l.start_ms), l.speaker, l.text))
         .collect::<Vec<_>>()
@@ -218,7 +211,7 @@ fn copy_text(lines: &[Line]) -> String {
 /// `**[1:05] Them:** text` paragraphs.
 fn export_text(folder: &str, lines: &[Line]) -> String {
     let mut out = format!("# {folder}\n");
-    for l in shown_lines(lines) {
+    for l in journal::shown(lines) {
         out.push_str(&format!(
             "\n**[{}] {}:** {}\n",
             elapsed_label(l.start_ms),

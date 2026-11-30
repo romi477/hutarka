@@ -7,6 +7,7 @@ pub mod name;
 pub mod protocol;
 pub mod session;
 pub mod transcribe;
+pub mod translation;
 
 use std::path::PathBuf;
 use std::sync::Arc;

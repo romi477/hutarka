@@ -1,0 +1,216 @@
+//! Translations of a meeting's lines: `live.ru.jsonl` next to `live.jsonl`,
+//! `transcript.ru.jsonl` next to `transcript.jsonl`, and the text sent to the
+//! model for one line. Pure logic, no network.
+
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::meeting::live::journal::{self, Line};
+use crate::meeting::protocol::Track;
+
+/// Lines shorter than this are not translated by Auto ("yes", "sure, ok").
+const AUTO_MIN_WORDS: usize = 4;
+/// Shown lines before the translated one, sent as context.
+const CONTEXT_LINES: usize = 2;
+
+#[derive(Serialize, Deserialize)]
+struct Row {
+    n: u64,
+    text: String,
+}
+
+/// The translations file of a transcript file.
+pub fn file_for(source_file: &str) -> Option<&'static str> {
+    match source_file {
+        "live.jsonl" => Some("live.ru.jsonl"),
+        "transcript.jsonl" => Some("transcript.ru.jsonl"),
+        _ => None,
+    }
+}
+
+fn path_for(dir: &Path, source_file: &str) -> io::Result<std::path::PathBuf> {
+    file_for(source_file)
+        .map(|f| dir.join(f))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown transcript file"))
+}
+
+/// Saved translations by line number; the last row of a line wins, broken
+/// rows are skipped. No file: none.
+pub fn read(dir: &Path, source_file: &str) -> io::Result<BTreeMap<u64, String>> {
+    let file = match fs::File::open(path_for(dir, source_file)?) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e),
+    };
+    let mut out = BTreeMap::new();
+    for raw in BufReader::new(file).split(b'\n') {
+        if let Ok(row) = serde_json::from_slice::<Row>(&raw?) {
+            out.insert(row.n, row.text);
+        }
+    }
+    Ok(out)
+}
+
+/// Appends one translation. The folder must exist: a meeting renamed
+/// meanwhile is an error, never a new folder.
+pub fn append(dir: &Path, source_file: &str, n: u64, text: &str) -> io::Result<()> {
+    let path = path_for(dir, source_file)?;
+    if !dir.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "meeting folder is gone",
+        ));
+    }
+    let mut row = serde_json::to_vec(&Row {
+        n,
+        text: text.to_string(),
+    })?;
+    row.push(b'\n');
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(&row)
+}
+
+/// Deletes the translations of a transcript file (it was replaced).
+pub fn remove(dir: &Path, source_file: &str) -> io::Result<()> {
+    match fs::remove_file(path_for(dir, source_file)?) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Translated by Auto: the other side's lines of a few words or more.
+pub fn eligible(line: &Line) -> bool {
+    line.track == Track::Them
+        && !line.echo
+        && line.text.split_whitespace().count() >= AUTO_MIN_WORDS
+}
+
+/// The text sent for line `n`: up to two shown lines before it as context,
+/// then the line. None when `n` is not a shown line.
+pub fn user_text(lines: &[Line], n: u64) -> Option<String> {
+    let shown = journal::shown(lines);
+    let at = shown.iter().position(|l| l.n == n)?;
+    let mut out = String::new();
+    let context = &shown[at.saturating_sub(CONTEXT_LINES)..at];
+    if !context.is_empty() {
+        out.push_str("<context>\n");
+        for l in context {
+            out.push_str(&format!("{}: {}\n", l.speaker, l.text));
+        }
+        out.push_str("</context>\n");
+    }
+    out.push_str(&format!("<line>\n{}\n</line>", shown[at].text));
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meeting::live::journal;
+    use crate::meeting::protocol::Track;
+
+    fn line(n: u64, track: Track, text: &str) -> Line {
+        journal::line(n, track, n * 1000, n * 1000 + 900, text)
+    }
+
+    #[test]
+    fn translation_files_sit_next_to_their_source() {
+        assert_eq!(file_for("live.jsonl"), Some("live.ru.jsonl"));
+        assert_eq!(file_for("transcript.jsonl"), Some("transcript.ru.jsonl"));
+        assert_eq!(file_for("x"), None);
+    }
+
+    #[test]
+    fn last_row_for_a_line_wins_and_broken_rows_are_skipped() {
+        let d = tempfile::tempdir().expect("dir");
+        append(d.path(), "live.jsonl", 3, "а").expect("append");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(d.path().join("live.ru.jsonl"))
+            .and_then(|mut f| std::io::Write::write_all(&mut f, b"{\n"))
+            .expect("broken row");
+        append(d.path(), "live.jsonl", 3, "б").expect("append");
+        append(d.path(), "live.jsonl", 5, "в").expect("append");
+        let read = read(d.path(), "live.jsonl").expect("read");
+        assert_eq!(
+            read,
+            BTreeMap::from([(3, "б".to_string()), (5, "в".to_string())])
+        );
+    }
+
+    #[test]
+    fn no_translation_file_is_an_empty_map() {
+        let d = tempfile::tempdir().expect("dir");
+        assert!(read(d.path(), "transcript.jsonl").expect("read").is_empty());
+    }
+
+    #[test]
+    fn append_into_a_missing_folder_fails() {
+        let d = tempfile::tempdir().expect("dir");
+        let gone = d.path().join("gone");
+        assert!(append(&gone, "live.jsonl", 1, "x").is_err());
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn removing_translations_keeps_the_other_source() {
+        let d = tempfile::tempdir().expect("dir");
+        append(d.path(), "live.jsonl", 1, "a").expect("append");
+        append(d.path(), "transcript.jsonl", 1, "b").expect("append");
+        remove(d.path(), "transcript.jsonl").expect("remove");
+        remove(d.path(), "transcript.jsonl").expect("missing is fine");
+        assert!(!d.path().join("transcript.ru.jsonl").exists());
+        assert!(d.path().join("live.ru.jsonl").exists());
+    }
+
+    #[test]
+    fn only_their_lines_of_four_words_are_eligible() {
+        assert!(eligible(&line(1, Track::Them, "we will ship it")));
+        assert!(!eligible(&line(2, Track::Them, "yes sure ok")));
+        assert!(!eligible(&line(
+            3,
+            Track::Me,
+            "one two three four five six"
+        )));
+        let mut echo = line(4, Track::Them, "one two three four five six");
+        echo.echo = true;
+        assert!(!eligible(&echo));
+    }
+
+    #[test]
+    fn request_text_has_two_shown_lines_of_context() {
+        let mut echo = line(3, Track::Them, "echo words here");
+        echo.echo = true;
+        let lines = vec![
+            line(1, Track::Them, "first"),
+            line(2, Track::Me, "second"),
+            echo,
+            line(4, Track::Them, "fourth"),
+        ];
+        let text = user_text(&lines, 4).expect("text");
+        assert!(
+            text.contains("Them: first\nMe: second\n</context>\n<line>\nfourth\n</line>"),
+            "{text}"
+        );
+        assert!(!text.contains("echo words"), "{text}");
+        assert!(user_text(&lines, 1).expect("text").starts_with("<line>\n"));
+        assert_eq!(user_text(&lines, 3), None);
+    }
+
+    #[test]
+    fn context_is_at_most_two_lines() {
+        let lines: Vec<Line> = (1..=5)
+            .map(|n| line(n, Track::Them, &format!("l{n}")))
+            .collect();
+        let text = user_text(&lines, 5).expect("text");
+        assert!(!text.contains("l2"), "{text}");
+        assert!(text.contains("Them: l3\nThem: l4\n"), "{text}");
+    }
+}
