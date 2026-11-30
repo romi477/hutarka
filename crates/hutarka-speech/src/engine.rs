@@ -14,7 +14,8 @@ use crate::ModelId;
 use crate::catalog;
 use crate::engine_supervisor::{DeviceSelector, EngineError, EngineSupervisor, LoadSpec};
 
-const DIARIZE_PRESET: SortformerPreset = SortformerPreset::Default;
+// The offline preset gave more unambiguous lines on the 57-minute fixture.
+const DIARIZE_PRESET: SortformerPreset = SortformerPreset::VeryHighLatency;
 
 const RATE: usize = 16_000;
 /// Models other than Whisper take at most about 30 s per run.
@@ -517,24 +518,36 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a downloaded Sortformer model and a built worker"]
+    fn diarize_silent_audio_returns_no_voices() {
+        let engine = LocalEngine::new(crate::default_models_dir().expect("model directory"));
+        let spans = engine
+            .diarize(vec![0.0; 10 * RATE], &|| false)
+            .expect("diarize silence");
+        assert!(spans.is_empty(), "{spans:?}");
+    }
+
+    #[test]
     #[ignore = "requires a downloaded Sortformer model and a recording with multiple voices"]
     fn diarize_finds_two_voices() {
         let engine = LocalEngine::new(crate::default_models_dir().expect("model directory"));
         let audio = std::env::var("HUTARKA_DIARIZE_WAV").expect("audio path");
         let pcm = crate::decode(std::path::Path::new(&audio)).expect("decode audio");
-        let started = Instant::now();
-        let spans = engine.diarize(pcm.clone(), &|| false).expect("diarize");
-        eprintln!(
-            "Default: {:.2} s, {} spans",
-            started.elapsed().as_secs_f64(),
-            spans.len()
-        );
-        assert!(spans.windows(2).all(|w| w[0].start_ms <= w[1].start_ms));
-        if let Some(dir) = std::env::var_os("HUTARKA_DIARIZE_BENCH_DIR") {
+        let spans = if let Some(dir) = std::env::var_os("HUTARKA_DIARIZE_BENCH_DIR") {
             let dir = PathBuf::from(dir);
+            engine.preload(catalog::SPEAKERS);
+            let started = Instant::now();
+            let baseline = engine
+                .diarize_with_preset(pcm.clone(), SortformerPreset::Default, &|| false)
+                .expect("diarize with default preset");
+            eprintln!(
+                "Default: {:.2} s, {} spans",
+                started.elapsed().as_secs_f64(),
+                baseline.len()
+            );
             std::fs::write(
                 dir.join("default.json"),
-                serde_json::to_vec(&spans).unwrap(),
+                serde_json::to_vec(&baseline).unwrap(),
             )
             .unwrap();
             let started = Instant::now();
@@ -551,7 +564,11 @@ mod tests {
                 serde_json::to_vec(&offline).unwrap(),
             )
             .unwrap();
-        }
+            offline
+        } else {
+            engine.diarize(pcm, &|| false).expect("diarize")
+        };
+        assert!(spans.windows(2).all(|w| w[0].start_ms <= w[1].start_ms));
         let speakers: std::collections::BTreeSet<_> = spans.iter().map(|s| s.voice).collect();
         assert!(speakers.len() >= 2, "{speakers:?}");
     }

@@ -2,6 +2,7 @@
 //! over its stdin, restarted as the next part of the same files if it dies,
 //! its parts joined on Stop. Follows Yogurt's `app/src/main/capture.ts`.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -118,6 +119,7 @@ struct Inner {
     live_error: Option<String>,
     last_dir: Option<PathBuf>,
     last_live: bool,
+    finishing_jobs: HashSet<PathBuf>,
 }
 
 struct Meeting {
@@ -137,6 +139,8 @@ struct Meeting {
     live_warning: Option<LiveWarning>,
 }
 
+type OnFinished = Arc<dyn Fn(&Path) + Send + Sync>;
+
 pub struct Meetings {
     helper: PathBuf,
     root: PathBuf,
@@ -145,6 +149,7 @@ pub struct Meetings {
     /// while another one was finishing it.
     ended: Arc<Condvar>,
     on_change: Arc<dyn Fn() + Send + Sync>,
+    on_finished: Option<OnFinished>,
     live_factory: Option<Arc<LiveFactory>>,
     max_piece: MaxPiece,
     on_line: OnLine,
@@ -162,6 +167,7 @@ impl Meetings {
             inner: Arc::default(),
             ended: Arc::default(),
             on_change: Arc::from(on_change),
+            on_finished: None,
             live_factory: None,
             max_piece: MaxPiece::default(),
             on_line: Arc::new(|_| {}),
@@ -169,6 +175,11 @@ impl Meetings {
             stop_timeout: Duration::from_secs(30),
             restart_delay: Duration::from_secs(1),
         }
+    }
+
+    pub fn with_finished(mut self, on_finished: OnFinished) -> Self {
+        self.on_finished = Some(on_finished);
+        self
     }
 
     /// Lets recordings start in [`Mode::Live`].
@@ -238,6 +249,9 @@ impl Meetings {
 
     pub fn set_name(&self, dir: &Path, name: &str) -> Result<PathBuf, String> {
         let mut inner = self.lock();
+        if inner.finishing_jobs.contains(dir) {
+            return Err("Wait for the transcription to finish".into());
+        }
         name::write(dir, name).map_err(|e| format!("Cannot save meeting name: {e}"))?;
         let result = if let Some(m) = inner.state.as_mut().filter(|m| m.dir == dir) {
             let trimmed = name.trim();
@@ -255,6 +269,14 @@ impl Meetings {
         drop(inner);
         (self.on_change)();
         result
+    }
+
+    pub fn set_voice_name(&self, dir: &Path, voice: u8, value: &str) -> Result<(), String> {
+        let inner = self.lock();
+        if inner.state.as_ref().is_some_and(|m| m.dir == dir) {
+            return Err("Stop the recording first".into());
+        }
+        name::set_voice_name(dir, voice, value).map_err(|e| format!("Cannot save voice name: {e}"))
     }
 
     /// Starts an audio-only recording.
@@ -445,7 +467,7 @@ impl Meetings {
         } else {
             Ok(())
         };
-        {
+        let moved = {
             let mut inner = self.lock();
             // Only a named meeting moves: an unnamed `<date>_<time>_2` keeps
             // its folder.
@@ -457,7 +479,12 @@ impl Meetings {
             } else {
                 dir.to_owned()
             };
-            inner.last_dir = Some(moved);
+            if self.on_finished.is_some() {
+                // Protect the final path until the queue owns it. The callback
+                // cannot run under this lock: submissions can check status.
+                inner.finishing_jobs.insert(moved.clone());
+            }
+            inner.last_dir = Some(moved.clone());
             inner.state = None;
             inner.generation += 1;
             if let Some(e) = &error {
@@ -472,9 +499,14 @@ impl Meetings {
             if !errors.is_empty() {
                 inner.error = Some(errors.join("; "));
             }
-        }
+            moved
+        };
         self.ended.notify_all();
-        log::info!("meeting recording finished in {}", dir.display());
+        log::info!("meeting recording finished in {}", moved.display());
+        if let Some(finished) = &self.on_finished {
+            finished(&moved);
+            self.lock().finishing_jobs.remove(&moved);
+        }
         (self.on_change)();
     }
 
@@ -503,12 +535,15 @@ impl Meetings {
         for dir in folders::recent(&self.root, usize::MAX) {
             if folders::has_parts(&dir) {
                 log::info!("joining left-over parts in {}", dir.display());
-                if let Err(e) = join(&self.helper, &dir) {
-                    let mut inner = self.lock();
-                    if inner.state.is_none() {
-                        inner.error = Some(e);
-                        drop(inner);
-                        (self.on_change)();
+                match join(&self.helper, &dir) {
+                    Ok(()) => (self.on_change)(),
+                    Err(e) => {
+                        let mut inner = self.lock();
+                        if inner.state.is_none() {
+                            inner.error = Some(e);
+                            drop(inner);
+                            (self.on_change)();
+                        }
                     }
                 }
             }
@@ -572,6 +607,7 @@ impl Meetings {
             inner: self.inner.clone(),
             ended: self.ended.clone(),
             on_change: self.on_change.clone(),
+            on_finished: self.on_finished.clone(),
             live_factory: self.live_factory.clone(),
             max_piece: self.max_piece.clone(),
             on_line: self.on_line.clone(),
@@ -1330,6 +1366,65 @@ exit 0
         assert!(renamed.to_string_lossy().ends_with("_Ales"));
         assert!(renamed.is_dir() && !dir.exists());
         assert!(status.last_live);
+    }
+
+    #[test]
+    fn a_finished_folder_cannot_move_before_the_callback_returns() {
+        let f = fake(Opts::default());
+        let (ready, finished) = std::sync::mpsc::channel();
+        let (release, waiting) = std::sync::mpsc::channel();
+        let waiting = Mutex::new(waiting);
+        let meetings = f.meetings.with_finished(Arc::new(move |dir| {
+            ready.send(dir.to_owned()).unwrap();
+            waiting
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap();
+        }));
+        meetings.start().unwrap();
+        let stop = meetings.handle();
+        let thread = std::thread::spawn(move || stop.stop());
+        let dir = finished.recv_timeout(Duration::from_secs(2)).unwrap();
+        let rename = meetings.set_name(&dir, "Changed");
+        release.send(()).unwrap();
+        thread.join().unwrap();
+        assert_eq!(rename.unwrap_err(), "Wait for the transcription to finish");
+        assert!(meetings.set_name(&dir, "Changed").unwrap().is_dir());
+    }
+
+    #[test]
+    fn finish_reports_the_renamed_folder() {
+        let f = fake(Opts::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let meetings = f
+            .meetings
+            .with_finished(Arc::new(move |dir| tx.send(dir.to_owned()).unwrap()));
+        meetings.start().unwrap();
+        let dir = meetings.status().dir.unwrap();
+        meetings.set_name(&dir, "Sync").unwrap();
+        meetings.stop();
+        let finished = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(Some(&finished), meetings.status().last_dir.as_ref());
+        assert!(finished.ends_with(format!(
+            "{}_Sync",
+            &dir.file_name().unwrap().to_string_lossy()[..15]
+        )));
+        assert!(finished.is_dir());
+    }
+
+    #[test]
+    fn finish_reports_after_an_error_too() {
+        let f = fake(Opts::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let meetings = f
+            .meetings
+            .with_finished(Arc::new(move |dir| tx.send(dir.to_owned()).unwrap()));
+        std::fs::create_dir_all(meetings.root()).unwrap();
+        let dir = tempfile::tempdir_in(meetings.root()).unwrap();
+        meetings.finish(dir.path(), 0, Some("recorder failed".into()));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), dir.path());
+        assert_eq!(meetings.status().error.as_deref(), Some("recorder failed"));
     }
 
     #[test]

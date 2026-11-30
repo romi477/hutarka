@@ -12,7 +12,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use crate::lookup::AppState;
 use crate::meeting::live::journal::{self, Line};
 use crate::meeting::translation::Selection;
-use crate::meeting::{self, Meetings, State, elapsed_label, translation};
+use crate::meeting::{self, Meetings, State, elapsed_label, translation, voices};
+use crate::transcriptions::{JobStatus, Transcriptions};
 use crate::translations::{Job, Translations};
 use crate::translator::Lang;
 use crate::windows::LIVE;
@@ -31,7 +32,9 @@ pub struct LiveStatus {
     pub name: Option<String>,
     pub mode: &'static str,
     pub sources: Vec<&'static str>,
-    pub job: Option<crate::transcriptions::JobStatus>,
+    pub job: Option<JobStatus>,
+    pub voices: &'static str,
+    pub voice_error: Option<String>,
     /// The meeting folder's name, empty when there is none.
     pub folder: String,
     /// Why the live transcript is not written, or what went wrong in it.
@@ -105,6 +108,7 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
     } else {
         sources.contains(&"live") || (last && status.last_live)
     };
+    let jobs = app.state::<Transcriptions>();
     let view = LiveStatus {
         state: if !recording {
             "ended"
@@ -121,10 +125,11 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
             .and_then(crate::meeting_history::duration),
         folder: dir.as_deref().map(folder_name).unwrap_or_default(),
         name: dir.as_deref().and_then(meeting::name::read),
-        job: dir.as_deref().and_then(|p| {
-            app.state::<crate::transcriptions::Transcriptions>()
-                .status(p)
-        }),
+        job: dir.as_deref().and_then(|p| jobs.status(p)),
+        voices: dir
+            .as_deref()
+            .map_or("n/a", |p| jobs.voices_status(p, recording)),
+        voice_error: dir.as_deref().and_then(|p| jobs.voice_error(p)),
         sources,
         error: (recording || last)
             .then(|| {
@@ -251,7 +256,7 @@ pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnaps
             let to = app.state::<AppState>().settings().meeting_translate_to;
             (
                 source,
-                journal::read_file(&dir, file).map_err(|e| e.to_string())?,
+                voices::read_lines(&dir, file).map_err(|e| e.to_string())?,
                 translation::read(&dir, file, to).map_err(|e| e.to_string())?,
                 app.state::<Translations>().pending(&dir, file, to),
             )
@@ -313,7 +318,7 @@ pub fn copy_meeting(app: &AppHandle, dir: &Path) -> Result<(), String> {
 }
 
 fn copy_source(app: &AppHandle, dir: &Path, source: Option<&str>) -> Result<(), String> {
-    let lines = journal::read_file(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
+    let lines = voices::read_lines(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
     copy_meeting_lines(app, &lines)
 }
 
@@ -347,7 +352,7 @@ fn export_source(
 ) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
     let folder = folder_name(dir);
-    let lines = journal::read_file(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
+    let lines = voices::read_lines(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
     let mut panel = app
         .dialog()
         .file()
@@ -511,9 +516,46 @@ mod tests {
             end_ms: start_ms + 1000,
             track,
             speaker: journal::speaker(track).into(),
+            voice: None,
             kind: "speech".into(),
             text: text.into(),
             echo,
+        }
+    }
+
+    #[test]
+    fn speaker_names_appear_in_copy_export_and_translation_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let mut journal = journal::Journal::open(dir).unwrap();
+        journal
+            .append(Track::Them, 0, 1000, "Hello", false)
+            .unwrap();
+        journal.append(Track::Me, 1100, 2000, "Hi", false).unwrap();
+        let original = std::fs::read(dir.join(journal::FILE)).unwrap();
+        voices::write(
+            dir,
+            &[hutarka_speech::VoiceSpan {
+                start_ms: 0,
+                end_ms: 1000,
+                voice: 3,
+            }],
+        )
+        .unwrap();
+        meeting::name::set_voice_name(dir, 1, "Аня").unwrap();
+
+        // Saved and live transcripts use the same spans and leave the journals intact.
+        std::fs::write(dir.join(meeting::transcribe::FILE), &original).unwrap();
+        for file in [journal::FILE, meeting::transcribe::FILE] {
+            let rows = voices::read_lines(dir, file).unwrap();
+            assert_eq!(copy_text(&rows), "[0:00] Аня: Hello\n[0:01] Me: Hi");
+            assert!(export_text("Sync", &rows).contains("**[0:00] Аня:** Hello"));
+            assert!(
+                translation::user_text(&rows, 2)
+                    .unwrap()
+                    .contains("Аня: Hello")
+            );
+            assert_eq!(std::fs::read(dir.join(file)).unwrap(), original);
         }
     }
 

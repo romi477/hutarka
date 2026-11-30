@@ -130,6 +130,7 @@ export function Meetings() {
 
   useEffect(() => {
     const off = transcribe.onStatus((job) => {
+      if (job.kind !== "transcribe") return;
       if (job.state === "running" || job.state === "waiting") {
         setRows(
           (prev) =>

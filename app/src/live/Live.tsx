@@ -130,7 +130,64 @@ function TranslationCell({
   );
 }
 
-function Row({ line }: { line: LiveLine }) {
+function VoiceLabel({
+  folder,
+  voice,
+  speaker,
+}: {
+  folder: string;
+  voice: number;
+  speaker: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = (name: string) => {
+    setSaving(true);
+    setError("");
+    transcribe.setVoiceName(folder, voice, name)
+      .then(() => setDraft(null))
+      .catch((e) => setError(String(e)))
+      .finally(() => setSaving(false));
+  };
+  if (draft !== null)
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); save(draft); }}>
+        <input
+          autoFocus
+          aria-label={`Name for Voice ${voice}`}
+          title="Enter to save, Esc to cancel"
+          placeholder={`Voice ${voice}`}
+          className="w-full rounded border px-1 font-normal"
+          style={{ background: "var(--field)", borderColor: "var(--border)" }}
+          value={draft}
+          readOnly={saving}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !saving) {
+              e.stopPropagation();
+              setDraft(null);
+              setError("");
+            }
+          }}
+        />
+        {error && <span role="alert" style={{ color: "var(--warn)" }}>{error}</span>}
+      </form>
+    );
+  return (
+    <button
+      type="button"
+      title={`Rename ${speaker}`}
+      aria-label={`Rename ${speaker}`}
+      onClick={() => setDraft(speaker === `Voice ${voice}` ? "" : speaker)}
+      className="max-w-full break-words text-left hover:underline"
+    >
+      {speaker}
+    </button>
+  );
+}
+
+function Row({ line, folder }: { line: LiveLine; folder: string }) {
   const me = line.track === "me";
   return (
     <div className="flex min-w-0 gap-2 px-4 py-1.5 leading-snug">
@@ -141,10 +198,12 @@ function Row({ line }: { line: LiveLine }) {
         {clock(line.start_ms)}
       </div>
       <div
-        className="w-10 shrink-0 pt-px text-[11px] font-semibold"
+        className="w-16 shrink-0 break-words pt-px text-[11px] font-semibold"
         style={{ color: me ? "var(--accent)" : "var(--fg-2)" }}
       >
-        {line.speaker}
+        {line.voice === undefined ? line.speaker : (
+          <VoiceLabel key={`${folder}:${line.voice}:${line.speaker}`} folder={folder} voice={line.voice} speaker={line.speaker} />
+        )}
       </div>
       <div
         className="selectable min-w-0 flex-1 whitespace-pre-wrap text-[13px]"
@@ -243,20 +302,25 @@ export function Live() {
   // When the status arrived, so the clock can run on between updates.
   const statusAt = useRef(Date.now());
   const folder = useRef<string | null>(null);
+  const incomingFolder = useRef<string | null>(null);
+  // Preserve a source switch that is still loading when a job event arrives.
+  const requested = useRef<TranscriptSource | undefined>(undefined);
   const liveShown = useRef(false);
   // Lines that came while a snapshot was on its way: merged into it.
   const pending = useRef<LiveLine[] | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const load = useCallback((requested?: TranscriptSource) => {
+  const load = useCallback((source?: TranscriptSource) => {
+    requested.current = source;
     const id = ++generation.current;
     pending.current = [];
     live
-      .snapshot(requested)
+      .snapshot(source)
       .then((s) => {
         if (id !== generation.current) return;
         setSource(s.source);
         shownSource.current = s.source;
+        requested.current = s.source;
         const known: Record<number, Translation> = {};
         for (const [n, text] of Object.entries(s.translations))
           known[Number(n)] = { state: "done", text };
@@ -265,6 +329,7 @@ export function Live() {
         const early = pending.current ?? [];
         pending.current = null;
         folder.current = s.status.folder;
+        incomingFolder.current = null;
         liveShown.current =
           s.status.mode === "live" &&
           s.status.state !== "ended" &&
@@ -301,23 +366,43 @@ export function Live() {
 
     const offStatus = live.onStatus((s) => {
       // Another meeting: its own lines.
-      if (s.folder !== folder.current) {
-        load();
+      if (s.folder !== folder.current || incomingFolder.current !== null) {
+        if (s.folder !== incomingFolder.current) {
+          incomingFolder.current = s.folder;
+          load();
+        }
         return;
       }
       liveShown.current = s.mode === "live" && s.state !== "ended";
       statusAt.current = Date.now();
       setStatus(s);
     });
-    const offReload = live.onReload(load);
+    const offReload = live.onReload((renamedVoiceIn) => {
+      if (!renamedVoiceIn) load();
+      else if (renamedVoiceIn === (incomingFolder.current ?? folder.current)) load(requested.current);
+    });
+    const offModels = speech.onModelsChanged(() => {
+      speech.models().then(setModels).catch((e) => setError(String(e)));
+      load(requested.current);
+    });
     const offJob = transcribe.onStatus((job) => {
-      if (job.folder !== folder.current) return;
+      if (job.folder !== (incomingFolder.current ?? folder.current)) return;
       if (job.state === "done") {
-        load("transcript");
+        load(job.kind === "transcribe" ? "transcript" : requested.current);
         return;
       }
-      setStatus((s) => (s && s.folder === job.folder ? { ...s, job } : s));
-      if (job.state === "failed") setError(job.error || "Transcription failed");
+      if (job.state === "failed" || job.state === "cancelled" || job.state === "waiting") {
+        if (job.kind === "voices" || job.state !== "failed") {
+          load(requested.current);
+          return;
+        }
+        setError(job.error || "Transcription failed");
+      }
+      if (pending.current && job.state === "running") {
+        load(requested.current);
+      } else {
+        setStatus((s) => (s && s.folder === job.folder ? { ...s, job } : s));
+      }
     });
     const offTranslation = translate.onEvent((e) => {
       if (
@@ -332,7 +417,7 @@ export function Live() {
       }));
     });
     let active = true;
-    Promise.all([offJob, offLine, offStatus, offReload, offTranslation]).then(
+    Promise.all([offJob, offLine, offStatus, offReload, offTranslation, offModels]).then(
       () => {
         if (active) load();
       },
@@ -344,6 +429,7 @@ export function Live() {
       offLine.then((f) => f());
       offStatus.then((f) => f());
       offReload.then((f) => f());
+      offModels.then((f) => f());
       offTranslation.then((f) => f());
     };
   }, [load]);
@@ -517,7 +603,10 @@ export function Live() {
       ? runChoice?.language
       : language;
   const progress = job?.progress;
-  const problem = error || status?.error || job?.error;
+  const problem = [
+    error || job?.error || status?.error,
+    status?.voiceError,
+  ].filter((message, index, all) => message && all.indexOf(message) === index).join("\n");
   const button = "btn h-6 rounded-md px-2 text-[12px]";
 
   return (
@@ -655,7 +744,8 @@ export function Live() {
             <>
               <span className="text-[12px]" role="status">
                 {job.state === "waiting"
-                  ? "Waiting for the other transcription"
+                  ? job.kind === "voices" ? "Waiting to find voices" : "Waiting for the other transcription"
+                  : job.kind === "voices" ? "Finding voices…"
                   : progress
                     ? `Transcribing ${progress.track}: ${clock(progress.doneMs)} of ${clock(progress.totalMs)}`
                     : "Transcribing…"}
@@ -690,6 +780,17 @@ export function Live() {
                 : "Transcribe"}
             </button>
           ))}
+        {!liveNow && !busy && status?.voices === "none" && (
+          <button
+            className={button}
+            onClick={() => {
+              setError("");
+              transcribe.findVoices(status.folder).catch((e) => setError(String(e)));
+            }}
+          >
+            Find voices
+          </button>
+        )}
         <div className="flex-1" />
         {status?.folder && (
           <>
@@ -708,9 +809,19 @@ export function Live() {
           </>
         )}
       </div>
+      {!busy && status?.voices === "parts" && (
+        <div className="border-b px-4 py-1.5 text-[12px]" style={{ color: "var(--muted)", borderColor: "var(--line)" }}>
+          Voices are unavailable while recording parts remain unjoined
+        </div>
+      )}
+      {!liveNow && !busy && status?.voices === "no_model" && (
+        <div className="border-b px-4 py-1.5 text-[12px]" style={{ color: "var(--muted)", borderColor: "var(--line)" }}>
+          Voices need Sortformer (speakers): download it in Settings › Speech
+        </div>
+      )}
       {problem && (
         <div
-          className="border-b px-4 py-1.5 text-[12px]"
+          className="whitespace-pre-line border-b px-4 py-1.5 text-[12px]"
           style={{ color: "var(--warn)", borderColor: "var(--line)" }}
         >
           {problem}
@@ -808,7 +919,7 @@ export function Live() {
                 className="grid grid-cols-2 border-b"
                 style={{ borderColor: "var(--line)" }}
               >
-                <Row line={l} />
+                <Row line={l} folder={status?.folder ?? ""} />
                 <div
                   className="border-l"
                   style={{ borderColor: "var(--line)" }}
@@ -820,7 +931,7 @@ export function Live() {
                 </div>
               </div>
             ) : (
-              <Row key={l.n} line={l} />
+              <Row key={l.n} line={l} folder={status?.folder ?? ""} />
             ),
           )}
         </div>

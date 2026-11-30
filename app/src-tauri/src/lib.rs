@@ -123,6 +123,8 @@ pub fn run() {
             live_window::live_set_translate,
             transcriptions::meeting_transcribe,
             transcriptions::meeting_transcribe_cancel,
+            transcriptions::meeting_find_voices,
+            transcriptions::meeting_set_voice_name,
             live_window::live_set_pinned,
             live_window::live_copy_all,
             live_window::live_export,
@@ -151,6 +153,10 @@ pub fn run() {
             let on_change = handle.clone();
             let on_line = handle.clone();
             let language = handle.clone();
+            let after_stop = app
+                .state::<transcriptions::Transcriptions>()
+                .inner()
+                .clone();
             let meetings = meeting::Meetings::new(
                 meeting::helper_path(),
                 meeting::meetings_root(),
@@ -166,7 +172,12 @@ pub fn run() {
                 std::sync::Arc::new(move |line| {
                     let _ = on_line.emit_to(windows::LIVE, "live:line", line);
                 }),
-            );
+            )
+            .with_finished(std::sync::Arc::new(move |dir| {
+                if let Err(e) = after_stop.find_voices(dir.to_owned()) {
+                    log::info!("meeting voices skipped in {}: {e}", dir.display());
+                }
+            }));
             meetings.set_mic(app.state::<AppState>().settings().microphone);
             meetings.set_max_piece_ms(app.state::<AppState>().settings().live_cut_s * 1000);
             app.manage(meetings);

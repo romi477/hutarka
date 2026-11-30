@@ -349,6 +349,7 @@ export type LiveLine = {
   end_ms: number;
   track: "me" | "them";
   speaker: string;
+  voice?: number;
   kind: string;
   text: string;
   /** The other side's voice picked up by the mic: hidden. */
@@ -359,6 +360,7 @@ export type TranscriptSource = "transcript" | "live";
 
 export interface JobStatus {
   folder: string;
+  kind: "transcribe" | "voices";
   state: "waiting" | "running" | "done" | "failed" | "cancelled";
   progress: { track: "me" | "them"; doneMs: number; totalMs: number } | null;
   error: string | null;
@@ -369,6 +371,9 @@ export const transcribe = {
     invoke<void>("meeting_transcribe", { folder, language }),
   cancel: (folder: string) =>
     invoke<void>("meeting_transcribe_cancel", { folder }),
+  findVoices: (folder: string) => invoke<void>("meeting_find_voices", { folder }),
+  setVoiceName: (folder: string, voice: number, name: string) =>
+    invoke<void>("meeting_set_voice_name", { folder, voice, name }),
   onStatus: (cb: (job: JobStatus) => void) =>
     listen<JobStatus>("meeting:transcribe", (e) => cb(e.payload)),
 };
@@ -379,6 +384,8 @@ export type LiveStatus = {
   sources: TranscriptSource[];
   durationMs: number | null;
   job: JobStatus | null;
+  voices: "found" | "none" | "no_model" | "parts" | "n/a";
+  voiceError: string | null;
   state: "recording" | "paused" | "ended";
   elapsedMs: number;
   /** The meeting folder's name; empty when there is none. */
@@ -453,6 +460,6 @@ export const live = {
     listen<LiveLine>("live:line", (e) => f(e.payload)),
   onStatus: (f: (status: LiveStatus) => void): Promise<UnlistenFn> =>
     listen<LiveStatus>("live:status", (e) => f(e.payload)),
-  onReload: (f: () => void): Promise<UnlistenFn> =>
-    listen("live:reload", () => f()),
+  onReload: (f: (folder: string | null) => void): Promise<UnlistenFn> =>
+    listen<string | null>("live:reload", (e) => f(e.payload)),
 };

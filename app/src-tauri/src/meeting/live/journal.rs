@@ -23,6 +23,8 @@ pub struct Line {
     pub track: Track,
     /// `Me` or `Them`.
     pub speaker: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<u8>,
     /// `speech`.
     pub kind: String,
     pub text: String,
@@ -52,6 +54,7 @@ pub fn line(n: u64, track: Track, start_ms: u64, end_ms: u64, text: &str) -> Lin
         end_ms,
         track,
         speaker: speaker(track).to_string(),
+        voice: None,
         kind: "speech".to_string(),
         text: text.to_string(),
         echo: false,

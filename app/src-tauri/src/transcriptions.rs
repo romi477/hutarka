@@ -1,16 +1,18 @@
 //! FIFO for finished meeting transcriptions. Closing the window leaves jobs running.
 use crate::{
     meeting::{
-        Meetings, live_model,
+        Meetings, folders, live_model,
+        protocol::Track,
         transcribe::{self, Progress},
+        voices,
     },
     meeting_history::folder_in,
     settings::MeetingLanguage,
 };
-use hutarka_speech::{LocalEngine, ModelId, catalog};
+use hutarka_speech::{LocalEngine, ModelId, SpeechError, VoiceSpan, catalog};
 use serde::Serialize;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -19,10 +21,29 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, State};
 
+pub const MISSING_SPEAKERS: &str =
+    "Voices need Sortformer (speakers): download it in Settings › Speech";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobKind {
+    Transcribe(ModelId),
+    Voices,
+}
+
+impl JobKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Transcribe(_) => "transcribe",
+            Self::Voices => "voices",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobStatus {
     pub folder: String,
+    pub kind: &'static str,
     pub state: &'static str,
     pub progress: Option<Progress>,
     pub error: Option<String>,
@@ -30,7 +51,7 @@ pub struct JobStatus {
 
 struct Job {
     dir: PathBuf,
-    model: ModelId,
+    kind: JobKind,
     cancel: AtomicBool,
 }
 impl Job {
@@ -42,6 +63,7 @@ impl Job {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
+            kind: self.kind.label(),
             state,
             progress: None,
             error: None,
@@ -53,9 +75,18 @@ impl Job {
 struct Queue {
     running: Option<(Arc<Job>, JobStatus)>,
     waiting: VecDeque<Arc<Job>>,
+    voice_errors: HashMap<PathBuf, String>,
 }
 
 impl Queue {
+    fn contains(&self, dir: &Path, kind: &str) -> bool {
+        self.running
+            .iter()
+            .map(|(job, _)| job)
+            .chain(&self.waiting)
+            .any(|job| job.dir == dir && job.kind.label() == kind)
+    }
+
     fn status(&self, dir: &Path) -> Option<JobStatus> {
         if let Some((job, status)) = &self.running
             && job.dir == dir
@@ -69,7 +100,7 @@ impl Queue {
     }
 }
 
-type Runner = dyn Fn(&Path, ModelId, &dyn Fn() -> bool, &dyn Fn(Progress)) -> Result<usize, String>
+type Runner = dyn Fn(&Path, &JobKind, &dyn Fn() -> bool, &dyn Fn(Progress)) -> Result<usize, String>
     + Send
     + Sync;
 type Emit = dyn Fn(JobStatus) + Send + Sync;
@@ -88,13 +119,21 @@ impl Transcriptions {
         let models = models_dir.clone();
         Self::with_runner(
             models_dir,
-            Arc::new(move |dir, model, cancelled, progress| {
-                let local = transcribe::Local {
-                    engine: LocalEngine::new(models.clone()),
-                    model,
-                    cancelled,
-                };
-                transcribe::run(dir, &local, cancelled, progress)
+            Arc::new(move |dir, kind, cancelled, progress| {
+                let engine = LocalEngine::new(models.clone());
+                match *kind {
+                    JobKind::Transcribe(model) => {
+                        let local = transcribe::Local {
+                            engine,
+                            model,
+                            cancelled,
+                        };
+                        transcribe::run(dir, &local, cancelled, progress)
+                    }
+                    JobKind::Voices => run_voices(dir, cancelled, progress, |pcm| {
+                        engine.diarize(pcm, cancelled)
+                    }),
+                }
             }),
             Arc::new(move |s| {
                 if let Err(e) = app.emit("meeting:transcribe", s) {
@@ -121,6 +160,53 @@ impl Transcriptions {
             .status(dir)
     }
 
+    pub fn is_transcribing(&self, dir: &Path) -> bool {
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(dir, "transcribe")
+    }
+
+    pub fn voices_status(&self, dir: &Path, recording: bool) -> &'static str {
+        if recording || !dir.join("them.m4a").is_file() {
+            "n/a"
+        } else if folders::has_parts(dir) {
+            "parts"
+        } else if dir.join(voices::FILE).is_file() {
+            "found"
+        } else if self.speakers_ready() {
+            "none"
+        } else {
+            "no_model"
+        }
+    }
+
+    pub fn voice_error(&self, dir: &Path) -> Option<String> {
+        self.queue.lock().ok()?.voice_errors.get(dir).cloned()
+    }
+
+    fn speakers_ready(&self) -> bool {
+        catalog::path_of(&self.models, catalog::SPEAKERS).is_file()
+    }
+
+    pub fn find_voices(&self, dir: PathBuf) -> Result<(), String> {
+        let _submission = self.submission.lock().map_err(|e| e.to_string())?;
+        self.enqueue_voices(dir)
+    }
+
+    fn enqueue_voices(&self, dir: PathBuf) -> Result<(), String> {
+        if !dir.join("them.m4a").is_file() {
+            return Ok(());
+        }
+        if folders::has_parts(&dir) {
+            return Err("Voices are unavailable while recording parts remain unjoined".into());
+        }
+        if !self.speakers_ready() {
+            return Err(MISSING_SPEAKERS.into());
+        }
+        self.enqueue(dir, JobKind::Voices)
+    }
+
     pub fn while_idle<T>(
         &self,
         dir: &Path,
@@ -133,14 +219,17 @@ impl Transcriptions {
         rename()
     }
 
-    fn enqueue(&self, dir: PathBuf, model: ModelId) -> Result<(), String> {
+    fn enqueue(&self, dir: PathBuf, kind: JobKind) -> Result<(), String> {
         let mut q = self.queue.lock().map_err(|e| e.to_string())?;
-        if q.status(&dir).is_some() {
+        if q.contains(&dir, kind.label()) {
             return Ok(());
+        }
+        if kind == JobKind::Voices {
+            q.voice_errors.remove(&dir);
         }
         let job = Arc::new(Job {
             dir,
-            model,
+            kind,
             cancel: AtomicBool::new(false),
         });
         if q.running.is_some() {
@@ -153,12 +242,14 @@ impl Transcriptions {
                 .name("meeting-transcribe".into())
                 .spawn(move || this.work(job))
             {
-                let failed = q.running.take().map(|(job, _)| JobStatus {
-                    error: Some(e.to_string()),
-                    ..job.status("failed")
-                });
-                if let Some(status) = failed {
-                    (self.emit)(status);
+                if let Some((job, _)) = q.running.take() {
+                    if kind == JobKind::Voices {
+                        q.voice_errors.insert(job.dir.clone(), e.to_string());
+                    }
+                    (self.emit)(JobStatus {
+                        error: Some(e.to_string()),
+                        ..job.status("failed")
+                    });
                 }
                 return Err(e.to_string());
             }
@@ -175,13 +266,10 @@ impl Transcriptions {
     fn work(&self, mut job: Arc<Job>) {
         loop {
             let cancelled = || job.cancel.load(Ordering::Acquire);
-            log::info!(
-                "transcribing {} with {}",
-                job.dir.display(),
-                catalog::entry(job.model).name
-            );
+            let label = job.kind.label();
+            log::info!("meeting {label} started in {}", job.dir.display());
             let started = std::time::Instant::now();
-            let result = (self.runner)(&job.dir, job.model, &cancelled, &|progress| {
+            let result = (self.runner)(&job.dir, &job.kind, &cancelled, &|progress| {
                 let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some((_, status)) = &mut queue.running {
                     status.progress = Some(progress);
@@ -190,8 +278,8 @@ impl Transcriptions {
             });
             let took = started.elapsed().as_secs_f64();
             match &result {
-                Ok(rows) => log::info!("transcribed {rows} lines in {took:.1} s"),
-                Err(e) => log::warn!("transcription ended after {took:.1} s: {e}"),
+                Ok(rows) => log::info!("meeting {label} wrote {rows} rows in {took:.1} s"),
+                Err(e) => log::warn!("meeting {label} ended after {took:.1} s: {e}"),
             }
             let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.running = None;
@@ -203,6 +291,11 @@ impl Transcriptions {
                     ..job.status("failed")
                 },
             };
+            if job.kind == JobKind::Voices
+                && let Some(error) = &status.error
+            {
+                queue.voice_errors.insert(job.dir.clone(), error.clone());
+            }
             (self.emit)(status);
             let Some(next) = queue.waiting.pop_front() else {
                 return;
@@ -218,12 +311,77 @@ impl Transcriptions {
             && job.dir == dir
         {
             job.cancel.store(true, Ordering::Release);
-        } else if let Some(i) = queue.waiting.iter().position(|j| j.dir == dir)
-            && let Some(job) = queue.waiting.remove(i)
-        {
-            (self.emit)(job.status("cancelled"));
         }
+        queue.waiting.retain(|job| {
+            if job.dir == dir {
+                (self.emit)(job.status("cancelled"));
+                false
+            } else {
+                true
+            }
+        });
     }
+}
+
+fn run_voices(
+    dir: &Path,
+    cancelled: &dyn Fn() -> bool,
+    progress: &dyn Fn(Progress),
+    diarize: impl FnOnce(Vec<f32>) -> Result<Vec<VoiceSpan>, SpeechError>,
+) -> Result<usize, String> {
+    if cancelled() {
+        return Err("cancelled".into());
+    }
+    let pcm = hutarka_speech::decode(&dir.join("them.m4a")).map_err(|e| e.to_string())?;
+    let total_ms = pcm.len() as u64 / 16;
+    let report = |done_ms| {
+        progress(Progress {
+            track: Track::Them,
+            done_ms,
+            total_ms,
+        })
+    };
+    report(0);
+    let spans = diarize(pcm).map_err(|e| match e {
+        SpeechError::Cancelled => "cancelled".into(),
+        other => other.to_string(),
+    })?;
+    if cancelled() {
+        return Err("cancelled".into());
+    }
+    voices::write(dir, &spans).map_err(|e| format!("Cannot save voices: {e}"))?;
+    report(total_ms);
+    Ok(spans.len())
+}
+
+#[tauri::command]
+pub fn meeting_find_voices(
+    folder: String,
+    jobs: State<'_, Transcriptions>,
+    meetings: State<'_, Meetings>,
+) -> Result<(), String> {
+    let _submission = jobs.submission.lock().map_err(|e| e.to_string())?;
+    let dir = folder_in(meetings.root(), &folder)?;
+    if meetings.status().dir.as_deref() == Some(&dir) {
+        return Err("Stop the recording first".into());
+    }
+    jobs.enqueue_voices(dir)
+}
+
+#[tauri::command]
+pub fn meeting_set_voice_name(
+    app: AppHandle,
+    folder: String,
+    voice: u8,
+    name: String,
+    jobs: State<'_, Transcriptions>,
+    meetings: State<'_, Meetings>,
+) -> Result<(), String> {
+    let _submission = jobs.submission.lock().map_err(|e| e.to_string())?;
+    let dir = folder_in(meetings.root(), &folder)?;
+    meetings.set_voice_name(&dir, voice, &name)?;
+    app.emit_to(crate::windows::LIVE, "live:reload", folder)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -246,8 +404,17 @@ pub fn meeting_transcribe(
             catalog::entry(model).name
         ));
     }
+    let kind = JobKind::Transcribe(model);
+    if jobs
+        .queue
+        .lock()
+        .map_err(|e| e.to_string())?
+        .contains(&dir, kind.label())
+    {
+        return Ok(());
+    }
     translations.forget(&dir, transcribe::FILE);
-    jobs.enqueue(dir, model)
+    jobs.enqueue(dir, kind)
 }
 
 #[tauri::command]
@@ -284,6 +451,100 @@ mod tests {
     }
 
     #[test]
+    fn voices_state_of_a_meeting() {
+        let model_dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (mut jobs, _) = setup(Arc::new(|_, _, _, _| panic!("unexpected job")));
+        jobs.models = model_dir.path().into();
+        assert_eq!(jobs.voices_status(dir.path(), false), "n/a");
+        std::fs::write(dir.path().join("them.m4a"), []).unwrap();
+        assert_eq!(jobs.voices_status(dir.path(), true), "n/a");
+        assert_eq!(jobs.voices_status(dir.path(), false), "no_model");
+        std::fs::write(catalog::path_of(model_dir.path(), catalog::SPEAKERS), []).unwrap();
+        assert_eq!(jobs.voices_status(dir.path(), false), "none");
+        voices::write(dir.path(), &[]).unwrap();
+        assert_eq!(jobs.voices_status(dir.path(), false), "found");
+    }
+
+    #[test]
+    fn unjoined_audio_cannot_be_labelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (jobs, events) = setup(Arc::new(|_, _, _, _| panic!("unexpected job")));
+        std::fs::write(dir.path().join("them.m4a"), []).unwrap();
+        std::fs::write(dir.path().join("them.1.m4a"), []).unwrap();
+        assert_eq!(jobs.voices_status(dir.path(), false), "parts");
+        assert!(
+            jobs.find_voices(dir.path().into())
+                .unwrap_err()
+                .contains("unjoined")
+        );
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn empty_spans_still_write_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // A short, silent mono PCM WAV. Symphonia probes its format from the header.
+        let samples = [0u8; 320];
+        let len = samples.len() as u32;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + len).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(16_000u32.to_le_bytes());
+        wav.extend(32_000u32.to_le_bytes());
+        wav.extend([2, 0, 16, 0]);
+        wav.extend(b"data");
+        wav.extend(len.to_le_bytes());
+        wav.extend(samples);
+        std::fs::write(dir.path().join("them.m4a"), wav).unwrap();
+        assert_eq!(
+            run_voices(dir.path(), &|| false, &|_| {}, |_| Ok(vec![])),
+            Ok(0)
+        );
+        assert_eq!(voices::read(dir.path()).unwrap(), Some(vec![]));
+    }
+
+    #[test]
+    fn voices_and_transcribe_of_one_meeting_both_run() {
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        let (jobs, events) = setup(Arc::new(move |_, kind, _, _| {
+            if *kind == JobKind::Voices {
+                wait.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+            }
+            Ok(0)
+        }));
+        let dir = Path::new("A");
+        jobs.enqueue(dir.into(), JobKind::Voices).unwrap();
+        jobs.enqueue(dir.into(), JobKind::Voices).unwrap();
+        jobs.enqueue(dir.into(), JobKind::Transcribe(MODEL))
+            .unwrap();
+        event(&events, "A", "running");
+        event(&events, "A", "waiting");
+        assert_eq!(jobs.status(dir).unwrap().kind, "voices");
+        assert!(jobs.while_idle(dir, || Ok(())).is_err());
+        release.send(()).unwrap();
+        event(&events, "A", "done");
+        assert_eq!(events.recv_timeout(TIMEOUT).unwrap().kind, "transcribe");
+        event(&events, "A", "done");
+    }
+
+    #[test]
+    fn find_voices_without_them_audio_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (jobs, events) = setup(Arc::new(|_, _, _, _| panic!("unexpected job")));
+        jobs.find_voices(dir.path().into()).unwrap();
+        assert!(events.try_recv().is_err());
+        std::fs::write(dir.path().join("them.m4a"), []).unwrap();
+        assert_eq!(
+            jobs.find_voices(dir.path().into()).unwrap_err(),
+            MISSING_SPEAKERS
+        );
+    }
+
+    #[test]
     fn jobs_run_in_order_and_waiting_job_can_be_cancelled() {
         let (tx, rx) = mpsc::channel();
         let rx = Mutex::new(rx);
@@ -295,7 +556,8 @@ mod tests {
             Ok(0)
         }));
         for name in ["A", "B", "C"] {
-            jobs.enqueue(name.into(), MODEL).unwrap();
+            jobs.enqueue(name.into(), JobKind::Transcribe(MODEL))
+                .unwrap();
         }
         event(&events, "A", "running");
         event(&events, "B", "waiting");
@@ -325,7 +587,8 @@ mod tests {
             assert!(cancelled());
             Err("cancelled".into())
         }));
-        jobs.enqueue("A".into(), MODEL).unwrap();
+        jobs.enqueue("A".into(), JobKind::Transcribe(MODEL))
+            .unwrap();
         event(&events, "A", "running");
         jobs.cancel(Path::new("A"));
         tx.send(()).unwrap();

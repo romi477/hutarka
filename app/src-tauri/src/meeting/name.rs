@@ -1,33 +1,70 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
 
 pub const FILE: &str = "meeting.json";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Metadata {
+    #[serde(default)]
     name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    voices: BTreeMap<u8, String>,
+}
+
+fn metadata(dir: &Path) -> Metadata {
+    fs::read(dir.join(FILE))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default()
 }
 
 pub fn read(dir: &Path) -> Option<String> {
-    let data = fs::read(dir.join(FILE)).ok()?;
-    let meta: Metadata = serde_json::from_slice(&data).ok()?;
-    Some(meta.name).filter(|s| !s.trim().is_empty())
+    let name = metadata(dir).name;
+    Some(name).filter(|s| !s.trim().is_empty())
+}
+
+pub fn voice_names(dir: &Path) -> BTreeMap<u8, String> {
+    metadata(dir).voices
 }
 
 pub fn write(dir: &Path, name: &str) -> io::Result<()> {
+    let mut meta = metadata(dir);
+    meta.name = name.trim().to_owned();
+    save(dir, &meta)
+}
+
+pub fn set_voice_name(dir: &Path, voice: u8, name: &str) -> io::Result<()> {
+    if !(1..=4).contains(&voice) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Unknown voice"));
+    }
+    let mut meta = metadata(dir);
     let name = name.trim();
     if name.is_empty() {
+        meta.voices.remove(&voice);
+    } else {
+        meta.voices.insert(voice, name.to_owned());
+    }
+    save(dir, &meta)
+}
+
+fn save(dir: &Path, meta: &Metadata) -> io::Result<()> {
+    if meta.name.is_empty() && meta.voices.is_empty() {
         return match fs::remove_file(dir.join(FILE)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
         };
     }
     let tmp = dir.join("meeting.json.tmp");
-    fs::write(&tmp, serde_json::to_vec(&Metadata { name: name.into() })?)?;
-    fs::rename(tmp, dir.join(FILE))
+    let result =
+        fs::write(&tmp, serde_json::to_vec(meta)?).and_then(|()| fs::rename(&tmp, dir.join(FILE)));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 pub fn suffix(name: &str) -> String {
@@ -102,6 +139,23 @@ pub fn label(dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn meeting_name_and_voice_names_share_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        fs::write(dir.join(FILE), br#"{"name":"Sync"}"#).unwrap();
+        assert_eq!(read(dir).as_deref(), Some("Sync"));
+        assert!(voice_names(dir).is_empty());
+        set_voice_name(dir, 2, " Аня ").unwrap();
+        assert_eq!(read(dir).as_deref(), Some("Sync"));
+        write(dir, "Review").unwrap();
+        assert_eq!(voice_names(dir).get(&2).map(String::as_str), Some("Аня"));
+        write(dir, "").unwrap();
+        assert!(dir.join(FILE).is_file());
+        set_voice_name(dir, 2, "").unwrap();
+        assert!(!dir.join(FILE).exists());
+    }
+
     #[test]
     fn folder_suffix_removes_controls_and_trims_edges() {
         assert_eq!(suffix(" .Ales. "), "Ales");

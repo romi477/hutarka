@@ -97,8 +97,7 @@ pub fn meeting_list(app: AppHandle) -> Vec<MeetingRow> {
             let mut item = row(dir, now);
             item.transcribing = app
                 .state::<crate::transcriptions::Transcriptions>()
-                .status(dir)
-                .is_some();
+                .is_transcribing(dir);
             item
         })
         .collect()

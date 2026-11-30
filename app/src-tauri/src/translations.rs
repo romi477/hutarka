@@ -12,7 +12,6 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::lookup::AppState;
-use crate::meeting::live::journal;
 use crate::meeting::translation;
 use crate::settings::PromptSpec;
 use crate::translator::{Lang, render};
@@ -157,7 +156,7 @@ async fn translate_one(
     client: Option<Client>,
 ) -> Result<String, String> {
     let client = client.ok_or(NO_KEY)?;
-    let lines = journal::read_file(&job.dir, job.source_file)
+    let lines = crate::meeting::voices::read_lines(&job.dir, job.source_file)
         .map_err(|e| format!("Cannot read the transcript: {e}"))?;
     let text = translation::user_text(&lines, job.n).ok_or("Line not found")?;
     let line = lines
@@ -298,6 +297,7 @@ fn work(app: &AppHandle, queue: &(Mutex<Queue>, Condvar), emit: &Emit) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meeting::live::journal;
     use crate::meeting::protocol::Track;
     use hutarka_llm::Effort;
     use std::io::Write;
