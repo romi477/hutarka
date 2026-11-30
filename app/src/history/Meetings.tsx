@@ -97,7 +97,7 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
         )}
         {hasText && (
           <ActionButton
-            label="Export…"
+            label="Export"
             done="Saved"
             run={() => meetings.exportMd(m.folder)}
             onError={onError}

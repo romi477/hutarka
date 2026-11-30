@@ -165,7 +165,7 @@ export function TranslatorPane({
                   className="mt-1.5 h-[26px] rounded-md border px-1.5 text-[12px]"
                   style={{ background: "var(--field)", borderColor: "var(--border)" }}
                 >
-                  <option value="">Add language…</option>
+                  <option value="">Add language</option>
                   {unused.map((l) => (
                     <option key={l} value={l}>
                       {LANG_NAMES[l]}

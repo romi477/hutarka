@@ -79,7 +79,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(
         app,
         "history",
-        "History…",
+        "History",
         true,
         None::<&str>,
     )?)?;
@@ -96,7 +96,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(
         app,
         "settings",
-        "Settings…",
+        "Settings",
         true,
         Some("CmdOrCtrl+,"),
     )?)?;

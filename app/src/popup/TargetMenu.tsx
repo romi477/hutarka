@@ -7,7 +7,7 @@ interface Props {
   onEditPrompts: () => void;
 }
 
-/** The target button's menu: the cards from Settings (⌘1–⌘9) and "Edit prompts…". */
+/** The target button's menu: the cards from Settings (⌘1–⌘9) and "Edit prompts". */
 export function TargetMenu({ current, targets, onPick, onEditPrompts }: Props) {
   return (
     <div
@@ -41,7 +41,7 @@ export function TargetMenu({ current, targets, onPick, onEditPrompts }: Props) {
         className="flex h-6 items-center gap-2 rounded px-2 text-left text-[13px] hover:bg-[var(--accent-soft)]"
       >
         <span className="w-3" />
-        <span className="flex-1">Edit prompts…</span>
+        <span className="flex-1">Edit prompts</span>
       </button>
     </div>
   );

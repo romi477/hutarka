@@ -999,7 +999,7 @@ export function Live() {
           className={button}
           title="Save the transcript as a Markdown file"
         >
-          {exported ? "Saved" : "Export…"}
+          {exported ? "Saved" : "Export"}
         </button>
       </div>
       {liveNow && (
