@@ -114,7 +114,7 @@ Nothing joins or announces itself in the call. Recording is always started and s
 
 In the menu bar menu, at the top:
 
-- **Record meeting** › **Audio only** records the two audio files; nothing is recognized during the call. **Record meeting** › **Live transcript** records the same files and also writes what is said to `live.jsonl` as it is said, and opens the [meeting window](#meeting-window). While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment; with a live transcript, until its last lines are written). Use **Show meeting** in either mode to name the recording or see its controls. A named recording shows its name before the timer. The menu marks start and resume with ▶︎, pause with ⏸︎ and stop with ■.
+- **Record meeting** › **Audio only** records the two audio files; nothing is recognized during the call. **Record meeting** › **Live transcript** records the same files and also writes what is said to `live.jsonl` as it is said, and opens the [meeting window](#meeting-window). While recording the menu shows `Recording · 12:34`, **Pause** (then `Paused · 12:34` and **Resume**) and **Stop recording**. After Stop the menu shows `Finishing the recording…` until the files are complete (usually a moment; with a live transcript, until its last lines are written). Use **Show meeting** in either mode to name the recording or see its controls. A named recording shows its name before the timer. The menu marks start and resume with ▶︎, pause with ⏸︎ and stop with ■. The same two recordings start with hotkeys, **⌃⌘A** (audio only) and **⌃⌘L** (live transcript), changeable in Settings › General; while a meeting records they start nothing new (⌃⌘L still brings up the meeting window).
 - The menu bar icon is steady cyan while recording, dim cyan while paused. A dictation during a meeting works as usual (its pulse shows over the cyan); its words are in `me.m4a` too.
 - `me.m4a` is recorded from the microphone chosen in **Microphone** (see [Microphone](#microphone)); choosing another during a recording switches at once.
 - **Recent meetings**: the last five meetings. Select one to open its meeting window. The meetings folder itself opens from Settings › Audio capture.
@@ -201,7 +201,7 @@ One choice for dictation and meetings: menu bar › **Microphone: <name>**, or S
 
 Menu bar › Settings (⌘,).
 
-- **General**: the hotkey (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`), the [Microphone](#microphone) for dictation and meetings, and the Anthropic API key.
+- **General**: the **Hotkeys**, each a key combination (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) saved with its own Save: **Translate** (`Ctrl+Alt+T`), **Record audio only** (`Ctrl+Cmd+A`) and **Record live transcript** (`Ctrl+Cmd+L`). Keys already used by another of the three are refused; one another app holds shows as not active. Then the [Microphone](#microphone) for dictation and meetings, and the Anthropic API key.
 - **Translation** (also the popup's language menu › Edit prompts): the languages you translate into and every prompt the translator sends.
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
@@ -245,7 +245,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 
 ## Known limits
 
-- The translator hotkey is a key combination; double-tap triggers are for dictation only.
+- The translator and recording hotkeys are key combinations; double-tap triggers are for dictation only.
 - Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo or Parakeet Ultra can be downloaded and chosen per mode for other languages.
 - Only Anthropic models.
 - Meeting transcripts are the local recognizer's own words: no speaker names beyond Me and Them, no correction.

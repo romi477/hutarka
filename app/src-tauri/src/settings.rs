@@ -48,7 +48,12 @@ pub struct Prompts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub api_key: String,
+    /// The translator's hotkey.
     pub hotkey: String,
+    /// Starts an audio-only meeting recording.
+    pub record_audio_hotkey: String,
+    /// Starts a meeting recording with a live transcript.
+    pub record_live_hotkey: String,
     pub explain: bool,
     /// Ordered as in Settings and in the popup menu. Never empty, no language
     /// twice, exactly one default (see `normalize`).
@@ -118,6 +123,8 @@ impl Default for Settings {
 struct DefaultFile {
     api_key: String,
     hotkey: String,
+    record_audio_hotkey: String,
+    record_live_hotkey: String,
     explain: bool,
     translate_template: PromptSpec,
     /// Earlier shipped templates: a stored card still carrying one of them
@@ -176,6 +183,8 @@ fn shipped() -> &'static Shipped {
             settings: Settings {
                 api_key: f.api_key,
                 hotkey: f.hotkey,
+                record_audio_hotkey: f.record_audio_hotkey,
+                record_live_hotkey: f.record_live_hotkey,
                 explain: f.explain,
                 targets,
                 prompts: f.prompts,
@@ -403,6 +412,10 @@ pub struct SettingsView {
     /// The hotkey is registered (false when another app had it at startup).
     /// Filled in by the command, which can ask the shortcut plugin.
     pub hotkey_active: bool,
+    pub record_audio_hotkey: String,
+    pub record_audio_hotkey_active: bool,
+    pub record_live_hotkey: String,
+    pub record_live_hotkey_active: bool,
     pub explain: bool,
     pub targets: Vec<Target>,
     pub prompts: Prompts,
@@ -432,6 +445,10 @@ impl From<&Settings> for SettingsView {
             api_key_end: key_end(&s.api_key),
             hotkey: s.hotkey.clone(),
             hotkey_active: true,
+            record_audio_hotkey: s.record_audio_hotkey.clone(),
+            record_audio_hotkey_active: true,
+            record_live_hotkey: s.record_live_hotkey.clone(),
+            record_live_hotkey_active: true,
             explain: s.explain,
             targets: s.targets.clone(),
             prompts: s.prompts.clone(),
@@ -545,6 +562,18 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
     }
     take(obj.get("api_key"), "api_key", &mut s.api_key, &mut bad);
     take(obj.get("hotkey"), "hotkey", &mut s.hotkey, &mut bad);
+    take(
+        obj.get("record_audio_hotkey"),
+        "record_audio_hotkey",
+        &mut s.record_audio_hotkey,
+        &mut bad,
+    );
+    take(
+        obj.get("record_live_hotkey"),
+        "record_live_hotkey",
+        &mut s.record_live_hotkey,
+        &mut bad,
+    );
     take(obj.get("explain"), "explain", &mut s.explain, &mut bad);
     // `meeting_mic` was the meetings-only choice of 0.2.0 builds.
     take(
@@ -860,6 +889,8 @@ mod tests {
         );
         assert_eq!(s.default_target(), Lang::En);
         assert_eq!(s.hotkey, "Ctrl+Alt+T");
+        assert_eq!(s.record_audio_hotkey, "Ctrl+Cmd+A");
+        assert_eq!(s.record_live_hotkey, "Ctrl+Cmd+L");
         assert!(!s.explain);
         assert!(s.api_key.is_empty());
         for t in &s.targets {
@@ -1021,6 +1052,9 @@ mod tests {
         assert!(bad.is_empty(), "{bad:?}");
         assert_eq!(s.api_key, "sk-kept");
         assert_eq!(s.hotkey, "Ctrl+Cmd+T");
+        // A file from before the meeting hotkeys gets them.
+        assert_eq!(s.record_audio_hotkey, "Ctrl+Cmd+A");
+        assert_eq!(s.record_live_hotkey, "Ctrl+Cmd+L");
         assert!(s.explain);
         assert_eq!(s.prompts.word.system, "my word prompt {from}");
         assert_eq!(s.targets, defaults().targets);

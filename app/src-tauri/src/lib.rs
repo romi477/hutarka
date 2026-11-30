@@ -4,6 +4,7 @@ mod activation;
 mod clipboard_lock;
 mod commands;
 mod dictation;
+mod hotkeys;
 mod journal;
 mod keys;
 mod live_window;
@@ -29,21 +30,8 @@ mod windows;
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{ActivationPolicy, AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::lookup::AppState;
-
-/// Makes `hotkey` start a lookup. Fires on release, so the hotkey's own keys
-/// are up before Hutarka sends ⌘C to the source app.
-pub fn register_hotkey(app: &AppHandle, hotkey: &str) -> Result<(), String> {
-    app.global_shortcut()
-        .on_shortcut(hotkey, |app, _shortcut, event| {
-            if event.state == ShortcutState::Released {
-                lookup::trigger(app);
-            }
-        })
-        .map_err(|e| e.to_string())
-}
 
 pub fn run() {
     let result = tauri::Builder::default()
@@ -97,7 +85,7 @@ pub fn run() {
             commands::add_target,
             commands::remove_target,
             commands::set_default_target,
-            commands::set_hotkey,
+            hotkeys::set_hotkey,
             commands::save_mode,
             commands::list_models,
             commands::download_model,
@@ -146,7 +134,6 @@ pub fn run() {
             let handle = app.handle();
             install_menu(handle)?;
             let settings = settings::load(handle);
-            let hotkey = settings.hotkey.clone();
             app.manage(AppState::new(settings));
             let models_dir = app.path().app_data_dir()?.join("models");
             app.manage(dictation::coordinator::Dictation::new(models_dir.clone()));
@@ -197,9 +184,7 @@ pub fn run() {
             tray::start_clock(handle);
             let rejoin = handle.clone();
             std::thread::spawn(move || rejoin.state::<meeting::Meetings>().rejoin_interrupted());
-            if let Err(e) = register_hotkey(handle, &hotkey) {
-                log::error!("cannot register hotkey {hotkey}: {e}");
-            }
+            hotkeys::register_all(handle, &app.state::<AppState>().settings());
             dictation::start(handle, &app.state::<AppState>().settings().modes);
             Ok(())
         })

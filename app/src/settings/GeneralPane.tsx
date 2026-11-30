@@ -1,23 +1,35 @@
 import { useEffect, useState } from "react";
-import { settings, type SettingsView } from "@/lib/api";
+import { settings, type HotkeyId, type SettingsView } from "@/lib/api";
 import { ApiKeySection } from "./ApiKeySection";
 import { MicrophoneSection } from "./MicrophoneSection";
 
-export function GeneralPane({ view, onChange }: { view: SettingsView; onChange: () => void }) {
-  const [hotkey, setHotkey] = useState(view.hotkey);
+function HotkeyField({
+  id,
+  label,
+  saved,
+  active,
+  onChange,
+}: {
+  id: HotkeyId;
+  label: string;
+  saved: string;
+  active: boolean;
+  onChange: () => void;
+}) {
+  const [hotkey, setHotkey] = useState(saved);
   const [error, setError] = useState("");
 
-  useEffect(() => setHotkey(view.hotkey), [view.hotkey]);
+  useEffect(() => setHotkey(saved), [saved]);
 
   // Like the API key's Save: only when there is something to save. The same
   // hotkey can be saved again while it is not active, to register it.
-  const canSave = hotkey.trim() !== "" && (hotkey.trim() !== view.hotkey || !view.hotkey_active);
+  const canSave = hotkey.trim() !== "" && (hotkey.trim() !== saved || !active);
 
-  const saveHotkey = async () => {
+  const save = async () => {
     if (!canSave) return;
     setError("");
     try {
-      await settings.setHotkey(hotkey);
+      await settings.setHotkey(id, hotkey);
       onChange();
     } catch (e) {
       setError(String(e));
@@ -25,45 +37,75 @@ export function GeneralPane({ view, onChange }: { view: SettingsView; onChange: 
   };
 
   return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <label htmlFor={`hotkey-${id}`} className="w-44 shrink-0">
+          {label}
+        </label>
+        <input
+          id={`hotkey-${id}`}
+          value={hotkey}
+          onChange={(e) => {
+            setError("");
+            setHotkey(e.target.value);
+          }}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+          className="field h-7 w-44 rounded-md px-2"
+          style={{ userSelect: "text" }}
+        />
+        <button
+          type="button"
+          onClick={save}
+          disabled={!canSave}
+          className="btn-primary h-7 rounded-md px-3 text-[12px]"
+        >
+          Save
+        </button>
+      </div>
+      {error ? (
+        <span style={{ color: "var(--warn)" }}>{error}</span>
+      ) : (
+        !active && (
+          <span style={{ color: "var(--warn)" }}>
+            {saved} is not active: another app may be using it. Free it and press Save, or choose
+            another.
+          </span>
+        )
+      )}
+    </div>
+  );
+}
+
+export function GeneralPane({ view, onChange }: { view: SettingsView; onChange: () => void }) {
+  return (
     <>
       <h1 className="m-0 text-xl font-semibold">General</h1>
-      <section className="flex flex-col gap-1.5">
-        <label htmlFor="hotkey" className="font-medium">
-          Translator hotkey
-        </label>
-        <div className="flex items-center gap-2">
-          <input
-            id="hotkey"
-            value={hotkey}
-            onChange={(e) => {
-              setError("");
-              setHotkey(e.target.value);
-            }}
-            onKeyDown={(e) => e.key === "Enter" && saveHotkey()}
-            className="field h-7 w-56 rounded-md px-2"
-            style={{ userSelect: "text" }}
-          />
-          <button
-            type="button"
-            onClick={saveHotkey}
-            disabled={!canSave}
-            className="btn-primary h-7 rounded-md px-3 text-[12px]"
-          >
-            Save
-          </button>
-        </div>
-        {error ? (
-          <span style={{ color: "var(--warn)" }}>{error}</span>
-        ) : (
-          !view.hotkey_active && (
-            <span style={{ color: "var(--warn)" }}>
-              {view.hotkey} is not active: another app may be using it. Free it and press Save, or
-              choose another.
-            </span>
-          )
-        )}
+      <section className="flex flex-col gap-2">
+        <div className="font-medium">Hotkeys</div>
+        <HotkeyField
+          id="translate"
+          label="Translate"
+          saved={view.hotkey}
+          active={view.hotkey_active}
+          onChange={onChange}
+        />
+        <HotkeyField
+          id="record_audio"
+          label="Record audio only"
+          saved={view.record_audio_hotkey}
+          active={view.record_audio_hotkey_active}
+          onChange={onChange}
+        />
+        <HotkeyField
+          id="record_live"
+          label="Record live transcript"
+          saved={view.record_live_hotkey}
+          active={view.record_live_hotkey_active}
+          onChange={onChange}
+        />
         <span className="text-[12px]" style={{ color: "var(--muted)" }}>
-          A key combination such as Ctrl+Alt+T, Cmd+Shift+D or Alt+Space.
+          A key combination such as Ctrl+Alt+T, Cmd+Shift+D or Alt+Space. While a meeting records, a
+          recording hotkey starts nothing new.
         </span>
       </section>
       <MicrophoneSection />

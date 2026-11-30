@@ -84,6 +84,9 @@ export interface Target {
   prompt: PromptSpec;
 }
 
+/** Global hotkeys in Settings › General. */
+export type HotkeyId = "translate" | "record_audio" | "record_live";
+
 export interface SettingsView {
   has_api_key: boolean;
   /** Last six characters of the saved key. */
@@ -91,6 +94,10 @@ export interface SettingsView {
   hotkey: string;
   /** False when the hotkey could not be registered (taken by another app). */
   hotkey_active: boolean;
+  record_audio_hotkey: string;
+  record_audio_hotkey_active: boolean;
+  record_live_hotkey: string;
+  record_live_hotkey_active: boolean;
   explain: boolean;
   targets: Target[];
   prompts: {
@@ -250,7 +257,8 @@ export const settings = {
   addTarget: (lang: Lang) => invoke("add_target", { lang }),
   removeTarget: (lang: Lang) => invoke("remove_target", { lang }),
   setDefaultTarget: (lang: Lang) => invoke("set_default_target", { lang }),
-  setHotkey: (hotkey: string) => invoke("set_hotkey", { hotkey }),
+  setHotkey: (id: HotkeyId, hotkey: string) =>
+    invoke("set_hotkey", { id, hotkey }),
   setMeetingLanguage: (language: MeetingLanguage) =>
     invoke("set_meeting_language", { language }),
   setLiveCut: (seconds: number) => invoke("set_live_cut", { seconds }),

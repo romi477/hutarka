@@ -1,11 +1,9 @@
 //! Commands of the Settings window.
 
-use std::str::FromStr;
-
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::dictation::mode::{Mode, SpeechModelId};
+use crate::hotkeys::{self, HotkeyId};
 use crate::lookup::{AppState, save_settings};
 use crate::models::{self, ModelInfo};
 use crate::settings::{PromptId, PromptSpec, SettingsView, default_prompt};
@@ -14,7 +12,10 @@ use crate::translator::Lang;
 #[tauri::command]
 pub fn get_settings(app: AppHandle) -> SettingsView {
     let mut view = SettingsView::from(&app.state::<AppState>().settings());
-    view.hotkey_active = app.global_shortcut().is_registered(view.hotkey.as_str());
+    let s = app.state::<AppState>().settings();
+    view.hotkey_active = hotkeys::active(&app, &s, HotkeyId::Translate);
+    view.record_audio_hotkey_active = hotkeys::active(&app, &s, HotkeyId::RecordAudio);
+    view.record_live_hotkey_active = hotkeys::active(&app, &s, HotkeyId::RecordLive);
     view
 }
 
@@ -89,45 +90,6 @@ fn rewatch(app: &AppHandle) {
     crate::tray::refresh(app);
     let modes = app.state::<AppState>().settings().modes;
     crate::dictation::keys_tap::set_watched(crate::dictation::watched_keys(&modes));
-}
-
-/// Switches the translator hotkey. On a bad or taken shortcut, or a failed
-/// save, the old one stays registered and the error comes back. Saving the
-/// same hotkey registers it again when it is not registered (it was taken
-/// when Hutarka started).
-#[tauri::command]
-pub fn set_hotkey(app: AppHandle, hotkey: String) -> Result<(), String> {
-    let hotkey = hotkey.trim().to_string();
-    Shortcut::from_str(&hotkey).map_err(|e| format!("Not a valid shortcut: {e}"))?;
-    let old = app.state::<AppState>().settings().hotkey;
-    let shortcuts = app.global_shortcut();
-    if old == hotkey {
-        if shortcuts.is_registered(hotkey.as_str()) {
-            return Ok(());
-        }
-        return crate::register_hotkey(&app, &hotkey)
-            .map_err(|e| format!("Cannot use {hotkey}: {e}"));
-    }
-    let restore_old = || {
-        if let Err(back) = crate::register_hotkey(&app, &old) {
-            log::error!("cannot restore hotkey {old}: {back}");
-        }
-    };
-    let _ = shortcuts.unregister(old.as_str());
-    if let Err(e) = crate::register_hotkey(&app, &hotkey) {
-        restore_old();
-        return Err(format!("Cannot use {hotkey}: {e}"));
-    }
-    let new = hotkey.clone();
-    if let Err(e) = save_settings(&app, |s| {
-        s.hotkey = new;
-        Ok(())
-    }) {
-        let _ = shortcuts.unregister(hotkey.as_str());
-        restore_old();
-        return Err(e);
-    }
-    Ok(())
 }
 
 fn models_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
