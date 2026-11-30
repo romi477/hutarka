@@ -33,7 +33,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-use transcribe_cpp::{Backend, RunOptions, StreamOptions, StreamText, StreamUpdate, Transcript};
+use transcribe_cpp::{
+    Backend, RunOptions, SortformerPreset, SpeakerSegment, StreamOptions, StreamText, StreamUpdate,
+    Transcript,
+};
 
 /// Spawn, backend init and device listing. Listing first opens the GPU,
 /// which on macOS compiles ggml's Metal library when the system shader cache
@@ -180,11 +183,11 @@ type OnProgress = Box<dyn FnMut(StreamProgress) + Send>;
 enum Command {
     Load(LoadSpec, Reply<Result<LoadedInfo, EngineError>>),
     Unload(Reply<()>),
-    Transcribe {
+    Run {
         pcm: Vec<f32>,
-        run: RunOptions,
+        request: Request,
         epoch: u64,
-        reply: Reply<Result<Transcript, EngineError>>,
+        reply: Reply<Result<Response, EngineError>>,
     },
     StreamBegin {
         active: ActiveStream,
@@ -422,14 +425,57 @@ impl EngineSupervisor {
         pcm: Vec<f32>,
         run: RunOptions,
     ) -> Result<Transcript, EngineError> {
-        let epoch = mark.0;
-        self.ask(|reply| Command::Transcribe {
-            pcm,
-            run,
-            epoch,
-            reply,
-        })
-        .unwrap_or_else(|| Err(engine_stopped()))
+        match self.run_since(mark, pcm, Request::Run { options: run }, &|| false)? {
+            Response::Transcript(transcript) => Ok(transcript),
+            other => Err(unexpected(&other).into()),
+        }
+    }
+
+    pub fn diarize_since(
+        &self,
+        mark: CancelMark,
+        pcm: Vec<f32>,
+        preset: SortformerPreset,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<SpeakerSegment>, EngineError> {
+        match self.run_since(mark, pcm, Request::Diarize { preset }, cancelled)? {
+            Response::Voices(spans) => Ok(spans),
+            other => Err(unexpected(&other).into()),
+        }
+    }
+
+    fn run_since(
+        &self,
+        mark: CancelMark,
+        pcm: Vec<f32>,
+        request: Request,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Response, EngineError> {
+        if cancelled() {
+            return Err(EngineError::Cancelled);
+        }
+        let (reply, answer) = mpsc::channel();
+        self.commands
+            .send(Command::Run {
+                pcm,
+                request,
+                epoch: mark.0,
+                reply,
+            })
+            .map_err(|_| engine_stopped())?;
+        let mut asked_to_cancel = false;
+        loop {
+            match answer.recv_timeout(Duration::from_millis(50)) {
+                Ok(_) if cancelled() => return Err(EngineError::Cancelled),
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(engine_stopped()),
+                Err(mpsc::RecvTimeoutError::Timeout) if !asked_to_cancel && cancelled() => {
+                    self.cancel();
+                    asked_to_cancel = true;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 
     /// Begin a live stream on the loaded model. `on_progress` runs on the
@@ -663,13 +709,13 @@ impl Owner {
                     self.unloads_done += 1;
                     let _ = reply.send(());
                 }
-                Command::Transcribe {
+                Command::Run {
                     pcm,
-                    run,
+                    request,
                     epoch,
                     reply,
                 } => {
-                    let _ = reply.send(self.transcribe(&pcm, &run, epoch));
+                    let _ = reply.send(self.run_request(&pcm, &request, epoch));
                 }
                 Command::StreamBegin {
                     active,
@@ -909,17 +955,15 @@ impl Owner {
     /// on the GPU. A first backend error on the GPU retries on a fresh GPU
     /// worker first, without using up that retry. Not after a hang or backend
     /// error on CPU, and never for an explicitly chosen device.
-    fn transcribe(
+    fn run_request(
         &mut self,
         pcm: &[f32],
-        run: &RunOptions,
+        request: &Request,
         epoch: u64,
-    ) -> Result<Transcript, EngineError> {
+    ) -> Result<Response, EngineError> {
         // A stream left open would make the worker refuse the run.
         self.end_stream();
-        let request = Request::Run {
-            options: run.clone(),
-        };
+        let what = request_name(request);
         let mut retried = false;
         loop {
             if self.shared.cancelled_since(epoch) {
@@ -929,14 +973,13 @@ impl Owner {
             // deadline starts only once the model is loaded.
             self.ensure_worker()?;
             let deadline = self.deadlines().run(pcm.len());
-            match self.call_work(&request, Some(pcm), deadline, epoch) {
-                Ok(Response::Transcript(transcript)) => {
+            match self.call_work(request, Some(pcm), deadline, epoch) {
+                Ok(response) => {
                     self.run_succeeded();
-                    return Ok(transcript);
+                    return Ok(response);
                 }
-                Ok(other) => return Err(unexpected(&other).into()),
                 Err(failure) if failure.worker_lost() => {
-                    let on_gpu = self.worker_lost("transcription", &failure);
+                    let on_gpu = self.worker_lost(what, &failure);
                     let pinned = self.spec.as_ref().is_some_and(LoadSpec::pinned);
                     let failed_on_cpu =
                         !on_gpu && matches!(failure, Failure::Hung(_) | Failure::Backend(_));
@@ -946,9 +989,9 @@ impl Owner {
                         return Err(failure.into());
                     }
                     if fresh_gpu {
-                        warn!("Retrying the transcription in a fresh GPU worker");
+                        warn!("Retrying the {what} in a fresh GPU worker");
                     } else {
-                        warn!("Retrying the transcription in a fresh worker");
+                        warn!("Retrying the {what} in a fresh worker");
                         retried = true;
                     }
                 }
@@ -1460,6 +1503,7 @@ fn request_name(request: &Request) -> &'static str {
         Request::Hello { .. } => "hello",
         Request::Load { .. } => "model load",
         Request::Run { .. } => "transcription",
+        Request::Diarize { .. } => "diarization",
         Request::StreamBegin { .. } => "stream begin",
         Request::Feed => "stream feed",
         Request::Finalize { .. } => "stream finalize",

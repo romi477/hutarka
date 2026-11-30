@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use transcribe_cpp::{
-    Backend, Capabilities, DeviceType, RunOptions, StreamOptions, StreamText, StreamUpdate,
-    Transcript,
+    Backend, Capabilities, DeviceType, RunOptions, SortformerPreset, SpeakerSegment, StreamOptions,
+    StreamText, StreamUpdate, Transcript,
 };
 
 /// Refuse frames larger than this: a garbage length must not turn into a
@@ -40,6 +40,9 @@ pub enum Request {
     /// Followed by the PCM to transcribe.
     Run {
         options: RunOptions,
+    },
+    Diarize {
+        preset: SortformerPreset,
     },
     StreamBegin {
         run: RunOptions,
@@ -76,6 +79,7 @@ pub enum Response {
     },
     Loaded(LoadedInfo),
     Transcript(Transcript),
+    Voices(Vec<SpeakerSegment>),
     Fed {
         update: StreamUpdate,
         /// Present only when the committed or tentative text changed.
@@ -157,7 +161,7 @@ pub struct LoadedInfo {
     pub device: String,
     /// Whether that device is a GPU (a crash there may be the GPU's fault).
     pub on_gpu: bool,
-    pub capabilities: Capabilities,
+    pub capabilities: Option<Capabilities>,
     pub supports_initial_prompt: bool,
     /// Whether the model handles audio longer than its native window in one
     /// run (whisper today); other models' long audio is chunked by Hutarka (`engine.rs`).
@@ -256,6 +260,45 @@ fn check_section_len(len: usize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diarize_round_trip() {
+        let mut frame = Vec::new();
+        let request = Request::Diarize {
+            preset: transcribe_cpp::SortformerPreset::Default,
+        };
+        write_message(&mut frame, &request, Some(&[0.2])).unwrap();
+        let (request, pcm) = read_message::<Request>(&mut frame.as_slice())
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            request,
+            Request::Diarize {
+                preset: transcribe_cpp::SortformerPreset::Default
+            }
+        ));
+        assert_eq!(pcm, [0.2]);
+
+        let mut frame = Vec::new();
+        let segment = transcribe_cpp::SpeakerSegment {
+            t0_ms: 100,
+            t1_ms: 500,
+            speaker_id: 2,
+            p: f32::NAN,
+        };
+        write_message(&mut frame, &Response::Voices(vec![segment]), None).unwrap();
+        let (Response::Voices(spans), _) = read_message::<Response>(&mut frame.as_slice())
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected voices");
+        };
+        assert_eq!(
+            (spans[0].t0_ms, spans[0].t1_ms, spans[0].speaker_id),
+            (100, 500, 2)
+        );
+        assert!(spans[0].p.is_nan());
+    }
 
     #[test]
     fn round_trips_message_with_pcm() {

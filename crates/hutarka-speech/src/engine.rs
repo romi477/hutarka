@@ -8,11 +8,13 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use transcribe_cpp::{Backend, RunOptions, Transcript};
+use transcribe_cpp::{Backend, RunOptions, SortformerPreset, Transcript};
 
 use crate::ModelId;
 use crate::catalog;
-use crate::engine_supervisor::{DeviceSelector, EngineSupervisor, LoadSpec};
+use crate::engine_supervisor::{DeviceSelector, EngineError, EngineSupervisor, LoadSpec};
+
+const DIARIZE_PRESET: SortformerPreset = SortformerPreset::Default;
 
 const RATE: usize = 16_000;
 /// Models other than Whisper take at most about 30 s per run.
@@ -55,6 +57,14 @@ pub struct Segment {
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
+}
+
+/// A span of speech attributed to one of Sortformer's four voices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceSpan {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub voice: u8,
 }
 
 /// The whole text: the segments' texts trimmed and joined by spaces.
@@ -312,6 +322,7 @@ impl LocalEngine {
             return Err(SpeechError::ModelMissing(model));
         }
         let started = Instant::now();
+        state.model = None;
         let info = self
             .supervisor
             .load(LoadSpec {
@@ -354,6 +365,58 @@ impl SpeechEngine for LocalEngine {
 }
 
 impl LocalEngine {
+    /// Finds the voices in a 16 kHz recording in the isolated worker.
+    pub fn diarize(
+        &self,
+        pcm: Vec<f32>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<VoiceSpan>, SpeechError> {
+        self.diarize_with_preset(pcm, DIARIZE_PRESET, cancelled)
+    }
+
+    fn diarize_with_preset(
+        &self,
+        pcm: Vec<f32>,
+        preset: SortformerPreset,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<VoiceSpan>, SpeechError> {
+        if cancelled() {
+            return Err(SpeechError::Cancelled);
+        }
+        if pcm.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SpeechError::Engine("engine lock poisoned".into()))?;
+        self.ensure(&mut state, catalog::SPEAKERS)?;
+        let mark = self.supervisor.cancel_mark();
+        let response = self.supervisor.diarize_since(mark, pcm, preset, cancelled);
+        state.last_used = Some(Instant::now());
+        let segments = response.map_err(|e| {
+            state.model = None;
+            match e {
+                EngineError::Cancelled => SpeechError::Cancelled,
+                _ => SpeechError::Engine(e.to_string()),
+            }
+        })?;
+        let mut spans: Vec<_> = segments
+            .into_iter()
+            .filter_map(|s| {
+                let start_ms = s.t0_ms.max(0) as u64;
+                let end_ms = s.t1_ms.max(0) as u64;
+                ((1..=4).contains(&s.speaker_id) && end_ms > start_ms).then_some(VoiceSpan {
+                    start_ms,
+                    end_ms,
+                    voice: s.speaker_id as u8,
+                })
+            })
+            .collect();
+        spans.sort_by_key(|s| (s.start_ms, s.voice));
+        Ok(spans)
+    }
+
     /// [`SpeechEngine::transcribe`] that also calls `on_piece(done, total)`
     /// after each piece of long audio.
     pub fn transcribe_with_progress(
@@ -436,6 +499,62 @@ fn energy(frame: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diarize_without_the_model_is_model_missing() {
+        let dir =
+            std::env::temp_dir().join(format!("hutarka-missing-speakers-{}", std::process::id()));
+        let engine = LocalEngine::new(dir);
+        assert!(matches!(
+            engine.diarize(vec![0.0; RATE], &|| false),
+            Err(SpeechError::ModelMissing(ModelId::SortformerSpeakers))
+        ));
+        assert!(engine.diarize(Vec::new(), &|| false).unwrap().is_empty());
+        assert!(matches!(
+            engine.diarize(vec![0.0; RATE], &|| true),
+            Err(SpeechError::Cancelled)
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires a downloaded Sortformer model and a recording with multiple voices"]
+    fn diarize_finds_two_voices() {
+        let engine = LocalEngine::new(crate::default_models_dir().expect("model directory"));
+        let audio = std::env::var("HUTARKA_DIARIZE_WAV").expect("audio path");
+        let pcm = crate::decode(std::path::Path::new(&audio)).expect("decode audio");
+        let started = Instant::now();
+        let spans = engine.diarize(pcm.clone(), &|| false).expect("diarize");
+        eprintln!(
+            "Default: {:.2} s, {} spans",
+            started.elapsed().as_secs_f64(),
+            spans.len()
+        );
+        assert!(spans.windows(2).all(|w| w[0].start_ms <= w[1].start_ms));
+        if let Some(dir) = std::env::var_os("HUTARKA_DIARIZE_BENCH_DIR") {
+            let dir = PathBuf::from(dir);
+            std::fs::write(
+                dir.join("default.json"),
+                serde_json::to_vec(&spans).unwrap(),
+            )
+            .unwrap();
+            let started = Instant::now();
+            let offline = engine
+                .diarize_with_preset(pcm, SortformerPreset::VeryHighLatency, &|| false)
+                .expect("diarize with offline preset");
+            eprintln!(
+                "VeryHighLatency: {:.2} s, {} spans",
+                started.elapsed().as_secs_f64(),
+                offline.len()
+            );
+            std::fs::write(
+                dir.join("very-high-latency.json"),
+                serde_json::to_vec(&offline).unwrap(),
+            )
+            .unwrap();
+        }
+        let speakers: std::collections::BTreeSet<_> = spans.iter().map(|s| s.voice).collect();
+        assert!(speakers.len() >= 2, "{speakers:?}");
+    }
 
     #[test]
     fn short_audio_is_one_chunk() {

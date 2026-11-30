@@ -9,7 +9,7 @@ mod engine;
 pub mod engine_supervisor;
 
 pub use decode::{DecodeError, decode, duration_ms};
-pub use engine::{LocalEngine, Segment, SpeechEngine, SpeechError, join_text};
+pub use engine::{LocalEngine, Segment, SpeechEngine, SpeechError, VoiceSpan, join_text};
 
 use serde::{Deserialize, Serialize};
 

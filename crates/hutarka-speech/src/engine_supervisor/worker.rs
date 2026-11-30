@@ -19,7 +19,8 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::thread;
 use transcribe_cpp::{
-    Backend, BackendMask, DeviceType, ErrorKind, Feature, Model, ModelOptions, Session, Stream,
+    Backend, BackendMask, DeviceType, DiarizeExtension, DiarizeOptions, DiarizeSession, ErrorKind,
+    Feature, Model, ModelOptions, Role, Session, SortformerDiarizeOptions, Stream,
 };
 
 /// Prefix on worker log lines so the parent can tell them apart from raw
@@ -30,6 +31,11 @@ pub(super) const LOG_LINE_PREFIX: &str = "\u{1}";
 struct Incoming {
     request: Request,
     pcm: Vec<f32>,
+}
+
+enum Held {
+    Asr(Session),
+    Diarize(DiarizeSession),
 }
 
 pub fn run() -> i32 {
@@ -75,10 +81,10 @@ pub fn run() -> i32 {
     );
 
     let mut output = protocol_out;
-    let mut session: Option<(Session, LoadedInfo)> = None;
+    let mut session: Option<Held> = None;
 
     while let Ok(Incoming { request, pcm }) = requests.recv() {
-        let finished_run = matches!(request, Request::Run { .. });
+        let finished_run = matches!(request, Request::Run { .. } | Request::Diarize { .. });
         let response = match request {
             Request::Hello { list_devices } => match &init_error {
                 Some(message) => Response::Error(message.clone()),
@@ -99,23 +105,38 @@ pub fn run() -> i32 {
                 // Free any previous model first to avoid holding two at once.
                 session = None;
                 match load(&path, backend, device) {
-                    Ok(loaded) => {
-                        let info = loaded.1.clone();
-                        session = Some(loaded);
+                    Ok((held, info)) => {
+                        session = Some(held);
                         Response::Loaded(info)
                     }
                     Err(e) => Response::Error(e),
                 }
             }
             Request::Run { options } => match session.as_mut() {
-                Some((session, _)) => match session.run(&pcm, &options) {
+                Some(Held::Asr(session)) => match session.run(&pcm, &options) {
                     Ok(transcript) => Response::Transcript(transcript),
                     Err(e) => run_error(e),
                 },
+                Some(Held::Diarize(_)) => wrong_model(),
+                None => not_loaded(),
+            },
+            Request::Diarize { preset } => match session.as_mut() {
+                Some(Held::Diarize(session)) => {
+                    let options = DiarizeOptions {
+                        family: Some(DiarizeExtension::Sortformer(SortformerDiarizeOptions {
+                            preset: Some(preset),
+                        })),
+                    };
+                    match session.run(&pcm, &options) {
+                        Ok(spans) => Response::Voices(spans),
+                        Err(e) => run_error(e),
+                    }
+                }
+                Some(Held::Asr(_)) => wrong_model(),
                 None => not_loaded(),
             },
             Request::StreamBegin { run, stream } => match session.as_mut() {
-                Some((session, _)) => match session.stream(&run, &stream) {
+                Some(Held::Asr(session)) => match session.stream(&run, &stream) {
                     Ok(stream) => {
                         if write_message(&mut output, &Response::Ok, None).is_err() {
                             return 1;
@@ -128,6 +149,7 @@ pub fn run() -> i32 {
                     }
                     Err(e) => run_error(e),
                 },
+                Some(Held::Diarize(_)) => wrong_model(),
                 None => not_loaded(),
             },
             Request::Feed | Request::Finalize { .. } | Request::StreamReset => {
@@ -232,6 +254,10 @@ fn serve_stream(
     Ok(())
 }
 
+fn wrong_model() -> Response {
+    Response::Error("wrong model for this request".into())
+}
+
 fn not_loaded() -> Response {
     Response::Error("no model loaded".to_string())
 }
@@ -252,7 +278,7 @@ fn load(
     path: &Path,
     backend: Backend,
     selector: DeviceSelector,
-) -> Result<(Session, LoadedInfo), String> {
+) -> Result<(Held, LoadedInfo), String> {
     let device = match selector {
         DeviceSelector::Auto => None,
         DeviceSelector::Key(key) => {
@@ -294,9 +320,13 @@ fn load(
         },
     )
     .map_err(|e| format!("Failed to load model: {e}"))?;
-    let session = model
-        .session()
-        .map_err(|e| format!("Failed to create session: {e}"))?;
+    let diarize = model.roles().contains(Role::Diarize);
+    let session = if diarize {
+        model.diarize_session().map(Held::Diarize)
+    } else {
+        model.session().map(Held::Asr)
+    }
+    .map_err(|e| format!("Failed to create session: {e}"))?;
     let bound = model.device().ok().map(|d| DeviceInfo::from_device(&d));
     let backend_name = model.backend();
     let info = LoadedInfo {
@@ -311,9 +341,15 @@ fn load(
             .as_ref()
             .map(|d| d.label().to_string())
             .unwrap_or_else(|| "unknown".to_string()),
-        capabilities: model
-            .capabilities()
-            .map_err(|e| format!("Failed to read model capabilities: {e}"))?,
+        capabilities: if diarize {
+            model.capabilities().ok()
+        } else {
+            Some(
+                model
+                    .capabilities()
+                    .map_err(|e| format!("Failed to read model capabilities: {e}"))?,
+            )
+        },
         supports_initial_prompt: model.supports(Feature::InitialPrompt),
         supports_long_form: model.supports(Feature::LongForm),
         supports_vocabulary: model.supports(Feature::Vocabulary),
