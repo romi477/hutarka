@@ -1,42 +1,72 @@
-//! Makes Hutarka the active app when one of its ordinary windows (Settings,
-//! History, the meeting window) is clicked or focused.
+//! While one of Hutarka's ordinary windows (Settings, History, the meeting
+//! window) is open, Hutarka is a regular app: it has a Dock icon and owns
+//! the menu bar when one of them is in front. Otherwise it is a menu bar app
+//! (Accessory policy) again.
 //!
-//! A menu bar app (Accessory policy) that also shows non-activating panels
-//! (the translator popup, the dictation panel) can end up with its window key
-//! while another app stays active: the window looks focused, but macOS sends
-//! the menu shortcuts, Fn-Ctrl-arrows among them, to the app behind it, and
-//! that app's window is the one moved. The popup and the panel never call
-//! this: they must not take the focus from the app the text came from.
+//! A menu bar app never takes the menu bar: when its window is in front, the
+//! menu bar still belongs to the app before it, and macOS's window shortcuts
+//! (Fn-Ctrl-arrows, Window › Move & Resize) are items of that menu bar, so
+//! they moved that app's window instead of Hutarka's. The popup and the
+//! dictation panel never call this: they must not take the focus from the
+//! app the text came from.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
-use tauri::{AppHandle, Window, WindowEvent};
+use tauri::{ActivationPolicy, AppHandle, Manager, Window, WindowEvent};
 
 use crate::windows::{HISTORY, LIVE, SETTINGS};
 
-/// Windows that make Hutarka active.
+/// True while Hutarka is a regular app.
+static REGULAR: AtomicBool = AtomicBool::new(false);
+
+/// Windows that make Hutarka a regular app.
 fn ordinary(label: &str) -> bool {
     [SETTINGS, HISTORY, LIVE].contains(&label)
 }
 
-/// Activates Hutarka if it is not the active app. Main thread only.
-fn activate(why: &str) {
+/// Makes Hutarka a regular, active app. Main thread only.
+fn bring_forward(app: &AppHandle, why: &str) {
+    if !REGULAR.swap(true, Ordering::SeqCst) {
+        log::info!("{why}: Hutarka becomes a regular app while its window is open");
+        if let Err(e) = app.set_activation_policy(ActivationPolicy::Regular) {
+            log::error!("cannot make Hutarka a regular app: {e}");
+        }
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let app = NSApplication::sharedApplication(mtm);
-    if !app.isActive() {
-        log::info!("{why}: Hutarka was not the active app, activating it");
-        app.activate();
+    let ns_app = NSApplication::sharedApplication(mtm);
+    if !ns_app.isActive() {
+        ns_app.activate();
     }
 }
 
-/// `on_window_event`: a window that becomes key makes Hutarka active.
+/// Back to a menu bar app once no ordinary window is left. Main thread only.
+fn step_back(app: &AppHandle, closed: &str) {
+    let others = app
+        .webview_windows()
+        .into_keys()
+        .any(|label| label != closed && ordinary(&label));
+    if !others && REGULAR.swap(false, Ordering::SeqCst) {
+        log::info!("last window closed: Hutarka is a menu bar app again");
+        if let Err(e) = app.set_activation_policy(ActivationPolicy::Accessory) {
+            log::error!("cannot make Hutarka a menu bar app: {e}");
+        }
+    }
+}
+
+/// `on_window_event`: an ordinary window in front makes Hutarka regular; the
+/// last one closed makes it a menu bar app again.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if let WindowEvent::Focused(true) = event
-        && ordinary(window.label())
-    {
-        activate("window focused");
+    if !ordinary(window.label()) {
+        return;
+    }
+    match event {
+        WindowEvent::Focused(true) => bring_forward(window.app_handle(), "window focused"),
+        WindowEvent::Destroyed => step_back(window.app_handle(), window.label()),
+        _ => {}
     }
 }
 
@@ -44,7 +74,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 /// that is already key fires no focus event.
 #[tauri::command]
 pub fn window_clicked(app: AppHandle) {
-    let _ = app.run_on_main_thread(|| activate("window clicked"));
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || bring_forward(&handle, "window clicked"));
 }
 
 #[cfg(test)]
