@@ -199,7 +199,13 @@ function Row({ line, folder }: { line: LiveLine; folder: string }) {
       </div>
       <div
         className="w-16 shrink-0 break-words pt-px text-[11px] font-semibold"
-        style={{ color: me ? "var(--accent)" : "var(--fg-2)" }}
+        style={{
+          color: me
+            ? "var(--accent)"
+            : line.voice === undefined
+              ? "var(--fg-2)"
+              : `var(--voice-${((line.voice - 1) % 4) + 1})`,
+        }}
       >
         {line.voice === undefined ? line.speaker : (
           <VoiceLabel key={`${folder}:${line.voice}:${line.speaker}`} folder={folder} voice={line.voice} speaker={line.speaker} />

@@ -24,6 +24,11 @@
   --field: #ffffff;
   --field-border: rgba(0, 0, 0, 0.24);
   --warn: #b25000;
+  /* Voices on the other side of a meeting: muted, apart from the cyan of Me. */
+  --voice-1: #c0567a;
+  --voice-2: #3d8c58;
+  --voice-3: #7a8c1c;
+  --voice-4: #8762b5;
   color-scheme: light dark;
 }
 
@@ -49,6 +54,10 @@
     --accent-soft: rgba(100, 210, 255, 0.16);
     --accent-ring: rgba(100, 210, 255, 0.4);
     --warn: #ff9f0a;
+    --voice-1: #e597b0;
+    --voice-2: #7cc595;
+    --voice-3: #b9cb5c;
+    --voice-4: #b799de;
   }
 }
 
