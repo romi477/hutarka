@@ -481,6 +481,7 @@ pub fn meeting_translate_auto(
     let lines = journal::read_file(&dir, source_file).map_err(|e| e.to_string())?;
     let done = translation::read(&dir, source_file, to).map_err(|e| e.to_string())?;
     let jobs = app.state::<Translations>();
+    jobs.keep_auto(&dir, source_file);
     if jobs.auto_paused(app.state::<AppState>().settings().api_key.trim()) {
         return Ok(());
     }

@@ -134,6 +134,16 @@ impl Queue {
         self.waiting.retain(|j| !auto.contains(j));
     }
 
+    /// The window's Auto now serves this transcript: lines Auto queued for
+    /// another meeting or transcript are not sent.
+    fn keep_auto(&mut self, dir: &Path, source_file: &str) {
+        let (keep, drop): (Vec<Job>, Vec<Job>) = std::mem::take(&mut self.auto)
+            .into_iter()
+            .partition(|j| j.dir == dir && j.source_file == source_file);
+        self.auto = keep;
+        self.waiting.retain(|j| !drop.contains(j));
+    }
+
     fn failed(&mut self, job: &Job, error: &str, key: &str) {
         if error == CHANGED {
             return;
@@ -319,6 +329,13 @@ impl Translations {
     pub fn drop_auto(&self) {
         if let Ok(mut q) = self.queue.0.lock() {
             q.drop_auto();
+        }
+    }
+
+    /// Auto now serves this transcript: drops its lines queued for others.
+    pub fn keep_auto(&self, dir: &Path, source_file: &str) {
+        if let Ok(mut q) = self.queue.0.lock() {
+            q.keep_auto(dir, source_file);
         }
     }
 
@@ -554,6 +571,20 @@ mod tests {
         q.drop_auto();
         assert_eq!(q.next(), Some(job("/a", "live.jsonl", 3)));
         assert_eq!(q.next(), Some(job("/a", "live.jsonl", 2)));
+        assert_eq!(q.next(), None);
+    }
+
+    #[test]
+    fn auto_for_another_transcript_drops_the_lines_auto_queued_elsewhere() {
+        let mut q = Queue::default();
+        q.push(job("/a", "live.jsonl", 1), false);
+        q.push(job("/a", "live.jsonl", 2), true);
+        q.push(job("/a", "transcript.jsonl", 3), false);
+        q.push(job("/b", "live.jsonl", 4), false);
+        // The window now shows /b's live lines.
+        q.keep_auto(Path::new("/b"), "live.jsonl");
+        assert_eq!(q.next(), Some(job("/a", "live.jsonl", 2)));
+        assert_eq!(q.next(), Some(job("/b", "live.jsonl", 4)));
         assert_eq!(q.next(), None);
     }
 
