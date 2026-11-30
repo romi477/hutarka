@@ -47,6 +47,39 @@ type Translation = {
   error?: string | null;
 };
 
+/** Lucide "languages" and "rotate-cw" (ISC), 14 px, in the text colour. */
+function Icon({ name }: { name: "translate" | "retry" }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {name === "translate" ? (
+        <>
+          <path d="m5 8 6 6" />
+          <path d="m4 14 6-6 2-3" />
+          <path d="M2 5h12" />
+          <path d="M7 2h1" />
+          <path d="m22 22-5-10-5 10" />
+          <path d="M14 18h6" />
+        </>
+      ) : (
+        <>
+          <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+          <path d="M21 3v5h-5" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 function TranslationCell({
   cell,
   onTranslate,
@@ -54,36 +87,42 @@ function TranslationCell({
   cell: Translation | undefined;
   onTranslate: () => void;
 }) {
-  const small = "btn h-5 rounded px-1.5 text-[11px]";
-  if (cell?.state === "done")
-    return (
-      <div
-        className="selectable whitespace-pre-wrap px-4 py-1.5 text-[13px] leading-snug"
-        style={{ color: "var(--fg)" }}
-      >
-        {cell.text}
-      </div>
-    );
-  if (cell?.state === "queued")
-    return (
-      <div
-        className="px-4 py-1.5 text-[13px] leading-snug"
-        style={{ color: "var(--muted)" }}
-        aria-label="Translating"
-      >
-        …
-      </div>
-    );
+  const failed = cell?.state === "error";
   return (
-    <div className="flex items-start gap-2 px-4 py-1.5 text-[12px] leading-snug">
-      {cell?.state === "error" && (
-        <span role="alert" style={{ color: "var(--warn)" }}>
-          {cell.error}
-        </span>
+    <div className="flex items-start gap-2 px-4 py-1.5 leading-snug">
+      <div
+        className="selectable min-w-0 flex-1 whitespace-pre-wrap text-[13px]"
+        role={failed ? "alert" : undefined}
+        style={{
+          color:
+            cell?.state === "done"
+              ? "var(--fg)"
+              : failed
+                ? "var(--warn)"
+                : "var(--muted)",
+          fontSize: failed ? 12 : undefined,
+        }}
+      >
+        {cell?.state === "done"
+          ? cell.text
+          : cell?.state === "queued"
+            ? "…"
+            : failed
+              ? cell.error
+              : ""}
+      </div>
+      {(!cell || failed) && (
+        <button
+          type="button"
+          onClick={onTranslate}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-60 hover:opacity-100"
+          style={{ color: "var(--fg-2)" }}
+          title={failed ? "Retry" : "Translate this line"}
+          aria-label={failed ? "Retry" : "Translate this line"}
+        >
+          <Icon name={failed ? "retry" : "translate"} />
+        </button>
       )}
-      <button type="button" className={small} onClick={onTranslate}>
-        {cell?.state === "error" ? "Retry" : "Translate"}
-      </button>
     </div>
   );
 }
@@ -512,6 +551,23 @@ export function Live() {
           </>
         )}
         <div className="flex-1" />
+        <button
+          type="button"
+          onClick={copyAll}
+          disabled={shown.length === 0}
+          className={button}
+        >
+          {copied ? "Copied" : "Copy all"}
+        </button>
+        <button
+          type="button"
+          onClick={exportMd}
+          disabled={shown.length === 0}
+          className={button}
+          title="Save the transcript as a Markdown file"
+        >
+          {exported ? "Saved" : "Export…"}
+        </button>
         {status?.folder && (
           <button
             type="button"
@@ -651,6 +707,7 @@ export function Live() {
                 : "Transcribe"}
             </button>
           ))}
+        <div className="flex-1" />
         {status?.folder && (
           <>
             <label
@@ -665,40 +722,8 @@ export function Live() {
               />
               Translate
             </label>
-            <label
-              className="flex h-6 items-center gap-1.5 text-[12px]"
-              title="Translate the other side's lines of four words or more without asking"
-              style={{ opacity: translateOn ? 1 : 0.5 }}
-            >
-              <input
-                type="checkbox"
-                checked={autoOn}
-                disabled={!translateOn}
-                onChange={(e) => chooseTranslate(translateOn, e.target.checked)}
-                className="m-0 h-3.5 w-3.5"
-              />
-              Auto
-            </label>
           </>
         )}
-        <div className="flex-1" />
-        <button
-          type="button"
-          onClick={copyAll}
-          disabled={shown.length === 0}
-          className={button}
-        >
-          {copied ? "Copied" : "Copy all"}
-        </button>
-        <button
-          type="button"
-          onClick={exportMd}
-          disabled={shown.length === 0}
-          className={button}
-          title="Save the transcript as a Markdown file"
-        >
-          {exported ? "Saved" : "Export…"}
-        </button>
       </div>
       {problem && (
         <div
@@ -706,6 +731,33 @@ export function Live() {
           style={{ color: "var(--warn)", borderColor: "var(--line)" }}
         >
           {problem}
+        </div>
+      )}
+      {translateOn && status?.folder && (
+        <div
+          className="grid grid-cols-2 border-b text-[11px]"
+          style={{ borderColor: "var(--line)", color: "var(--muted)" }}
+        >
+          <div className="px-4 py-1">Original</div>
+          <div
+            className="flex items-center gap-2 border-l px-4 py-1"
+            style={{ borderColor: "var(--line)" }}
+          >
+            <span className="flex-1">Russian</span>
+            <label
+              className="flex items-center gap-1.5 text-[12px]"
+              style={{ color: "var(--fg)" }}
+              title="Translate the other side's lines of four words or more without asking"
+            >
+              <input
+                type="checkbox"
+                checked={autoOn}
+                onChange={(e) => chooseTranslate(true, e.target.checked)}
+                className="m-0 h-3.5 w-3.5"
+              />
+              Auto
+            </label>
+          </div>
         </div>
       )}
       <div className="relative min-h-0 flex-1">
