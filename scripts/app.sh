@@ -86,6 +86,10 @@ install_app() {
         die "cannot move the new app into place; the old one is back"
     fi
     rm -rf "$OLD"
+    # Tell Launch Services the bundle changed, so launchers and Spotlight
+    # pick up a new icon instead of the one they saw first.
+    touch "$DEST"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" || true
     echo
     echo "installed: $DEST"
     if [ "${NO_LAUNCH:-}" != "1" ]; then
