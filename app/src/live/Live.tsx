@@ -21,6 +21,7 @@ import {
   type MeetingLanguage,
   type ModelInfo,
 } from "@/lib/api";
+import { Icon, IconButton } from "@/lib/icons";
 
 /** Meeting language choices and their models (Rust `meeting::live_model`). */
 /** "Chunk every": the longest piece of nonstop speech read at once. */
@@ -49,39 +50,6 @@ type Translation = {
   text?: string | null;
   error?: string | null;
 };
-
-/** Lucide "languages" and "rotate-cw" (ISC), 14 px, in the text colour. */
-function Icon({ name }: { name: "translate" | "retry" }) {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {name === "translate" ? (
-        <>
-          <path d="m5 8 6 6" />
-          <path d="m4 14 6-6 2-3" />
-          <path d="M2 5h12" />
-          <path d="M7 2h1" />
-          <path d="m22 22-5-10-5 10" />
-          <path d="M14 18h6" />
-        </>
-      ) : (
-        <>
-          <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-          <path d="M21 3v5h-5" />
-        </>
-      )}
-    </svg>
-  );
-}
 
 function TranslationCell({
   cell,
@@ -979,53 +947,43 @@ export function Live() {
       >
       <div className="flex flex-wrap items-center gap-2 px-4 py-2">
         {status?.folder && (
-          <button
-            type="button"
-            className={button}
+          <IconButton
+            icon="folder"
+            label="Show in Finder"
             onClick={() =>
               live.reveal(status.folder).catch((e) => setError(String(e)))
             }
-          >
-            Show in Finder
-          </button>
+          />
         )}
         <div className="flex-1" />
-        <button
-          type="button"
+        <IconButton
+          icon={copied ? "check" : "copy"}
+          label={copied ? "Copied" : "Copy"}
           onClick={copyAll}
           disabled={shown.length === 0}
-          className={button}
-        >
-          {copied ? "Copied" : "Copy all"}
-        </button>
-        <button
-          type="button"
+        />
+        <IconButton
+          icon={exported ? "check" : "export"}
+          label={exported ? "Saved" : "Export as Markdown"}
           onClick={exportMd}
           disabled={shown.length === 0}
-          className={button}
-          title="Save the transcript as a Markdown file"
-        >
-          {exported ? "Saved" : "Export"}
-        </button>
+        />
       </div>
       {!liveNow && status?.folder && !busy && !stopping && (
         <div
           className="flex items-center justify-center gap-2 border-t px-4 py-2"
           style={{ borderColor: "var(--line)" }}
         >
-          <button
-            type="button"
-            className={button}
-            style={{ color: "var(--warn)" }}
-            title="Move this meeting to the Trash: audio, transcripts and translations"
+          <IconButton
+            icon="trash"
+            label="Delete: move this meeting to the Trash"
+            warn
             onClick={() =>
               live
                 .deleteMeeting(status.folder)
                 .catch((e) => setError(String(e)))
             }
-          >
-            Delete
-          </button>
+          />
         </div>
       )}
       {liveNow && (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { history, type DictationRecord } from "@/lib/api";
+import { IconButton } from "@/lib/icons";
 import { dayLabel, timeLabel } from "./dates";
 import { Meetings } from "./Meetings";
 
@@ -62,20 +63,20 @@ function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+function CopyButton({ text, label, word }: { text: string; label: string; word?: string }) {
   const [done, setDone] = useState(false);
   return (
-    <button
-      className="btn h-6 rounded-md px-2 text-[12px]"
+    <IconButton
+      icon={done ? "check" : "copy"}
+      label={done ? "Copied" : label}
+      text={word}
       onClick={() => {
         history.copy(text).then(() => {
           setDone(true);
           setTimeout(() => setDone(false), 1200);
         });
       }}
-    >
-      {done ? "Copied" : label}
-    </button>
+    />
   );
 }
 
@@ -110,7 +111,7 @@ function Entry({ r }: { r: DictationRecord }) {
           {facts.join(" · ")}
         </div>
         <CopyButton text={r.text} label="Copy" />
-        {showRaw && <CopyButton text={r.raw} label="Copy raw" />}
+        {showRaw && <CopyButton text={r.raw} label="Copy raw: the recognition before the prompt" word="Raw" />}
       </div>
     </div>
   );

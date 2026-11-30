@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { meetings, transcribe, type MeetingRow } from "@/lib/api";
+import { IconButton, type IconName } from "@/lib/icons";
 import { dayLabel, timeLabel } from "./dates";
 
 /** A folder's start time from its name (`2026-11-29_1430…`, local time). */
@@ -17,36 +18,47 @@ function length(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
-/** A button that says `done` for a moment after `run` succeeds. */
+/** A button that says `done` for a moment after `run` succeeds; with
+ * `icon`, an icon that turns into a check. */
 function ActionButton({
   label,
   done,
   run,
   onError,
+  icon,
   warn,
 }: {
   label: string;
   done?: string;
-  /** Orange text, for Delete. */
+  icon?: IconName;
+  /** Orange, for Delete. */
   warn?: boolean;
   run: () => Promise<unknown>;
   onError: (e: string) => void;
 }) {
   const [shown, setShown] = useState(false);
+  const onClick = () =>
+    run()
+      .then((ok) => {
+        if (!done || ok === false) return;
+        setShown(true);
+        setTimeout(() => setShown(false), 1200);
+      })
+      .catch((e) => onError(String(e)));
+  if (icon)
+    return (
+      <IconButton
+        icon={shown ? "check" : icon}
+        label={shown && done ? done : label}
+        warn={warn}
+        onClick={onClick}
+      />
+    );
   return (
     <button
       type="button"
       className="btn h-6 rounded-md px-2 text-[12px]"
-      style={warn ? { color: "var(--warn)" } : undefined}
-      onClick={() =>
-        run()
-          .then((ok) => {
-            if (!done || ok === false) return;
-            setShown(true);
-            setTimeout(() => setShown(false), 1200);
-          })
-          .catch((e) => onError(String(e)))
-      }
+      onClick={onClick}
     >
       {shown ? done : label}
     </button>
@@ -93,7 +105,8 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
         />
         {hasText && (
           <ActionButton
-            label="Copy all"
+            label="Copy"
+            icon="copy"
             done="Copied"
             run={() => meetings.copy(m.folder)}
             onError={onError}
@@ -101,7 +114,8 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
         )}
         {hasText && (
           <ActionButton
-            label="Export"
+            label="Export as Markdown"
+            icon="export"
             done="Saved"
             run={() => meetings.exportMd(m.folder)}
             onError={onError}
@@ -109,12 +123,14 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
         )}
         <ActionButton
           label="Show in Finder"
+          icon="folder"
           run={() => meetings.reveal(m.folder)}
           onError={onError}
         />
         {!m.recording && !m.transcribing && (
           <ActionButton
-            label="Delete"
+            label="Delete: move this meeting to the Trash"
+            icon="trash"
             warn
             run={() => meetings.remove(m.folder)}
             onError={onError}
