@@ -7,7 +7,9 @@ import {
 } from "react";
 import {
   transcribe,
+  translate,
   type TranscriptSource,
+  type TranslationEvent,
   live,
   settings,
   speech,
@@ -38,10 +40,58 @@ function clock(ms: number): string {
 /** Scrolled to within this many pixels of the end: new lines keep it there. */
 const AT_END_PX = 24;
 
+/** A line's translation as the window knows it. */
+type Translation = {
+  state: TranslationEvent["state"];
+  text?: string | null;
+  error?: string | null;
+};
+
+function TranslationCell({
+  cell,
+  onTranslate,
+}: {
+  cell: Translation | undefined;
+  onTranslate: () => void;
+}) {
+  const small = "btn h-5 rounded px-1.5 text-[11px]";
+  if (cell?.state === "done")
+    return (
+      <div
+        className="selectable whitespace-pre-wrap px-4 py-1.5 text-[13px] leading-snug"
+        style={{ color: "var(--fg)" }}
+      >
+        {cell.text}
+      </div>
+    );
+  if (cell?.state === "queued")
+    return (
+      <div
+        className="px-4 py-1.5 text-[13px] leading-snug"
+        style={{ color: "var(--muted)" }}
+        aria-label="Translating"
+      >
+        …
+      </div>
+    );
+  return (
+    <div className="flex items-start gap-2 px-4 py-1.5 text-[12px] leading-snug">
+      {cell?.state === "error" && (
+        <span role="alert" style={{ color: "var(--warn)" }}>
+          {cell.error}
+        </span>
+      )}
+      <button type="button" className={small} onClick={onTranslate}>
+        {cell?.state === "error" ? "Retry" : "Translate"}
+      </button>
+    </div>
+  );
+}
+
 function Row({ line }: { line: LiveLine }) {
   const me = line.track === "me";
   return (
-    <div className="flex gap-2 px-4 py-1.5 leading-snug">
+    <div className="flex min-w-0 gap-2 px-4 py-1.5 leading-snug">
       <div
         className="w-12 shrink-0 pt-px text-right text-[11px] tabular-nums"
         style={{ color: "var(--muted)" }}
@@ -133,6 +183,13 @@ export function Live() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [stopping, setStopping] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [translateOn, setTranslateOn] = useState(false);
+  const [autoOn, setAutoOn] = useState(false);
+  const [translations, setTranslations] = useState<Record<number, Translation>>(
+    {},
+  );
+  // The source shown, for events that arrive between renders.
+  const shownSource = useRef<TranscriptSource>("live");
   // When the status arrived, so the clock can run on between updates.
   const statusAt = useRef(Date.now());
   const folder = useRef<string | null>(null);
@@ -149,6 +206,12 @@ export function Live() {
       .then((s) => {
         if (id !== generation.current) return;
         setSource(s.source);
+        shownSource.current = s.source;
+        const known: Record<number, Translation> = {};
+        for (const [n, text] of Object.entries(s.translations))
+          known[Number(n)] = { state: "done", text };
+        for (const n of s.translating) known[n] = { state: "queued" };
+        setTranslations(known);
         const early = pending.current ?? [];
         pending.current = null;
         folder.current = s.status.folder;
@@ -206,10 +269,20 @@ export function Live() {
       setStatus((s) => (s && s.folder === job.folder ? { ...s, job } : s));
       if (job.state === "failed") setError(job.error || "Transcription failed");
     });
-    let active = true;
-    Promise.all([offJob, offLine, offStatus, offReload]).then(() => {
-      if (active) load();
+    const offTranslation = translate.onEvent((e) => {
+      if (e.folder !== folder.current || e.source !== shownSource.current)
+        return;
+      setTranslations((prev) => ({
+        ...prev,
+        [e.n]: { state: e.state, text: e.text, error: e.error },
+      }));
     });
+    let active = true;
+    Promise.all([offJob, offLine, offStatus, offReload, offTranslation]).then(
+      () => {
+        if (active) load();
+      },
+    );
     return () => {
       active = false;
       generation.current++;
@@ -217,6 +290,7 @@ export function Live() {
       offLine.then((f) => f());
       offStatus.then((f) => f());
       offReload.then((f) => f());
+      offTranslation.then((f) => f());
     };
   }, [load]);
 
@@ -226,6 +300,8 @@ export function Live() {
       settings.get().then((s) => {
         setLanguage(s.meeting_language);
         setCut(s.live_cut_s);
+        setTranslateOn(s.meeting_translate);
+        setAutoOn(s.meeting_translate_auto);
       });
       speech.models().then(setModels);
     };
@@ -248,6 +324,32 @@ export function Live() {
   const shown = lines
     .filter((l) => !l.echo)
     .sort((a, b) => a.start_ms - b.start_ms || a.n - b.n);
+
+  // Auto: Rust picks the lines; asked again as lines come (debounced).
+  const meetingFolder = status?.folder;
+  useEffect(() => {
+    if (!translateOn || !autoOn || !meetingFolder || shown.length === 0) return;
+    const t = setTimeout(() => {
+      translate.auto(meetingFolder, source).catch((e) => setError(String(e)));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [translateOn, autoOn, meetingFolder, source, shown.length]);
+
+  const chooseTranslate = (on: boolean, auto: boolean) => {
+    setTranslateOn(on);
+    setAutoOn(auto);
+    live.setTranslate(on, auto).catch((e) => setError(String(e)));
+  };
+
+  const translateLine = (n: number) => {
+    if (!meetingFolder) return;
+    translate.line(meetingFolder, source, n).catch((e) =>
+      setTranslations((prev) => ({
+        ...prev,
+        [n]: { state: "error", error: String(e) },
+      })),
+    );
+  };
 
   // New lines keep the view at the end, unless scrolled up to read.
   useLayoutEffect(() => {
@@ -549,6 +651,36 @@ export function Live() {
                 : "Transcribe"}
             </button>
           ))}
+        {status?.folder && (
+          <>
+            <label
+              className="flex h-6 items-center gap-1.5 text-[12px]"
+              title="Show a Russian translation next to every line"
+            >
+              <input
+                type="checkbox"
+                checked={translateOn}
+                onChange={(e) => chooseTranslate(e.target.checked, autoOn)}
+                className="m-0 h-3.5 w-3.5"
+              />
+              Translate
+            </label>
+            <label
+              className="flex h-6 items-center gap-1.5 text-[12px]"
+              title="Translate the other side's lines of four words or more without asking"
+              style={{ opacity: translateOn ? 1 : 0.5 }}
+            >
+              <input
+                type="checkbox"
+                checked={autoOn}
+                disabled={!translateOn}
+                onChange={(e) => chooseTranslate(translateOn, e.target.checked)}
+                className="m-0 h-3.5 w-3.5"
+              />
+              Auto
+            </label>
+          </>
+        )}
         <div className="flex-1" />
         <button
           type="button"
@@ -596,9 +728,28 @@ export function Live() {
                   : "Start one from the menu bar: Record meeting."}
             </div>
           )}
-          {shown.map((l) => (
-            <Row key={l.n} line={l} />
-          ))}
+          {shown.map((l) =>
+            translateOn ? (
+              <div
+                key={l.n}
+                className="grid grid-cols-2 border-b"
+                style={{ borderColor: "var(--line)" }}
+              >
+                <Row line={l} />
+                <div
+                  className="border-l"
+                  style={{ borderColor: "var(--line)" }}
+                >
+                  <TranslationCell
+                    cell={translations[l.n]}
+                    onTranslate={() => translateLine(l.n)}
+                  />
+                </div>
+              </div>
+            ) : (
+              <Row key={l.n} line={l} />
+            ),
+          )}
         </div>
         {!atEnd && (
           <button

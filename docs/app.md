@@ -125,11 +125,13 @@ Each recording is one folder, named by its start time, with the meeting's name a
 
 ```
 ~/Hutarka/meetings/2026-11-29_1614/
-  me.m4a             your microphone (the one chosen in Microphone)
-  them.m4a           the computer's sound: everyone else in the call
-  meeting.json       the meeting's name, once given
-  live.jsonl         live transcript (Live transcript recordings with speech)
-  transcript.jsonl   the whole audio recognized, after Transcribe
+  me.m4a               your microphone (the one chosen in Microphone)
+  them.m4a             the computer's sound: everyone else in the call
+  meeting.json         the meeting's name, once given
+  live.jsonl           live transcript (Live transcript recordings with speech)
+  transcript.jsonl     the whole audio recognized, after Transcribe
+  live.ru.jsonl        Russian translations of live lines (Translate)
+  transcript.ru.jsonl  Russian translations of the Transcribe text
 ```
 
 Both files are on meeting time: a pause (also one that runs until Stop), or a moment when a device was switching, is silence in the file, so a line at 12:34 in one file and 12:34 in the other happened together. The audio is compressed for speech (about 7 MB per hour per file). Rename a folder freely; it stays in Recent meetings while its name starts with the date and time. A name given in the meeting window (kept in `meeting.json`) is what menus and windows show.
@@ -150,13 +152,15 @@ One window for any meeting, recording or finished, live or audio only. It opens 
 
 - **First row**: the name field (**Name this meeting**) and **Pin** (keeps the window above other windows and on every Space, not over full-screen apps). Under it: the date and time, the length, `Live transcript` or `Audio only`, and `Recording` or `Paused`.
 - **Second row**: **Pause** (then **Resume**) and **Stop** while the meeting records, as in the menu; **Show in Finder** opens the meeting folder.
-- **Third row**: while a live meeting records, **Chunk every** and **Language** (see [Live transcript](#live-transcript)); after Stop, **From audio** | **Live** when the meeting has both texts, **Model** and **Transcribe**; always **Copy all** (the text as `[1:05] Them: text` lines) and **Export…** (a Markdown file: the name, or the folder name, as the title, then one `**[1:05] Them:** text` paragraph per line).
+- **Third row**: while a live meeting records, **Chunk every** and **Language** (see [Live transcript](#live-transcript)); after Stop, **From audio** | **Live** when the meeting has both texts, **Model** and **Transcribe**; **Translate** and **Auto** (see Translate below); always **Copy all** (the text as `[1:05] Them: text` lines) and **Export…** (a Markdown file: the name, or the folder name, as the title, then one `**[1:05] Them:** text` paragraph per line).
 
 The lines show meeting time, **Me** or **Them**, and the text (selectable), in time order. The window follows the newest line; scrolled up to read, it stays put and **Latest ↓** jumps back. An audio-only meeting shows `Audio only: text after Stop, with Transcribe` while it records; a finished one without text shows `No text yet: Transcribe reads the audio`.
 
 **Names.** Type a name and press Enter or leave the field. It is saved at once in `meeting.json`; the menu shows it while recording (`Recording · Ales sync · 12:34`), as do Recent meetings and History. The folder is renamed only when the recorder no longer writes into it: after Stop, and at once for a finished meeting. The folder name is the date and time, `_`, then the name with `/` and `:` turned into `-`, at most 60 characters (`2026-11-29_1614_Ales sync`); the full name stays in `meeting.json`. A folder of that name already there gets ` 2`. An empty name removes it, and the folder goes back to the date and time. A meeting being transcribed cannot be renamed until it is done.
 
-**Transcribe** (after Stop) recognizes `me.m4a` and `them.m4a` whole on this Mac and writes `transcript.jsonl`, in the same format as `live.jsonl` (without echo marks). **Model**: **Auto** is Parakeet Ultra, **Russian** is GigaAM v3; it starts at the Meeting language and must be downloaded in Settings › Speech. The whole file is usually recognized better than live pieces, so a live meeting can be transcribed too; the window then shows the new text first, and **From audio** | **Live** switches between them. While it runs the window shows `Transcribing them: 12:30 of 41:00` and **Cancel**; the window can be closed meanwhile (History shows `Transcribing…`). One meeting is transcribed at a time; another waits with `Waiting for the other transcription`. **Transcribe again** replaces `transcript.jsonl` only when it finishes; a cancelled or failed run leaves the old one. It runs in its own process, apart from dictation's, so dictation does not wait for it. Not while the meeting records.
+**Transcribe** (after Stop) recognizes `me.m4a` and `them.m4a` whole on this Mac and writes `transcript.jsonl`, in the same format as `live.jsonl` (without echo marks). **Model**: **Auto** is Parakeet Ultra, **Russian** is GigaAM v3; it starts at the Meeting language and must be downloaded in Settings › Speech. The whole file is usually recognized better than live pieces, so a live meeting can be transcribed too; the window then shows the new text first, and **From audio** | **Live** switches between them. While it runs the window shows `Transcribing them: 12:30 of 41:00` and **Cancel**; the window can be closed meanwhile (History shows `Transcribing…`). One meeting is transcribed at a time; another waits with `Waiting for the other transcription`. **Transcribe again** replaces `transcript.jsonl` only when it finishes (and deletes `transcript.ru.jsonl`, whose line numbers no longer match); a cancelled or failed run leaves the old one. It runs in its own process, apart from dictation's, so dictation does not wait for it. Not while the meeting records.
+
+**Translate** shows a Russian translation next to every line: the window becomes twice as wide (960 px; back to 480 when turned off), the original on the left, the translation on the right, row by row. A line without one has a **Translate** button (any line, yours too); `…` while it is translated; an error (`No Anthropic API key`, an API error) shows in the cell with **Retry**. **Auto** (with Translate on) translates every `Them` line of four words or more by itself: the lines already there, and new live lines as they come. Both are remembered. Each line is one request to Claude Haiku with your API key and the **Meeting lines** prompt (Settings › Translation), with the two lines before it sent as context only; lines go one at a time, a clicked one first. Translations are saved next to the text: `live.ru.jsonl` for the live lines, `transcript.ru.jsonl` for From audio (one `{"n": 12, "text": "…"}` object per line, appended), so an opened meeting shows them again. Copy all and Export… stay the original only.
 
 ### Live transcript
 
@@ -196,6 +200,7 @@ Menu bar › Settings… (⌘,).
 - **Translation** (also the popup's language menu › Edit prompts…): the languages you translate into and every prompt the translator sends.
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language…** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
+  - **Meeting lines** (under Meetings) translates one line of a meeting into Russian in the [meeting window](#meeting-window); it gets the line inside `<line>` and the two lines before it inside `<context>`, for understanding only.
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
 - **Speech**: the permissions dictation needs, the speech models (GigaAM v3 for Russian, 274 MB; Whisper Large v3 Turbo, 886 MB; Parakeet Ultra for English and 24 more European languages, 740 MB; each with Download with progress and Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms). Every shipped mode prompt keeps a word said twice in a row (a slip, or a garbled word and its clear repeat) only once, unless it was repeated for emphasis.
 - **Audio capture**: what meeting recording needs: the System audio and Microphone permissions (green when allowed, with a button to System Settings when one is not), the Meeting language of live transcripts (Auto: Parakeet Ultra, or Russian: GigaAM v3; a warning shows when its model is not downloaded) and the meetings folder (Open). System audio reads "Not checked yet" until a recording has started capturing the computer's sound (or failed to). Recording is started from the menu bar; the microphone is chosen in General.
@@ -210,7 +215,7 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 |---|---|
 | Lookups (one JSON line per finished answer: time, target language `to`, mode, text, result, model, ms) | `~/Hutarka/lookups/YYYY-MM-DD.jsonl` |
 | Dictations (one JSON line each: time, status, mode, language, raw and final text, models, recording/recognition/prompt ms, stop-to-paste ms) | `~/Hutarka/dictations/YYYY-MM-DD.jsonl` |
-| Meetings (one folder each: `me.m4a`, `them.m4a`; `meeting.json` with the name, `live.jsonl` for a live transcript, `transcript.jsonl` after Transcribe) | `~/Hutarka/meetings/YYYY-MM-DD_HHMM[_name]/` |
+| Meetings (one folder each: `me.m4a`, `them.m4a`; `meeting.json` with the name, `live.jsonl` for a live transcript, `transcript.jsonl` after Transcribe, `live.ru.jsonl` and `transcript.ru.jsonl` with translations) | `~/Hutarka/meetings/YYYY-MM-DD_HHMM[_name]/` |
 | Speech models | `~/Library/Application Support/dev.hutarka.app/models/` |
 | Settings and API key | `~/Library/Application Support/dev.hutarka.app/settings.json` |
 | Log (never contains the key or the selected text) | `~/Library/Logs/dev.hutarka.app/Hutarka.log` (up to 10 MB, then moved aside; the five previous files are kept next to it) |
