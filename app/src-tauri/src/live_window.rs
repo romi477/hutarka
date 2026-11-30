@@ -2,6 +2,7 @@
 //! above other windows. Lines arrive as `live:line` events (sent by the
 //! meeting), the state as `live:status`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -9,8 +10,13 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::meeting::live::journal::{self, Line};
-use crate::meeting::{self, Meetings, State, elapsed_label};
+use crate::meeting::{self, Meetings, State, elapsed_label, translation};
+use crate::translations::{Job, Translations};
 use crate::windows::LIVE;
+
+/// Window width without and with Translate.
+const NARROW: f64 = 480.0;
+const WIDE: f64 = 960.0;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +40,10 @@ pub struct LiveSnapshot {
     pub lines: Vec<Line>,
     pub source: String,
     pub status: LiveStatus,
+    /// Saved translations of the shown source, by line number.
+    pub translations: BTreeMap<u64, String>,
+    /// Lines of the shown source waiting or being translated.
+    pub translating: Vec<u64>,
 }
 
 /// A meeting opened from History › Meetings: the window shows it instead
@@ -187,7 +197,18 @@ fn show(app: &AppHandle) {
                 .map(meeting::name::label)
                 .unwrap_or_else(|| "Meeting".into()),
         )
-        .inner_size(480.0, 520.0)
+        .inner_size(
+            if app
+                .state::<crate::lookup::AppState>()
+                .settings()
+                .meeting_translate
+            {
+                WIDE
+            } else {
+                NARROW
+            },
+            520.0,
+        )
         .min_inner_size(300.0, 240.0)
         .build();
     match built {
@@ -225,20 +246,24 @@ fn export_text(folder: &str, lines: &[Line]) -> String {
 #[tauri::command]
 pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnapshot, String> {
     let (dir, status) = current(&app);
-    let (source, lines) = match dir {
+    let (source, lines, translations, translating) = match dir {
         Some(dir) => {
             let (source, file) = source_file(&dir, source.as_deref())?;
             (
                 source,
                 journal::read_file(&dir, file).map_err(|e| e.to_string())?,
+                translation::read(&dir, file).map_err(|e| e.to_string())?,
+                app.state::<Translations>().pending(&dir, file),
             )
         }
-        None => ("live", Vec::new()),
+        None => ("live", Vec::new(), BTreeMap::new(), Vec::new()),
     };
     Ok(LiveSnapshot {
         lines,
         status,
         source: source.into(),
+        translations,
+        translating,
     })
 }
 
@@ -359,6 +384,93 @@ pub fn live_set_name(app: AppHandle, folder: String, name: String) -> Result<(),
     Ok(())
 }
 
+/// Auto's lines: eligible, in reading order, not translated or queued yet.
+fn auto_lines(lines: &[Line], done: &BTreeMap<u64, String>, pending: &[u64]) -> Vec<u64> {
+    journal::shown(lines)
+        .into_iter()
+        .filter(|l| translation::eligible(l) && !done.contains_key(&l.n) && !pending.contains(&l.n))
+        .map(|l| l.n)
+        .collect()
+}
+
+/// The meeting folder and transcript file a window names.
+fn translation_target(
+    app: &AppHandle,
+    folder: &str,
+    source: &str,
+) -> Result<(PathBuf, &'static str), String> {
+    let dir = crate::meeting_history::folder_in(app.state::<Meetings>().root(), folder)?;
+    let (_, file) = source_file(&dir, Some(source))?;
+    Ok((dir, file))
+}
+
+/// Translates one line, before the lines Auto queued.
+#[tauri::command]
+pub fn meeting_translate(
+    app: AppHandle,
+    folder: String,
+    source: String,
+    n: u64,
+) -> Result<(), String> {
+    let (dir, source_file) = translation_target(&app, &folder, &source)?;
+    app.state::<Translations>().ask(
+        Job {
+            dir,
+            source_file,
+            n,
+        },
+        true,
+    );
+    Ok(())
+}
+
+/// Queues every line Auto translates that has no translation yet.
+#[tauri::command]
+pub fn meeting_translate_auto(
+    app: AppHandle,
+    folder: String,
+    source: String,
+) -> Result<(), String> {
+    let (dir, source_file) = translation_target(&app, &folder, &source)?;
+    let lines = journal::read_file(&dir, source_file).map_err(|e| e.to_string())?;
+    let done = translation::read(&dir, source_file).map_err(|e| e.to_string())?;
+    let jobs = app.state::<Translations>();
+    let pending = jobs.pending(&dir, source_file);
+    for n in auto_lines(&lines, &done, &pending) {
+        jobs.ask(
+            Job {
+                dir: dir.clone(),
+                source_file,
+                n,
+            },
+            false,
+        );
+    }
+    Ok(())
+}
+
+/// Saves Translate and Auto; Translate makes the window twice as wide.
+#[tauri::command]
+pub fn live_set_translate(app: AppHandle, on: bool, auto: bool) -> Result<(), String> {
+    crate::lookup::save_settings(&app, |s| {
+        s.meeting_translate = on;
+        s.meeting_translate_auto = auto;
+        Ok(())
+    })?;
+    if let Some(window) = app.get_webview_window(LIVE) {
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        let size = window
+            .inner_size()
+            .map_err(|e| e.to_string())?
+            .to_logical::<f64>(scale);
+        let width = if on { WIDE } else { NARROW };
+        window
+            .set_size(tauri::LogicalSize::new(width, size.height))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn live_reveal(app: AppHandle, folder: String) -> Result<(), String> {
     crate::meeting_history::meeting_reveal(app, folder)
@@ -422,6 +534,21 @@ mod tests {
         assert_eq!(viewed(None, Some(&live)), None);
         // Renamed or deleted since it was opened.
         assert_eq!(viewed(Some(&root.path().join("gone")), None), None);
+    }
+
+    #[test]
+    fn untranslated_eligible_lines() {
+        let lines = [
+            line(1, 5_000, Track::Them, "one two three four", false),
+            line(2, 1_000, Track::Them, "we will ship it today", false),
+            line(3, 2_000, Track::Me, "my own long line here", false),
+            line(4, 3_000, Track::Them, "short one", false),
+            line(5, 4_000, Track::Them, "an echo of four words", true),
+            line(6, 6_000, Track::Them, "already done four words", false),
+            line(7, 7_000, Track::Them, "queued already four words", false),
+        ];
+        let done = std::collections::BTreeMap::from([(6, "x".to_string())]);
+        assert_eq!(auto_lines(&lines, &done, &[7]), vec![2, 1]);
     }
 
     #[test]

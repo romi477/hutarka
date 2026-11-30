@@ -232,6 +232,7 @@ pub fn meeting_transcribe(
     language: MeetingLanguage,
     jobs: State<'_, Transcriptions>,
     meetings: State<'_, Meetings>,
+    translations: State<'_, crate::translations::Translations>,
 ) -> Result<(), String> {
     let _submission = jobs.submission.lock().map_err(|e| e.to_string())?;
     let dir = folder_in(meetings.root(), &folder)?;
@@ -245,6 +246,7 @@ pub fn meeting_transcribe(
             catalog::entry(model).name
         ));
     }
+    translations.forget(&dir, transcribe::FILE);
     jobs.enqueue(dir, model)
 }
 

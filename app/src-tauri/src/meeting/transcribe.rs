@@ -107,7 +107,12 @@ pub fn run(
         }
         writer.flush().map_err(|e| e.to_string())?;
         check()?;
-        fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())
+        fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())?;
+        // Line numbers of the old transcript no longer match.
+        if let Err(e) = super::translation::remove(dir, FILE) {
+            log::warn!("cannot remove old translations: {e}");
+        }
+        Ok(())
     };
     if let Err(e) = write() {
         let _ = fs::remove_file(tmp);
@@ -171,6 +176,22 @@ mod tests {
                 .unwrap()
                 .success()
         );
+    }
+
+    #[test]
+    fn transcribing_again_removes_old_translations() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        audio(dir, "them.m4a");
+        fs::write(
+            dir.join("transcript.ru.jsonl"),
+            "{\"n\":1,\"text\":\"старое\"}\n",
+        )
+        .unwrap();
+        fs::write(dir.join("live.ru.jsonl"), "{\"n\":1,\"text\":\"живое\"}\n").unwrap();
+        run(dir, &fake(&[&[(0, "b")]]), &|| false, &|_| {}).unwrap();
+        assert!(!dir.join("transcript.ru.jsonl").exists());
+        assert!(dir.join("live.ru.jsonl").exists());
     }
 
     #[test]

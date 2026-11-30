@@ -376,13 +376,44 @@ export type LiveStatus = {
   error: string | null;
 };
 
+export type LiveSnapshot = {
+  lines: LiveLine[];
+  status: LiveStatus;
+  source: TranscriptSource;
+  /** Saved translations of the shown source, by line number. */
+  translations: Record<number, string>;
+  /** Lines waiting or being translated. */
+  translating: number[];
+};
+
+export interface TranslationEvent {
+  folder: string;
+  source: TranscriptSource;
+  n: number;
+  state: "queued" | "done" | "error";
+  text: string | null;
+  error: string | null;
+}
+
+/** Russian translations of meeting lines. */
+export const translate = {
+  /** One line, before the lines Auto queued. */
+  line: (folder: string, source: TranscriptSource, n: number) =>
+    invoke<void>("meeting_translate", { folder, source, n }),
+  /** Every line Auto translates that has no translation yet. */
+  auto: (folder: string, source: TranscriptSource) =>
+    invoke<void>("meeting_translate_auto", { folder, source }),
+  onEvent: (f: (e: TranslationEvent) => void): Promise<UnlistenFn> =>
+    listen<TranslationEvent>("meeting:translation", (e) => f(e.payload)),
+};
+
 /** The Live window. */
 export const live = {
   snapshot: (source?: TranscriptSource) =>
-    invoke<{ lines: LiveLine[]; status: LiveStatus; source: TranscriptSource }>(
-      "live_snapshot",
-      { source },
-    ),
+    invoke<LiveSnapshot>("live_snapshot", { source }),
+  /** Saves Translate and Auto; Translate makes the window twice as wide. */
+  setTranslate: (on: boolean, auto: boolean) =>
+    invoke<void>("live_set_translate", { on, auto }),
   setName: (folder: string, name: string) =>
     invoke<void>("live_set_name", { folder, name }),
   reveal: (folder: string) => invoke<void>("live_reveal", { folder }),
