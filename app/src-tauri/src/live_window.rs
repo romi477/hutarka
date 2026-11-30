@@ -543,7 +543,8 @@ pub fn live_set_translate(
 }
 
 /// Asks, then moves a finished meeting's folder to the Trash: its audio,
-/// transcripts, translations and voices. The window showing it closes.
+/// transcripts, translations and voices. The meeting window closes if it
+/// showed it.
 #[tauri::command]
 pub async fn meeting_delete(app: AppHandle, folder: String) -> Result<(), String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -559,12 +560,18 @@ pub async fn meeting_delete(app: AppHandle, folder: String) -> Result<(), String
             "Move to Trash".into(),
             "Cancel".into(),
         ));
-    if let Some(window) = app.get_webview_window(LIVE) {
+    // Over the window Delete was clicked in: History or the meeting window.
+    let parent = [crate::windows::HISTORY, LIVE]
+        .into_iter()
+        .filter_map(|label| app.get_webview_window(label))
+        .find(|w| w.is_focused().unwrap_or(false));
+    if let Some(window) = parent {
         ask = ask.parent(&window);
     }
     if !ask.blocking_show() {
         return Ok(());
     }
+    let shown = current(&app).0.as_deref() == Some(dir.as_path());
     let jobs = app.state::<Transcriptions>();
     jobs.while_idle(&dir, || meetings.delete(&dir, move_to_trash))?;
     let translations = app.state::<Translations>();
@@ -574,7 +581,7 @@ pub async fn meeting_delete(app: AppHandle, folder: String) -> Result<(), String
     if viewing.get().as_deref() == Some(&dir) {
         viewing.set(None);
     }
-    if let Some(window) = app.get_webview_window(LIVE) {
+    if shown && let Some(window) = app.get_webview_window(LIVE) {
         let _ = window.close();
     }
     let _ = app.emit("meeting:renamed", ());

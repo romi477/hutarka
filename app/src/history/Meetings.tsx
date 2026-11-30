@@ -23,9 +23,12 @@ function ActionButton({
   done,
   run,
   onError,
+  warn,
 }: {
   label: string;
   done?: string;
+  /** Orange text, for Delete. */
+  warn?: boolean;
   run: () => Promise<unknown>;
   onError: (e: string) => void;
 }) {
@@ -34,6 +37,7 @@ function ActionButton({
     <button
       type="button"
       className="btn h-6 rounded-md px-2 text-[12px]"
+      style={warn ? { color: "var(--warn)" } : undefined}
       onClick={() =>
         run()
           .then((ok) => {
@@ -108,6 +112,14 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
           run={() => meetings.reveal(m.folder)}
           onError={onError}
         />
+        {!m.recording && !m.transcribing && (
+          <ActionButton
+            label="Delete"
+            warn
+            run={() => meetings.remove(m.folder)}
+            onError={onError}
+          />
+        )}
       </div>
     </div>
   );

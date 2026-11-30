@@ -989,21 +989,6 @@ export function Live() {
             Show in Finder
           </button>
         )}
-        {status?.folder && !liveNow && !busy && !stopping && (
-          <button
-            type="button"
-            className={button}
-            style={{ color: "var(--warn)" }}
-            title="Move this meeting to the Trash: audio, transcripts and translations"
-            onClick={() =>
-              live
-                .deleteMeeting(status.folder)
-                .catch((e) => setError(String(e)))
-            }
-          >
-            Delete
-          </button>
-        )}
         <div className="flex-1" />
         <button
           type="button"
@@ -1023,6 +1008,26 @@ export function Live() {
           {exported ? "Saved" : "Export"}
         </button>
       </div>
+      {!liveNow && status?.folder && !busy && !stopping && (
+        <div
+          className="flex items-center justify-center gap-2 border-t px-4 py-2"
+          style={{ borderColor: "var(--line)" }}
+        >
+          <button
+            type="button"
+            className={button}
+            style={{ color: "var(--warn)" }}
+            title="Move this meeting to the Trash: audio, transcripts and translations"
+            onClick={() =>
+              live
+                .deleteMeeting(status.folder)
+                .catch((e) => setError(String(e)))
+            }
+          >
+            Delete
+          </button>
+        </div>
+      )}
       {liveNow && (
         <div
           className="flex items-center justify-center gap-2 border-t px-4 py-2"

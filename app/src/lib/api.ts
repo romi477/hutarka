@@ -340,6 +340,8 @@ export const meetings = {
   /** Shows the meeting in the Live window. */
   open: (folder: string) => invoke("meeting_open", { folder }),
   reveal: (folder: string) => invoke("meeting_reveal", { folder }),
+  /** Asks, then moves the meeting to the Trash. */
+  remove: (folder: string) => invoke<void>("meeting_delete", { folder }),
 };
 
 /** One row of a meeting's live.jsonl. */
