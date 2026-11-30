@@ -2,77 +2,59 @@
 
 > *Гутарка* (Belarusian): a conversation, a talk.
 
-**Status: early.** Working today: the `hutarka` command-line tool ([docs](docs/cli.md)) and the app ([docs](docs/app.md)) with the selection translator, dictation, and meeting recording with a live transcript and local transcription. Not built yet: the after-meeting LLM pass, speakers, MCP. This README is a sketch of what Hutarka is meant to become. Documentation of what already works is in [docs/](docs/README.md).
+A **private, local-first voice and translation tool for the Mac** (Apple Silicon). One menu bar app does three things that usually take three separate apps:
 
-Hutarka is a **private, local-first voice assistant for the Mac** that combines two things that are usually two separate apps:
+1. **Translate what you selected.** Select text in any app, press a hotkey, and a small popup shows the translation, or a dictionary entry for a single word.
+2. **Dictate anywhere.** Double-tap a key, speak, and the text, cleaned up or translated by an LLM, is pasted into the app you are in.
+3. **Capture meetings without a bot.** Record your microphone and the computer's sound in any call app, read the transcript live, and later let AI tools read it over MCP.
 
-1. **Dictation anywhere.** Press a hotkey, speak, and the text (optionally translated or cleaned up by an LLM) is pasted into whatever app is focused.
-2. **Meeting capture without a bot.** Record your microphone and the computer's system audio, transcribe the call live, and let AI tools read the transcript over MCP, during the meeting and after it.
+Speech is recognized on the Mac. Only text goes to an LLM, with your own Anthropic API key.
 
-One app, one audio pipeline, one transcript store.
+Hutarka is built for one person and one machine: it is not distributed, has no installer, auto-update or telemetry, and is built from source.
 
-## Why
+## Status
 
-Today this takes two tools running side by side: a dictation app for hotkey speech-to-text and translation, and a meeting recorder that captures system audio. They work, but they do not know about each other, their transcripts are not reachable from an AI agent while a meeting is still going on, and neither gives you one set of modes that covers both cases.
+Version 0.4.0. What works today is documented in [docs/](docs/README.md): the [app](docs/app.md) and the [`hutarka` command-line tool](docs/cli.md). Everything below the "Planned" heading is not built yet.
 
-## Target scenarios
+## Scenarios
 
-- **Dictate and translate.** Speak Russian (or Belarusian, Polish, ...) and get English text pasted at the cursor.
-- **Dictate during a call.** You are screen-sharing in a meeting, and instead of typing into a field you hold the hotkey and speak. The meeting keeps recording, and the dictation is pasted with no noticeable delay.
-- **Live meeting transcript for an agent.** Claude (or any MCP client) reads the transcript of the meeting that is happening right now and can answer questions or give hints.
-- **Notes after the call.** Summary and searchable history of past meetings, all stored on your Mac.
+- **Look up a word or translate a paragraph.** Select text in a browser, a PDF or a chat, press **⌃⌥T**. The popup opens next to the pointer without taking focus and streams the answer: a plain translation for text, meanings with examples and collocations for a word. **Explain** gives a deeper answer to learn from. **Replace** pastes the translation over the selection. With nothing selected, the popup opens with an empty field to type into. Every answer is saved, so looked-up words can be reviewed later.
+- **Dictate and translate.** Speak Russian and get English text pasted at the cursor; or Russian with recognition errors and punctuation fixed; or Belarusian. Each mode has its own key, speech model and prompt.
+- **Dictate during a call.** While a meeting records, dictation works as usual and does not wait behind meeting recognition.
+- **Follow a call as text.** A live transcript shows both sides as the call goes on, with translation of the other side's lines next to them.
+- **Read a meeting afterwards.** After Stop, the whole audio can be transcribed again more accurately, and the voices on the other side are told apart (`Voice 1`, `Voice 2`, or the names you give them). Copy or export the transcript as Markdown.
+- **From the terminal.** `hutarka --to en "текст"` translates, `hutarka --prompt "..."` runs any prompt, `hutarka transcribe <file>` turns an audio file into timed text locally.
 
-## Planned features
+## What it is built with
 
-**Dictation**
-- Global hotkey, push-to-talk or toggle, paste into the active app.
-- **Modes**: each mode has its own hotkey, language, speech model and LLM prompt (for example "clean up", "translate to English", "translate to Polish").
-- LLM post-processing with your own keys (Anthropic, OpenAI, Ollama and other OpenAI-compatible endpoints) or fully local models.
-- Hook script that can rewrite text right before it is pasted.
+- **Speech recognition, local:** [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) on the Apple Silicon GPU, in a worker process. GigaAM v3 for Russian, Parakeet Ultra for English and other European languages, Whisper Large v3 Turbo; Sortformer for telling voices apart.
+- **LLM:** Anthropic API (Claude Haiku by default) with your own key. All prompts are editable in Settings; none are hidden in the code.
+- **Meeting audio:** Core Audio process tap for the computer's sound plus the microphone, two files per meeting, through Yogurt's `yogurt-audio` helper.
+- **App:** Tauri 2, Rust for all logic, a small React UI for the windows.
+- **Storage:** plain files in `~/Hutarka` (audio, JSONL journals), easy to browse and grep. Settings and the API key stay in the app's data folder, apart from it.
 
-**Meetings**
-- Microphone and system audio captured separately, no bot joins the call.
-- Live transcript while the meeting runs, with a better pass saved afterwards.
-- Dictation works while a meeting is being recorded. Dictated speech can be kept out of the meeting transcript or marked as dictation.
+## Planned
 
-**MCP server (local, read-only to start with)**
-- List meetings, get a transcript, search across meetings.
-- **Live access**: find the meeting that is recording right now and read the lines added since a given point in time.
-- Off by default and enabled explicitly in settings.
+- **MCP server** (local, read-only, off by default): list and search meetings, read a transcript, and read the lines of the meeting recording right now as they arrive.
+- **After-meeting pass:** LLM correction of the transcript in batches, saved as a separate file.
+- **Cloud speech engine** with your own key (ElevenLabs Scribe), mainly for Belarusian, which local models recognize poorly. Local stays the default and the fallback.
+- **Transcribe file** in the app (the CLI already does it), **Re-transcribe** of a dictation with another model, search across history.
+- Dictated speech marked as dictation in the meeting transcript.
+- OpenAI-compatible LLM endpoints (Ollama and others) for fully offline use.
 
-**Speech and language engines**
-- Local: Whisper (whisper.cpp) and other on-device models; Apple on-device speech where available.
-- Cloud, bring your own key: for example ElevenLabs Scribe or Deepgram, when you want streaming or higher accuracy.
-- Local-only mode that blocks all network access.
+Not planned: automatic meeting detection, calendar integration, automatic summaries (ask an AI client over MCP instead), anything visible to other call participants, Windows or Linux.
 
 ## Platform
 
-macOS on Apple Silicon only, at first (system audio capture relies on Core Audio process taps, macOS 14.4 or later). Windows and Linux are explicit non-goals for now.
+macOS 14.4 or later (Core Audio process taps), Apple Silicon only.
 
-## Open questions
+## Credits
 
-- **Latency**: dictation must not wait behind meeting transcription. This needs a priority queue or a separate model instance, and has to be measured on a real call.
-- **Live MCP**: polling (`get lines since ...`) first; push notifications later if clients support them.
-- **Dictation vs. meeting transcript**: keep dictated speech out of the transcript, mark it, or make it a setting.
+Hutarka reuses code from two MIT-licensed open-source projects; their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md):
 
-## Rough roadmap
-
-1. Skeleton app: hotkey dictation with local Whisper, paste into the active app.
-2. Modes with LLM post-processing and translation.
-3. Meeting capture: microphone plus system audio, saved locally.
-4. Live transcript while recording, dictation concurrent with recording.
-5. Local MCP server with live access.
-6. Cloud engines with your own keys, summaries, history search.
-
-## Inspiration and credits
-
-Hutarka is an idea built on the shoulders of two open-source projects, both MIT-licensed:
-
+- [Handy](https://github.com/cjpais/Handy): offline push-to-talk dictation, speech recognition engine, paste and LLM post-processing.
 - [Yogurt](https://github.com/FrigadeHQ/yogurt): private meeting notes with native audio capture and a local MCP server.
-- [Handy](https://github.com/cjpais/Handy): offline push-to-talk dictation with LLM post-processing and a transcription hook.
-
-If any of their code is reused, their license notices will be kept in this repository.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). (The projects above are MIT too.)
+MIT, see [LICENSE](LICENSE).

@@ -236,7 +236,7 @@ Research notes and step plans live in `docs_/` (git-ignored, the author's scratc
 
 ## Open questions
 
-Tracked in `README.md` ("Open questions"). The latency question (dictation must not wait behind meeting transcription) is answered by measurement on a real call, not by guessing: two ASR workers vs. one worker with dictation priority.
+None open now. Settled: dictation does not wait behind meeting recognition because each has its own worker process (dictation, the live transcript, and the finished-meeting queue of Transcribe and voices); live MCP reads by polling (`get_lines_since`); dictated speech in a meeting is marked `kind: dictation`, not removed (not built yet).
 
 ## Conventions
 
