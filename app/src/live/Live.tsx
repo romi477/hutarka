@@ -946,6 +946,18 @@ export function Live() {
         }}
       >
       <div className="flex flex-wrap items-center gap-2 px-4 py-2">
+        {!liveNow && status?.folder && !busy && !stopping && (
+          <IconButton
+            icon="trash"
+            label="Delete: move this meeting to the Trash"
+            warn
+            onClick={() =>
+              live
+                .deleteMeeting(status.folder)
+                .catch((e) => setError(String(e)))
+            }
+          />
+        )}
         {status?.folder && (
           <IconButton
             icon="folder"
@@ -969,23 +981,6 @@ export function Live() {
           disabled={shown.length === 0}
         />
       </div>
-      {!liveNow && status?.folder && !busy && !stopping && (
-        <div
-          className="flex items-center justify-center gap-2 border-t px-4 py-2"
-          style={{ borderColor: "var(--line)" }}
-        >
-          <IconButton
-            icon="trash"
-            label="Delete: move this meeting to the Trash"
-            warn
-            onClick={() =>
-              live
-                .deleteMeeting(status.folder)
-                .catch((e) => setError(String(e)))
-            }
-          />
-        </div>
-      )}
       {liveNow && (
         <div
           className="flex items-center justify-center gap-2 border-t px-4 py-2"
