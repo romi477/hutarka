@@ -796,7 +796,22 @@ fn process(
     }
 }
 
-/// One request with the mode's prompt as the system prompt.
+/// Take the single marked result. A missing or ambiguous result takes the
+/// existing prompt-error path, where the raw transcript is still available.
+fn dictation_result(answer: &str) -> Result<String, String> {
+    const OPEN: &str = "<hutarka_result>";
+    const CLOSE: &str = "</hutarka_result>";
+    let invalid = || "The model did not return a single marked dictation result".to_owned();
+    let (_, block) = answer.split_once(OPEN).ok_or_else(invalid)?;
+    let (text, rest) = block.split_once(CLOSE).ok_or_else(invalid)?;
+    let text = text.trim();
+    if text.is_empty() || text.contains(OPEN) || rest.contains(OPEN) {
+        return Err(invalid());
+    }
+    Ok(text.to_owned())
+}
+
+/// One request with the mode's prompt and a shared output format.
 fn run_prompt(
     app: &AppHandle,
     prompt: &crate::settings::PromptSpec,
@@ -808,11 +823,16 @@ fn run_prompt(
         return Err("No Anthropic API key".into());
     }
     let client = state.client_for(&key).map_err(|e| e.to_string())?;
-    let mut req = hutarka_llm::Request::new(&prompt.model, &prompt.system, raw);
+    let system = format!(
+        "{}\n\n{}",
+        prompt.system,
+        crate::settings::dictation_output_format()
+    );
+    let mut req = hutarka_llm::Request::new(&prompt.model, system, raw);
     req.effort = prompt.effort;
     tauri::async_runtime::block_on(client.complete(&req))
-        .map(|t| t.trim().to_string())
         .map_err(|e| e.to_string())
+        .and_then(|answer| dictation_result(&answer))
 }
 
 #[tauri::command]
@@ -857,6 +877,27 @@ mod tests {
             stop_to_paste_ms: 0,
             model_was_loaded: false,
             error: None,
+        }
+    }
+
+    #[test]
+    fn dictation_extracts_only_the_final_text() {
+        let answer = "First draft.\n\nWait, I need to correct that.\n\n<hutarka_result>\nВ этот класс нужно добавить properties из pending.\n</hutarka_result>\nSelf-check complete.";
+        assert_eq!(
+            dictation_result(answer).as_deref(),
+            Ok("В этот класс нужно добавить properties из pending.")
+        );
+    }
+
+    #[test]
+    fn dictation_rejects_missing_empty_or_ambiguous_results() {
+        for answer in [
+            "Wait, let me redo it.",
+            "<hutarka_result>Unfinished",
+            "<hutarka_result>  </hutarka_result>",
+            "<hutarka_result>First</hutarka_result><hutarka_result>Second</hutarka_result>",
+        ] {
+            assert!(dictation_result(answer).is_err(), "{answer}");
         }
     }
 

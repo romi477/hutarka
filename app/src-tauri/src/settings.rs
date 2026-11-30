@@ -137,6 +137,7 @@ struct DefaultFile {
     previous_prompts: PreviousPrompts,
     /// The prompt a new mode, or a mode given a prompt, starts with.
     mode_template: PromptSpec,
+    dictation_output_format: String,
     modes: Vec<Mode>,
 }
 
@@ -161,6 +162,7 @@ struct Shipped {
     previous_explain: Vec<String>,
     previous_meeting: Vec<String>,
     mode_template: PromptSpec,
+    dictation_output_format: String,
 }
 
 /// The embedded file is checked by the tests, so a broken one is a build bug.
@@ -203,6 +205,7 @@ fn shipped() -> &'static Shipped {
             previous_explain: f.previous_prompts.explain,
             previous_meeting: f.previous_prompts.meeting,
             mode_template: f.mode_template,
+            dictation_output_format: f.dictation_output_format,
         }
     })
 }
@@ -210,6 +213,11 @@ fn shipped() -> &'static Shipped {
 /// Settings as shipped.
 pub fn defaults() -> &'static Settings {
     &shipped().settings
+}
+
+/// The output format appended to every LLM-backed dictation mode.
+pub fn dictation_output_format() -> &'static str {
+    &shipped().dictation_output_format
 }
 
 fn template_for(template: &PromptSpec, lang: Lang) -> PromptSpec {
@@ -404,6 +412,8 @@ impl Settings {
 /// the Rust side.
 #[derive(Debug, Clone, Serialize)]
 pub struct SettingsView {
+    /// The app's version, shown in Settings › General.
+    pub version: &'static str,
     pub has_api_key: bool,
     /// The key's last six characters, to tell which key is saved; None for
     /// no key or a key too short to show part of it safely.
@@ -441,6 +451,7 @@ fn key_end(key: &str) -> Option<String> {
 impl From<&Settings> for SettingsView {
     fn from(s: &Settings) -> Self {
         SettingsView {
+            version: env!("CARGO_PKG_VERSION"),
             has_api_key: !s.api_key.trim().is_empty(),
             api_key_end: key_end(&s.api_key),
             hotkey: s.hotkey.clone(),

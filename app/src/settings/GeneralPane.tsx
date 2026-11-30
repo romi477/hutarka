@@ -110,6 +110,9 @@ export function GeneralPane({ view, onChange }: { view: SettingsView; onChange: 
       </section>
       <MicrophoneSection />
       <ApiKeySection view={view} onChange={onChange} />
+      <div className="mt-auto pt-4 text-[12px]" style={{ color: "var(--muted)" }}>
+        Hutarka {view.version}
+      </div>
     </>
   );
 }

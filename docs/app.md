@@ -98,7 +98,7 @@ What happens:
 
 - recognition failed: **Retry recognition** runs it again on the same audio, which is kept in memory until the panel closes (never written to disk);
 - the microphone was disconnected mid-recording: the recording stops and nothing is pasted; **Retry recognition** recognizes the part recorded before the disconnect;
-- the prompt failed (network, no key): **Paste raw** or **Copy raw** use the recognized text as it is;
+- the prompt failed (network, no key, or the model did not mark a single final result): **Paste raw** or **Copy raw** use the recognized text as it is. Hutarka adds an output instruction to each mode prompt and pastes only the text inside the marked result, skipping any comments around it;
 - the model is not downloaded, or the microphone is not allowed: a button opens the right settings.
 
 **History.** Every dictation is added to `~/Hutarka/dictations/<date>.jsonl`: the final text, the raw recognition, the mode and the timings. In the menu bar menu:
@@ -201,7 +201,7 @@ One choice for dictation and meetings: menu bar › **Microphone: <name>**, or S
 
 Menu bar › Settings (⌘,).
 
-- **General**: the **Hotkeys**, each a key combination (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) saved with its own Save: **Translate** (`Ctrl+Alt+T`), **Record audio only** (`Ctrl+Cmd+A`) and **Record live transcript** (`Ctrl+Cmd+L`). Keys already used by another of the three are refused; one another app holds shows as not active. Then the [Microphone](#microphone) for dictation and meetings, and the Anthropic API key.
+- **General**: the **Hotkeys**, each a key combination (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) saved with its own Save: **Translate** (`Ctrl+Alt+T`), **Record audio only** (`Ctrl+Cmd+A`) and **Record live transcript** (`Ctrl+Cmd+L`). Keys already used by another of the three are refused; one another app holds shows as not active. Then the [Microphone](#microphone) for dictation and meetings, the Anthropic API key, and at the bottom the app's version (`Hutarka 0.5.0`), which the menu bar menu also shows above **Quit Hutarka**.
 - **Translation** (also the popup's language menu › Edit prompts): the languages you translate into and every prompt the translator sends.
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.

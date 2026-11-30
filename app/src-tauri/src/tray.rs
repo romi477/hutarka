@@ -92,6 +92,12 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         Some("CmdOrCtrl+,"),
     )?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::new(
+        app,
+        concat!("Hutarka ", env!("CARGO_PKG_VERSION")),
+        false,
+        None::<&str>,
+    )?)?;
     menu.append(&MenuItem::with_id(
         app,
         "quit",

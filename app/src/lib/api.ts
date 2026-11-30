@@ -88,6 +88,8 @@ export interface Target {
 export type HotkeyId = "translate" | "record_audio" | "record_live";
 
 export interface SettingsView {
+  /** The app's version. */
+  version: string;
   has_api_key: boolean;
   /** Last six characters of the saved key. */
   api_key_end: string | null;
