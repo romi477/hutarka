@@ -114,6 +114,25 @@ impl Queue {
     }
 }
 
+const OPEN: &str = "<translation>";
+const CLOSE: &str = "</translation>";
+
+/// The translation in the answer: inside the last `<translation>` tag, so
+/// whatever the model says around it is dropped. No tag (a prompt edited
+/// without it): the whole answer.
+fn answer_text(answer: &str) -> String {
+    let Some(start) = answer.rfind(OPEN) else {
+        return answer.trim().to_string();
+    };
+    let inner = &answer[start + OPEN.len()..];
+    inner
+        .split(CLOSE)
+        .next()
+        .unwrap_or(inner)
+        .trim()
+        .to_string()
+}
+
 /// Translates one line and saves the answer. `client` is None without a
 /// key: no request is sent.
 async fn translate_one(
@@ -129,7 +148,10 @@ async fn translate_one(
     req.effort = prompt.effort;
     req.max_tokens = MAX_TOKENS;
     let answer = client.complete(&req).await.map_err(|e| e.to_string())?;
-    let answer = answer.trim().to_string();
+    let answer = answer_text(&answer);
+    if answer.is_empty() {
+        return Err("Empty translation".into());
+    }
     translation::append(&job.dir, job.source_file, job.n, &answer)
         .map_err(|e| format!("Cannot save the translation: {e}"))?;
     Ok(answer)
@@ -286,6 +308,26 @@ mod tests {
     }
 
     #[test]
+    fn only_the_tagged_translation_is_kept() {
+        assert_eq!(answer_text(" <translation>Привет</translation> "), "Привет");
+        assert_eq!(
+            answer_text(
+                "<translation>Ра</translation>\nHmm, not right. Cleaner:\n<translation>Ра, очень «ра»</translation>"
+            ),
+            "Ра, очень «ра»"
+        );
+        assert_eq!(
+            answer_text(
+                "that video\n\nWait, I must output:\n\n<translation>то видео</translation>"
+            ),
+            "то видео"
+        );
+        assert_eq!(answer_text("<translation>\nнезакрытый"), "незакрытый");
+        // A prompt edited to drop the tag: the whole answer.
+        assert_eq!(answer_text("  просто текст \n"), "просто текст");
+    }
+
+    #[test]
     fn queued_line_is_not_queued_twice() {
         let mut q = Queue::default();
         let j1 = job("/a", "live.jsonl", 1);
@@ -350,7 +392,7 @@ mod tests {
             .and(path("/v1/messages"))
             .and(body_string_contains("<line>\\nwe will ship it\\n</line>"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "content": [{"type": "text", "text": " Мы выпустим это \n"}],
+                "content": [{"type": "text", "text": "<translation>Мы выпустим это</translation>"}],
                 "stop_reason": "end_turn"
             })))
             .expect(1)

@@ -123,6 +123,7 @@ struct DefaultFile {
 struct PreviousPrompts {
     word: Vec<String>,
     explain: Vec<String>,
+    meeting: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +138,7 @@ struct Shipped {
     previous_templates: Vec<String>,
     previous_word: Vec<String>,
     previous_explain: Vec<String>,
+    previous_meeting: Vec<String>,
     mode_template: PromptSpec,
 }
 
@@ -174,6 +176,7 @@ fn shipped() -> &'static Shipped {
             previous_templates: f.previous_translate_templates,
             previous_word: f.previous_prompts.word,
             previous_explain: f.previous_prompts.explain,
+            previous_meeting: f.previous_prompts.meeting,
             mode_template: f.mode_template,
         }
     })
@@ -614,6 +617,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         Some(_) => bad.push("prompts".into()),
     }
     let base = &defaults().prompts;
+    if shipped()
+        .previous_meeting
+        .contains(&s.prompts.meeting.system)
+    {
+        s.prompts.meeting.system = base.meeting.system.clone();
+    }
     if shipped().previous_word.contains(&s.prompts.word.system) {
         s.prompts.word.system = base.word.system.clone();
     }
@@ -841,6 +850,23 @@ mod tests {
             back.prompt(PromptId::Meeting),
             default_prompt(PromptId::Meeting)
         );
+    }
+
+    #[test]
+    fn unedited_old_meeting_prompt_gets_the_new_one() {
+        let old = shipped().previous_meeting[0].clone();
+        let mut stored = defaults().prompts.meeting.clone();
+        stored.system = old;
+        let (s, _) = from_stored(json!({"prompts": {"meeting": stored}}));
+        assert_eq!(s.prompts.meeting.system, defaults().prompts.meeting.system);
+    }
+
+    #[test]
+    fn shipped_meeting_prompt_asks_for_the_tag_and_one_address() {
+        let p = &defaults().prompts.meeting.system;
+        for word in ["<translation>", "</translation>", "«ты»", "«вы»"] {
+            assert!(p.contains(word), "{word}: {p}");
+        }
     }
 
     #[test]
