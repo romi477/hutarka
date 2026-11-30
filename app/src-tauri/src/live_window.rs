@@ -453,7 +453,11 @@ pub fn meeting_translate_auto(
     let lines = journal::read_file(&dir, source_file).map_err(|e| e.to_string())?;
     let done = translation::read(&dir, source_file, to).map_err(|e| e.to_string())?;
     let jobs = app.state::<Translations>();
-    let pending = jobs.pending(&dir, source_file, to);
+    if jobs.auto_paused(app.state::<AppState>().settings().api_key.trim()) {
+        return Ok(());
+    }
+    let mut pending = jobs.pending(&dir, source_file, to);
+    pending.extend(jobs.failed_lines(&dir, source_file, to));
     for n in auto_lines(&lines, selection, &done, &pending) {
         jobs.ask(
             Job {
@@ -478,6 +482,16 @@ pub fn live_set_translate(
     to: Lang,
     selection: Selection,
 ) -> Result<(), String> {
+    let before = app.state::<AppState>().settings();
+    let auto_stays = on
+        && auto
+        && before.meeting_translate
+        && before.meeting_translate_auto
+        && before.meeting_translate_to == to
+        && before.meeting_translate_selection == selection;
+    if !auto_stays {
+        app.state::<Translations>().drop_auto();
+    }
     crate::lookup::save_settings(&app, |s| {
         s.meeting_translate = on;
         s.meeting_translate_auto = auto;

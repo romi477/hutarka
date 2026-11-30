@@ -78,17 +78,43 @@ pub fn source_name(source_file: &str) -> &'static str {
 struct Queue {
     waiting: VecDeque<Job>,
     running: Option<Job>,
+    /// Waiting lines Auto queued (not asked for by a click).
+    auto: Vec<Job>,
+    /// Lines whose last translation failed: Auto leaves them to Retry.
+    failed: Vec<Job>,
+    /// The key that failed (missing or refused): Auto asks nothing until
+    /// another key or a translation that works.
+    paused_key: Option<String>,
+}
+
+/// An error no other line would get past: a missing or refused key.
+fn key_error(error: &str) -> bool {
+    error == NO_KEY || error.contains("API error 401") || error.contains("API error 403")
 }
 
 impl Queue {
     /// False when the line is already waiting or being translated.
+    /// `front`: a click, before Auto's lines; a click on a line Auto
+    /// queued moves it up and makes it the author's.
     fn push(&mut self, job: Job, front: bool) -> bool {
-        if self.running.as_ref() == Some(&job) || self.waiting.contains(&job) {
+        if front {
+            self.failed.retain(|j| j != &job);
+        }
+        if self.running.as_ref() == Some(&job) {
+            return false;
+        }
+        if let Some(at) = self.waiting.iter().position(|j| j == &job) {
+            if front && self.auto.contains(&job) {
+                self.auto.retain(|j| j != &job);
+                self.waiting.remove(at);
+                self.waiting.push_front(job);
+            }
             return false;
         }
         if front {
             self.waiting.push_front(job);
         } else {
+            self.auto.push(job.clone());
             self.waiting.push_back(job);
         }
         true
@@ -96,8 +122,45 @@ impl Queue {
 
     fn next(&mut self) -> Option<Job> {
         let job = self.waiting.pop_front()?;
+        self.auto.retain(|j| j != &job);
         self.running = Some(job.clone());
         Some(job)
+    }
+
+    /// Auto or Translate was turned off (or its language changed): the
+    /// lines it queued are not sent.
+    fn drop_auto(&mut self) {
+        let auto = std::mem::take(&mut self.auto);
+        self.waiting.retain(|j| !auto.contains(j));
+    }
+
+    fn failed(&mut self, job: &Job, error: &str, key: &str) {
+        if error == CHANGED {
+            return;
+        }
+        // A key error is the key's, not the line's: Auto pauses and takes
+        // the line again once the key changes.
+        if key_error(error) {
+            self.paused_key = Some(key.to_string());
+        } else if !self.failed.contains(job) {
+            self.failed.push(job.clone());
+        }
+    }
+
+    fn succeeded(&mut self) {
+        self.paused_key = None;
+    }
+
+    fn auto_paused(&self, key: &str) -> bool {
+        self.paused_key.as_deref() == Some(key)
+    }
+
+    fn failed_lines(&self, dir: &Path, source_file: &str, to: Lang) -> Vec<u64> {
+        self.failed
+            .iter()
+            .filter(|j| j.dir == dir && j.source_file == source_file && j.to == to)
+            .map(|j| j.n)
+            .collect()
     }
 
     fn done(&mut self, job: &Job) {
@@ -109,11 +172,20 @@ impl Queue {
     fn drop_folder(&mut self, dir: &Path, source_file: &str) {
         self.waiting
             .retain(|j| !(j.dir == dir && j.source_file == source_file));
+        let waiting = &self.waiting;
+        self.auto.retain(|j| waiting.contains(j));
+        self.failed
+            .retain(|j| !(j.dir == dir && j.source_file == source_file));
     }
 
     /// The meeting folder was renamed: its waiting lines go with it.
     fn moved(&mut self, from: &Path, to: &Path) {
-        for job in self.waiting.iter_mut().filter(|j| j.dir == from) {
+        let lists = [
+            self.waiting.iter_mut().collect::<Vec<_>>(),
+            self.auto.iter_mut().collect(),
+            self.failed.iter_mut().collect(),
+        ];
+        for job in lists.into_iter().flatten().filter(|j| j.dir == from) {
             job.dir = to.to_path_buf();
         }
     }
@@ -243,6 +315,31 @@ impl Translations {
         }
     }
 
+    /// Auto stopped: the lines it queued are not sent.
+    pub fn drop_auto(&self) {
+        if let Ok(mut q) = self.queue.0.lock() {
+            q.drop_auto();
+        }
+    }
+
+    /// Auto asks nothing while `key` is the one that was missing or refused.
+    pub fn auto_paused(&self, key: &str) -> bool {
+        self.queue
+            .0
+            .lock()
+            .map(|q| q.auto_paused(key))
+            .unwrap_or(false)
+    }
+
+    /// Lines whose last translation failed, left to Retry.
+    pub fn failed_lines(&self, dir: &Path, source_file: &str, to: Lang) -> Vec<u64> {
+        self.queue
+            .0
+            .lock()
+            .map(|q| q.failed_lines(dir, source_file, to))
+            .unwrap_or_default()
+    }
+
     /// The meeting folder `from` is now `to`.
     pub fn moved(&self, from: &Path, to: &Path) {
         if let Ok(mut q) = self.queue.0.lock() {
@@ -301,6 +398,9 @@ fn work(app: &AppHandle, queue: &(Mutex<Queue>, Condvar), emit: &Emit) {
                     started.elapsed().as_millis()
                 );
                 event.text = Some(text);
+                if let Ok(mut q) = lock.lock() {
+                    q.succeeded();
+                }
             }
             Err(e) => {
                 log::warn!(
@@ -309,6 +409,9 @@ fn work(app: &AppHandle, queue: &(Mutex<Queue>, Condvar), emit: &Emit) {
                     event.source,
                     job.n
                 );
+                if let Ok(mut q) = lock.lock() {
+                    q.failed(&job, &e, &key);
+                }
                 event.state = "error";
                 event.error = Some(e);
             }
@@ -438,6 +541,40 @@ mod tests {
             q.pending(Path::new("/b"), "transcript.jsonl", Lang::Ru),
             vec![3]
         );
+    }
+
+    #[test]
+    fn stopping_auto_drops_only_the_lines_auto_queued() {
+        let mut q = Queue::default();
+        q.push(job("/a", "live.jsonl", 1), false);
+        q.push(job("/a", "live.jsonl", 2), true);
+        q.push(job("/a", "live.jsonl", 3), false);
+        // A click on a line Auto queued makes it the author's.
+        assert!(!q.push(job("/a", "live.jsonl", 3), true));
+        q.drop_auto();
+        assert_eq!(q.next(), Some(job("/a", "live.jsonl", 3)));
+        assert_eq!(q.next(), Some(job("/a", "live.jsonl", 2)));
+        assert_eq!(q.next(), None);
+    }
+
+    #[test]
+    fn auto_leaves_failed_lines_to_retry_and_waits_after_a_key_error() {
+        let mut q = Queue::default();
+        let (j1, j2) = (job("/a", "live.jsonl", 1), job("/a", "live.jsonl", 2));
+        q.failed(&j1, "API error 429: slow down", "key");
+        assert_eq!(q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru), vec![1]);
+        assert!(!q.auto_paused("key"));
+        // Retry by hand clears it.
+        q.push(j1.clone(), true);
+        assert!(q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru).is_empty());
+        q.failed(&j2, "API error 401: invalid x-api-key", "key");
+        assert!(q.auto_paused("key"));
+        assert!(q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru).is_empty());
+        assert!(!q.auto_paused("new key"));
+        q.failed(&j2, NO_KEY, "");
+        assert!(q.auto_paused(""));
+        q.succeeded();
+        assert!(!q.auto_paused(""));
     }
 
     #[test]
