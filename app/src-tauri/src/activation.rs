@@ -33,6 +33,12 @@ fn bring_forward(app: &AppHandle, why: &str) {
         if let Err(e) = app.set_activation_policy(ActivationPolicy::Regular) {
             log::error!("cannot make Hutarka a regular app: {e}");
         }
+        // The Window menu handed to macOS at startup, while Hutarka was a
+        // menu bar app, may lack the Move & Resize items macOS adds to a
+        // regular app's Window menu; hand it a fresh one now.
+        if let Err(e) = crate::install_menu(app) {
+            log::error!("cannot set the menu: {e}");
+        }
     }
     let Some(mtm) = MainThreadMarker::new() else {
         return;

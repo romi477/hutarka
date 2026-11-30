@@ -28,7 +28,7 @@ mod tray;
 mod windows;
 
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
-use tauri::{ActivationPolicy, AppHandle, Emitter, Manager, Wry};
+use tauri::{ActivationPolicy, AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::lookup::AppState;
@@ -142,7 +142,7 @@ pub fn run() {
         .setup(|app| {
             app.set_activation_policy(ActivationPolicy::Accessory);
             let handle = app.handle();
-            handle.set_menu(app_menu(handle)?)?;
+            install_menu(handle)?;
             let settings = settings::load(handle);
             let hotkey = settings.hotkey.clone();
             app.manage(AppState::new(settings));
@@ -257,7 +257,7 @@ fn finish_meeting(app: &AppHandle) {
 /// Settings (the popup does them itself: it never makes the app active).
 /// The Window menu is where macOS puts its tiling commands (Window › Move &
 /// Resize, Fn-Ctrl-arrows); without it they do nothing in Hutarka's windows.
-fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+pub(crate) fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     let edit = Submenu::with_items(
         app,
         "Edit",
@@ -287,6 +287,10 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::maximize(app, None)?,
         ],
     )?;
+    app.set_menu(Menu::with_items(app, &[&app_menu, &edit, &window])?)?;
+    // Only after set_menu: before it the submenu is in no menu bar, and
+    // macOS never treats it as the Window menu (no Move & Resize, no list of
+    // windows).
     window.set_as_windows_menu_for_nsapp()?;
-    Menu::with_items(app, &[&app_menu, &edit, &window])
+    Ok(())
 }
