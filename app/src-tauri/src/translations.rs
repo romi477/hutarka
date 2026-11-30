@@ -562,14 +562,23 @@ mod tests {
         let mut q = Queue::default();
         let (j1, j2) = (job("/a", "live.jsonl", 1), job("/a", "live.jsonl", 2));
         q.failed(&j1, "API error 429: slow down", "key");
-        assert_eq!(q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru), vec![1]);
+        assert_eq!(
+            q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru),
+            vec![1]
+        );
         assert!(!q.auto_paused("key"));
         // Retry by hand clears it.
         q.push(j1.clone(), true);
-        assert!(q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru).is_empty());
+        assert!(
+            q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru)
+                .is_empty()
+        );
         q.failed(&j2, "API error 401: invalid x-api-key", "key");
         assert!(q.auto_paused("key"));
-        assert!(q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru).is_empty());
+        assert!(
+            q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru)
+                .is_empty()
+        );
         assert!(!q.auto_paused("new key"));
         q.failed(&j2, NO_KEY, "");
         assert!(q.auto_paused(""));
@@ -587,8 +596,14 @@ mod tests {
             q.pending(Path::new("/m/a_Sync"), "live.jsonl", Lang::Ru),
             vec![1]
         );
-        assert!(q.pending(Path::new("/m/a"), "live.jsonl", Lang::Ru).is_empty());
-        assert_eq!(q.pending(Path::new("/m/b"), "live.jsonl", Lang::Ru), vec![2]);
+        assert!(
+            q.pending(Path::new("/m/a"), "live.jsonl", Lang::Ru)
+                .is_empty()
+        );
+        assert_eq!(
+            q.pending(Path::new("/m/b"), "live.jsonl", Lang::Ru),
+            vec![2]
+        );
     }
 
     #[tokio::test]

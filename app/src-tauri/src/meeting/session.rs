@@ -1123,7 +1123,11 @@ exit 0
         f.meetings.pause();
         assert_eq!(f.changes.load(Ordering::SeqCst), before + 1);
         f.meetings.pause();
-        assert_eq!(f.changes.load(Ordering::SeqCst), before + 1, "no change, no news");
+        assert_eq!(
+            f.changes.load(Ordering::SeqCst),
+            before + 1,
+            "no change, no news"
+        );
         f.meetings.resume();
         assert_eq!(f.changes.load(Ordering::SeqCst), before + 2);
         f.meetings.stop();
@@ -1438,11 +1442,9 @@ exit 0
     fn renames_are_reported_from_stop_and_from_a_finished_meeting() {
         let f = fake(Opts::default());
         let (tx, rx) = std::sync::mpsc::channel();
-        let meetings = f
-            .meetings
-            .with_moved(Arc::new(move |from, to| {
-                tx.send((from.to_owned(), to.to_owned())).unwrap()
-            }));
+        let meetings = f.meetings.with_moved(Arc::new(move |from, to| {
+            tx.send((from.to_owned(), to.to_owned())).unwrap()
+        }));
         meetings.start().unwrap();
         let dir = meetings.status().dir.unwrap();
         meetings.set_name(&dir, "Sync").unwrap();
@@ -1452,7 +1454,10 @@ exit 0
         assert_eq!(from, dir);
         assert!(synced.to_string_lossy().ends_with("_Sync"));
         let renamed = meetings.set_name(&synced, "Review").unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), (synced, renamed));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            (synced, renamed)
+        );
     }
 
     #[test]

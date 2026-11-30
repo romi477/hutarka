@@ -55,7 +55,10 @@ pub fn live_model(language: MeetingLanguage) -> ModelId {
 
 /// Whether the Meeting language's model is downloaded; the error says
 /// which one to download.
-pub fn live_model_ready(models_dir: &std::path::Path, language: MeetingLanguage) -> Result<(), String> {
+pub fn live_model_ready(
+    models_dir: &std::path::Path,
+    language: MeetingLanguage,
+) -> Result<(), String> {
     let model = live_model(language);
     if catalog::path_of(models_dir, model).is_file() {
         Ok(())
@@ -142,9 +145,19 @@ mod tests {
     fn a_live_language_needs_its_model() {
         let models = tempfile::tempdir().unwrap();
         let err = live_model_ready(models.path(), MeetingLanguage::Russian).unwrap_err();
-        assert!(err.contains("GigaAM") && err.contains("Settings › Speech"), "{err}");
-        std::fs::write(catalog::path_of(models.path(), ModelId::GigaamV3E2eRnnt), []).unwrap();
-        assert_eq!(live_model_ready(models.path(), MeetingLanguage::Russian), Ok(()));
+        assert!(
+            err.contains("GigaAM") && err.contains("Settings › Speech"),
+            "{err}"
+        );
+        std::fs::write(
+            catalog::path_of(models.path(), ModelId::GigaamV3E2eRnnt),
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            live_model_ready(models.path(), MeetingLanguage::Russian),
+            Ok(())
+        );
     }
 
     #[test]

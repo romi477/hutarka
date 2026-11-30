@@ -55,8 +55,10 @@ pub fn tracks(path: &Path) -> Result<Vec<Track>, String> {
         let name = p.file_name()?.to_str()?;
         let (stem, _ext) = name.rsplit_once('.')?;
         let (track, n) = stem.split_once('.')?;
-        ((track == "me" || track == "them") && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
-            .then(|| name.to_string())
+        ((track == "me" || track == "them")
+            && !n.is_empty()
+            && n.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| name.to_string())
     }) {
         return Err(format!(
             "{}: recording parts are not joined ({part}): the main files hold only the start of the meeting",
@@ -213,7 +215,10 @@ mod tests {
         touch(dir.path(), "them.m4a");
         touch(dir.path(), "them.1.m4a");
         let err = tracks(dir.path()).unwrap_err();
-        assert!(err.contains("them.1.m4a") && err.contains("not joined"), "{err}");
+        assert!(
+            err.contains("them.1.m4a") && err.contains("not joined"),
+            "{err}"
+        );
     }
 
     #[test]
