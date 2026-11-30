@@ -526,60 +526,29 @@ export function Live() {
           </div>
         )}
       </div>
-      <div
-        className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
-        style={{ borderColor: "var(--line)" }}
-      >
-        {liveNow && (
-          <>
-            <button
-              type="button"
-              onClick={togglePause}
-              disabled={stopping}
-              className="btn h-6 rounded-md px-2 text-[12px]"
-            >
-              {status?.state === "paused" ? "Resume" : "Pause"}
-            </button>
-            <button
-              type="button"
-              onClick={stop}
-              disabled={stopping}
-              className="btn h-6 rounded-md px-2 text-[12px]"
-            >
-              {stopping ? "Stopping…" : "Stop"}
-            </button>
-          </>
-        )}
-        <div className="flex-1" />
-        <button
-          type="button"
-          onClick={copyAll}
-          disabled={shown.length === 0}
-          className={button}
+      {liveNow && (
+        <div
+          className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
+          style={{ borderColor: "var(--line)" }}
         >
-          {copied ? "Copied" : "Copy all"}
-        </button>
-        <button
-          type="button"
-          onClick={exportMd}
-          disabled={shown.length === 0}
-          className={button}
-          title="Save the transcript as a Markdown file"
-        >
-          {exported ? "Saved" : "Export…"}
-        </button>
-        {status?.folder && (
           <button
             type="button"
+            onClick={togglePause}
+            disabled={stopping}
             className={button}
-            onClick={() =>
-              live.reveal(status.folder).catch((e) => setError(String(e)))
-            }
           >
-            Show in Finder
+            {status?.state === "paused" ? "Resume" : "Pause"}
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            onClick={stop}
+            disabled={stopping}
+            className={button}
+          >
+            {stopping ? "Stopping…" : "Stop"}
+          </button>
+        </div>
+      )}
       <div
         className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
         style={{ borderColor: "var(--line)" }}
@@ -813,6 +782,40 @@ export function Live() {
             Latest ↓
           </button>
         )}
+      </div>
+      <div
+        className="flex flex-wrap items-center gap-2 border-t px-4 py-1.5"
+        style={{ borderColor: "var(--line)" }}
+      >
+        {status?.folder && (
+          <button
+            type="button"
+            className={button}
+            onClick={() =>
+              live.reveal(status.folder).catch((e) => setError(String(e)))
+            }
+          >
+            Show in Finder
+          </button>
+        )}
+        <div className="flex-1" />
+        <button
+          type="button"
+          onClick={copyAll}
+          disabled={shown.length === 0}
+          className={button}
+        >
+          {copied ? "Copied" : "Copy all"}
+        </button>
+        <button
+          type="button"
+          onClick={exportMd}
+          disabled={shown.length === 0}
+          className={button}
+          title="Save the transcript as a Markdown file"
+        >
+          {exported ? "Saved" : "Export…"}
+        </button>
       </div>
     </div>
   );
