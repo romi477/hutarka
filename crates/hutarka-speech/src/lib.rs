@@ -22,6 +22,8 @@ pub enum ModelId {
     WhisperLargeV3Turbo,
     #[serde(rename = "parakeet-ultra")]
     ParakeetUltra,
+    #[serde(rename = "sortformer-speakers")]
+    SortformerSpeakers,
 }
 
 /// The app's models folder, which the CLI reads too: `$HUTARKA_MODELS_DIR`,

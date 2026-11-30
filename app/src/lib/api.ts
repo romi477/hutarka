@@ -160,8 +160,11 @@ export type ModelStatus =
   | { state: "downloading"; done: number }
   | { state: "ready" };
 
+export type CatalogModelId = SpeechModelId | "sortformer-speakers";
+
 export interface ModelInfo {
-  id: SpeechModelId;
+  id: CatalogModelId;
+  role: "asr" | "diarize";
   name: string;
   size: number;
   status: ModelStatus;
@@ -177,14 +180,14 @@ export const speech = {
   saveMode: (mode: Mode) => invoke("save_mode", { mode }),
   deleteMode: (id: string) => invoke("delete_mode", { id }),
   models: () => invoke<ModelInfo[]>("list_models"),
-  download: (id: SpeechModelId) => invoke("download_model", { id }),
-  deleteModel: (id: SpeechModelId) => invoke("delete_model", { id }),
+  download: (id: CatalogModelId) => invoke("download_model", { id }),
+  deleteModel: (id: CatalogModelId) => invoke("delete_model", { id }),
   onModelsChanged: (cb: () => void): Promise<UnlistenFn> =>
     listen("models:changed", () => cb()),
   onProgress: (
-    cb: (p: { id: SpeechModelId; done: number; size: number }) => void,
+    cb: (p: { id: CatalogModelId; done: number; size: number }) => void,
   ): Promise<UnlistenFn> =>
-    listen<{ id: SpeechModelId; done: number; size: number }>(
+    listen<{ id: CatalogModelId; done: number; size: number }>(
       "models:progress",
       (e) => cb(e.payload),
     ),

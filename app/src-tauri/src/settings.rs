@@ -343,6 +343,9 @@ impl Settings {
     /// Saves a dictation mode: replaces the one with its id, or adds it at
     /// the end. A key another mode uses is refused.
     pub fn save_mode(&mut self, mode: Mode) -> Result<(), String> {
+        if mode.model == hutarka_speech::catalog::SPEAKERS {
+            return Err("Choose a speech recognition model for dictation".into());
+        }
         if mode.id.trim().is_empty() || mode.name.trim().is_empty() {
             return Err("A mode needs a name".into());
         }
@@ -614,7 +617,18 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
                         if parsed.is_none() {
                             bad.push(format!("modes[{i}]"));
                         }
-                        parsed
+                        parsed.map(|mut mode| {
+                            if mode.model == hutarka_speech::catalog::SPEAKERS {
+                                mode.model = defaults()
+                                    .modes
+                                    .iter()
+                                    .find(|default| default.id == mode.id)
+                                    .map_or(hutarka_speech::ModelId::GigaamV3E2eRnnt, |default| {
+                                        default.model
+                                    });
+                            }
+                            mode
+                        })
                     })
                     .collect(),
             );
@@ -802,6 +816,14 @@ mod tests {
         s.delete_mode("raw").expect("delete");
         assert_eq!(s.modes.len(), 3);
         assert!(s.delete_mode("raw").is_err());
+    }
+
+    #[test]
+    fn mode_with_the_speaker_model_falls_back() {
+        let mut stored = serde_json::to_value(defaults()).unwrap();
+        stored["modes"][0]["model"] = "sortformer-speakers".into();
+        let (settings, _) = from_stored(stored);
+        assert_eq!(settings.modes[0], defaults().modes[0]);
     }
 
     #[test]

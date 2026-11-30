@@ -259,7 +259,7 @@ function ModeEditor({
           className="h-[26px] w-full min-w-0 rounded-md border px-1.5 text-[12px]"
           style={selectStyle}
         >
-          {models.map((m) => (
+          {models.filter((m) => m.role === "asr").map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
               {m.status.state === "ready" ? "" : " (not downloaded)"}

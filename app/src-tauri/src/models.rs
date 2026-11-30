@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-pub use hutarka_speech::catalog::{CATALOG, CatalogEntry, entry, path_of};
+pub use hutarka_speech::catalog::{CATALOG, CatalogEntry, Role, entry, path_of};
 
 use crate::dictation::mode::SpeechModelId;
 
@@ -14,6 +14,7 @@ use crate::dictation::mode::SpeechModelId;
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelInfo {
     pub id: SpeechModelId,
+    pub role: Role,
     pub name: &'static str,
     pub size: u64,
     pub status: ModelStatus,
@@ -34,6 +35,7 @@ pub fn list(models_dir: &Path, downloading: &HashMap<SpeechModelId, u64>) -> Vec
         .iter()
         .map(|e| ModelInfo {
             id: e.id,
+            role: e.role,
             name: e.name,
             size: e.size,
             status: match downloading.get(&e.id) {
@@ -168,6 +170,7 @@ mod tests {
         CatalogEntry {
             id: SpeechModelId::GigaamV3E2eRnnt,
             name: "Test",
+            role: Role::Asr,
             repository: "org/repo",
             revision: "abc123",
             file: "model.gguf",
@@ -194,6 +197,19 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn list_reports_roles() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = list(dir.path(), &HashMap::new());
+        let roles: Vec<_> = models
+            .iter()
+            .filter(|m| m.role == Role::Diarize)
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(roles, [hutarka_speech::catalog::SPEAKERS]);
+        assert_eq!(serde_json::to_value(Role::Diarize).unwrap(), "diarize");
     }
 
     #[test]
