@@ -392,7 +392,8 @@ fn rebuild(app: &AppHandle) {
 /// Time for the menu to close and the app under it to have its field back.
 const PASTE_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Paste last dictation: into the app in front once the menu has closed.
+/// Paste last dictation and Recent dictations: into the app in front once
+/// the menu has closed.
 fn paste_later(app: &AppHandle, text: String) {
     if !crate::selection::accessibility_trusted() {
         log::warn!("paste last dictation: no Accessibility permission");
@@ -405,12 +406,6 @@ fn paste_later(app: &AppHandle, text: String) {
             log::error!("paste last dictation: {e}");
         }
     });
-}
-
-fn copy(app: &AppHandle, text: &str) {
-    if let Err(e) = crate::paste::copy_text(app, text) {
-        log::error!("copy dictation: {e}");
-    }
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
@@ -441,7 +436,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                     .and_then(|i| i.parse::<usize>().ok())
                     && let Some(r) = app.state::<Dictation>().recent().get(i)
                 {
-                    copy(app, &r.text);
+                    paste_later(app, r.text.clone());
                 }
             }
         })

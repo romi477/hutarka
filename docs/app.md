@@ -104,7 +104,7 @@ What happens:
 **History.** Every dictation is added to `~/Hutarka/dictations/<date>.jsonl`: the final text, the raw recognition, the mode and the timings. In the menu bar menu:
 
 - **Paste last dictation**: pastes the last successful one where the cursor is, the same way (the clipboard comes back afterwards);
-- **Recent dictations**: the last five, click copies;
+- **Recent dictations**: the last five, click pastes one the same way;
 - **History**: a window with two tabs, centered at the top, the chosen one outlined (the last one used is remembered). **Dictations**: all dictations newest first, grouped by day, the raw recognition dimmed under the final text, with a copy icon; the entry under the pointer is outlined in cyan. It shows the newest 200; **Show older** at the bottom adds the next 200, back to the first dictation. **Meetings**: every meeting folder newest first, grouped by day: the name (or the start time), the length (`recording now` for the one recording) and `Transcribed, N lines`, `Live transcript, N lines`, `Transcribing…` or `Audio only`. Every meeting has icon buttons, named in their tooltips: **Manage** (gear: opens it in the [meeting window](#meeting-window)), **Show in Finder** (folder) and, unless it is recording or being transcribed, **Delete** (trash, orange: asks, then moves the folder to the Trash); one with text also **Copy** and **Export as Markdown** (file with an arrow), for the Transcribe text when there is one, else the live one. Copy and Export turn into a check for a moment when done.
 
 The menu also lists the modes with their keys.
