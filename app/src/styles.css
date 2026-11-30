@@ -18,6 +18,9 @@
   --accent-soft: rgba(11, 159, 209, 0.14);
   --accent-ring: rgba(11, 159, 209, 0.35);
   --sidebar: #f2f1f0;
+  /* Header and footer of a window, apart from its content. */
+  --chrome: #f5f5f7;
+  --chrome-line: rgba(0, 0, 0, 0.16);
   --field: #ffffff;
   --field-border: rgba(0, 0, 0, 0.24);
   --warn: #b25000;
@@ -38,6 +41,8 @@
     --footer: rgba(255, 255, 255, 0.03);
     --button-border: rgba(255, 255, 255, 0.16);
     --sidebar: #2a2a2d;
+    --chrome: #2a2a2d;
+    --chrome-line: rgba(0, 0, 0, 0.6);
     --field: #1a1a1c;
     --field-border: rgba(255, 255, 255, 0.26);
     --accent: #64d2ff;

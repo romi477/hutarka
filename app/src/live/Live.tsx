@@ -620,6 +620,13 @@ export function Live() {
       className="flex h-screen flex-col"
       style={{ background: "var(--bg-solid)", color: "var(--fg)" }}
     >
+      <header
+        className="shrink-0 [&>*:last-child]:border-b-0"
+        style={{
+          background: "var(--chrome)",
+          borderBottom: "1px solid var(--chrome-line)",
+        }}
+      >
       <div
         className="flex flex-col gap-1 border-b px-4 py-2"
         style={{ borderColor: "var(--line)" }}
@@ -902,6 +909,7 @@ export function Live() {
           </div>
         </div>
       )}
+      </header>
       <div className="relative min-h-0 flex-1">
         <div
           ref={scroller}
@@ -956,10 +964,14 @@ export function Live() {
           </button>
         )}
       </div>
-      <div
-        className="flex flex-wrap items-center gap-2 border-t px-4 py-1.5"
-        style={{ borderColor: "var(--line)" }}
+      <footer
+        className="shrink-0"
+        style={{
+          background: "var(--chrome)",
+          borderTop: "1px solid var(--chrome-line)",
+        }}
       >
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
         {status?.folder && (
           <button
             type="button"
@@ -992,7 +1004,7 @@ export function Live() {
       </div>
       {liveNow && (
         <div
-          className="flex items-center justify-center gap-2 border-t px-4 py-1.5"
+          className="flex items-center justify-center gap-2 border-t px-4 py-2"
           style={{ borderColor: "var(--line)" }}
         >
           <button
@@ -1013,6 +1025,7 @@ export function Live() {
           </button>
         </div>
       )}
+      </footer>
     </div>
   );
 }
