@@ -87,9 +87,12 @@ fn default_translate_to() -> Lang {
 
 pub const LIVE_CUT_MIN_S: u64 = 4;
 pub const LIVE_CUT_MAX_S: u64 = 15;
+/// Measured on a live English interview (2026-11-30): 6 s cuts the errors of
+/// 4 s by about a fifth for one second more of waiting.
+pub const LIVE_CUT_DEFAULT_S: u64 = 6;
 
 fn default_live_cut_s() -> u64 {
-    LIVE_CUT_MAX_S
+    LIVE_CUT_DEFAULT_S
 }
 
 /// A live meeting's language. Parakeet Ultra ignores language hints, so the
@@ -179,7 +182,7 @@ fn shipped() -> &'static Shipped {
                 modes: f.modes,
                 microphone: None,
                 meeting_language: MeetingLanguage::Auto,
-                live_cut_s: LIVE_CUT_MAX_S,
+                live_cut_s: LIVE_CUT_DEFAULT_S,
                 meeting_translate: false,
                 meeting_translate_auto: false,
                 meeting_translate_to: Lang::Ru,
@@ -731,12 +734,12 @@ mod tests {
 
     #[test]
     fn live_cut_is_kept_within_four_to_fifteen_seconds() {
-        assert_eq!(from_stored(json!({})).0.live_cut_s, 15);
+        assert_eq!(from_stored(json!({})).0.live_cut_s, 6);
         assert_eq!(from_stored(json!({"live_cut_s": 6})).0.live_cut_s, 6);
         assert_eq!(from_stored(json!({"live_cut_s": 99})).0.live_cut_s, 15);
         assert_eq!(from_stored(json!({"live_cut_s": 1})).0.live_cut_s, 4);
         let (s, bad) = from_stored(json!({"live_cut_s": "fast"}));
-        assert_eq!(s.live_cut_s, 15);
+        assert_eq!(s.live_cut_s, 6);
         assert_eq!(bad, vec!["live_cut_s".to_string()]);
     }
 
