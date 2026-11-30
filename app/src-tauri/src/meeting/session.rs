@@ -140,6 +140,7 @@ struct Meeting {
 }
 
 type OnFinished = Arc<dyn Fn(&Path) + Send + Sync>;
+type OnMoved = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
 
 pub struct Meetings {
     helper: PathBuf,
@@ -150,6 +151,7 @@ pub struct Meetings {
     ended: Arc<Condvar>,
     on_change: Arc<dyn Fn() + Send + Sync>,
     on_finished: Option<OnFinished>,
+    on_moved: Option<OnMoved>,
     live_factory: Option<Arc<LiveFactory>>,
     max_piece: MaxPiece,
     on_line: OnLine,
@@ -168,12 +170,27 @@ impl Meetings {
             ended: Arc::default(),
             on_change: Arc::from(on_change),
             on_finished: None,
+            on_moved: None,
             live_factory: None,
             max_piece: MaxPiece::default(),
             on_line: Arc::new(|_| {}),
             // Finishing pads a pause up to Stop: about 8 s for an hour.
             stop_timeout: Duration::from_secs(30),
             restart_delay: Duration::from_secs(1),
+        }
+    }
+
+    /// Called (no lock held) after a meeting folder was renamed.
+    pub fn with_moved(mut self, on_moved: OnMoved) -> Self {
+        self.on_moved = Some(on_moved);
+        self
+    }
+
+    fn report_move(&self, from: &Path, to: &Path) {
+        if from != to
+            && let Some(moved) = &self.on_moved
+        {
+            moved(from, to);
         }
     }
 
@@ -267,6 +284,9 @@ impl Meetings {
                 .map_err(|e| format!("Cannot rename meeting folder: {e}"))
         };
         drop(inner);
+        if let Ok(new_dir) = &result {
+            self.report_move(dir, new_dir);
+        }
         (self.on_change)();
         result
     }
@@ -503,6 +523,7 @@ impl Meetings {
         };
         self.ended.notify_all();
         log::info!("meeting recording finished in {}", moved.display());
+        self.report_move(dir, &moved);
         if let Some(finished) = &self.on_finished {
             finished(&moved);
             self.lock().finishing_jobs.remove(&moved);
@@ -608,6 +629,7 @@ impl Meetings {
             ended: self.ended.clone(),
             on_change: self.on_change.clone(),
             on_finished: self.on_finished.clone(),
+            on_moved: self.on_moved.clone(),
             live_factory: self.live_factory.clone(),
             max_piece: self.max_piece.clone(),
             on_line: self.on_line.clone(),
@@ -1391,6 +1413,27 @@ exit 0
         thread.join().unwrap();
         assert_eq!(rename.unwrap_err(), "Wait for the transcription to finish");
         assert!(meetings.set_name(&dir, "Changed").unwrap().is_dir());
+    }
+
+    #[test]
+    fn renames_are_reported_from_stop_and_from_a_finished_meeting() {
+        let f = fake(Opts::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let meetings = f
+            .meetings
+            .with_moved(Arc::new(move |from, to| {
+                tx.send((from.to_owned(), to.to_owned())).unwrap()
+            }));
+        meetings.start().unwrap();
+        let dir = meetings.status().dir.unwrap();
+        meetings.set_name(&dir, "Sync").unwrap();
+        assert!(rx.try_recv().is_err(), "a recording folder does not move");
+        meetings.stop();
+        let (from, synced) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(from, dir);
+        assert!(synced.to_string_lossy().ends_with("_Sync"));
+        let renamed = meetings.set_name(&synced, "Review").unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), (synced, renamed));
     }
 
     #[test]

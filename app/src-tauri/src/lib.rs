@@ -153,6 +153,7 @@ pub fn run() {
             let on_change = handle.clone();
             let on_line = handle.clone();
             let language = handle.clone();
+            let moved = handle.clone();
             let after_stop = app
                 .state::<transcriptions::Transcriptions>()
                 .inner()
@@ -177,6 +178,9 @@ pub fn run() {
                 if let Err(e) = after_stop.find_voices(dir.to_owned()) {
                     log::info!("meeting voices skipped in {}: {e}", dir.display());
                 }
+            }))
+            .with_moved(std::sync::Arc::new(move |from, to| {
+                moved.state::<translations::Translations>().moved(from, to);
             }));
             meetings.set_mic(app.state::<AppState>().settings().microphone);
             meetings.set_max_piece_ms(app.state::<AppState>().settings().live_cut_s * 1000);

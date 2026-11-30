@@ -19,6 +19,9 @@ use crate::windows;
 
 const MAX_TOKENS: u32 = 1024;
 pub const NO_KEY: &str = "No Anthropic API key";
+/// The line changed while its translation was out (Transcribe again, or
+/// another meeting in the folder's old path).
+pub const CHANGED: &str = "The transcript changed: translate the line again";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +111,13 @@ impl Queue {
             .retain(|j| !(j.dir == dir && j.source_file == source_file));
     }
 
+    /// The meeting folder was renamed: its waiting lines go with it.
+    fn moved(&mut self, from: &Path, to: &Path) {
+        for job in self.waiting.iter_mut().filter(|j| j.dir == from) {
+            job.dir = to.to_path_buf();
+        }
+    }
+
     fn pending(&self, dir: &Path, source_file: &str, to: Lang) -> Vec<u64> {
         self.running
             .iter()
@@ -176,6 +186,15 @@ async fn translate_one(
     if answer.is_empty() {
         return Err("Empty translation".into());
     }
+    // The file may have been replaced (Transcribe again) or another meeting
+    // may sit in this path now: the answer belongs only to the same line.
+    let now = crate::meeting::live::journal::read_file(&job.dir, job.source_file)
+        .ok()
+        .and_then(|lines| lines.into_iter().find(|l| l.n == job.n))
+        .map(|l| l.text);
+    if now.as_deref() != Some(line) {
+        return Err(CHANGED.into());
+    }
     translation::append(&job.dir, job.source_file, job.to, job.n, &answer)
         .map_err(|e| format!("Cannot save the translation: {e}"))?;
     Ok(answer)
@@ -221,6 +240,13 @@ impl Translations {
     pub fn forget(&self, dir: &Path, source_file: &str) {
         if let Ok(mut q) = self.queue.0.lock() {
             q.drop_folder(dir, source_file);
+        }
+    }
+
+    /// The meeting folder `from` is now `to`.
+    pub fn moved(&self, from: &Path, to: &Path) {
+        if let Ok(mut q) = self.queue.0.lock() {
+            q.moved(from, to);
         }
     }
 
@@ -414,6 +440,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn waiting_lines_follow_a_renamed_folder() {
+        let mut q = Queue::default();
+        q.push(job("/m/a", "live.jsonl", 1), false);
+        q.push(job("/m/b", "live.jsonl", 2), false);
+        q.moved(Path::new("/m/a"), Path::new("/m/a_Sync"));
+        assert_eq!(
+            q.pending(Path::new("/m/a_Sync"), "live.jsonl", Lang::Ru),
+            vec![1]
+        );
+        assert!(q.pending(Path::new("/m/a"), "live.jsonl", Lang::Ru).is_empty());
+        assert_eq!(q.pending(Path::new("/m/b"), "live.jsonl", Lang::Ru), vec![2]);
+    }
+
     #[tokio::test]
     async fn no_key_fails_without_a_request() {
         let d = tempfile::tempdir().expect("dir");
@@ -499,6 +539,33 @@ mod tests {
             translate_one(&job_3(d.path()), &prompt(), Some(client)).await,
             Ok("Мы выпустим это".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn an_answer_for_a_replaced_transcript_is_not_saved() {
+        let server = MockServer::start().await;
+        let d = tempfile::tempdir().expect("dir");
+        write_lines(d.path());
+        let dir = d.path().to_owned();
+        // Transcribe again replaces the file while the request is out.
+        Mock::given(method("POST"))
+            .respond_with(move |_: &wiremock::Request| {
+                let l = journal::line(3, Track::Them, 3000, 3900, "a different line");
+                std::fs::write(
+                    dir.join("live.jsonl"),
+                    format!("{}\n", serde_json::to_string(&l).expect("json")),
+                )
+                .expect("rewrite");
+                reply("Мы выпустим это")
+            })
+            .mount(&server)
+            .await;
+        let client = Client::new("k".into(), server.uri()).expect("client");
+        assert_eq!(
+            translate_one(&job_3(d.path()), &prompt(), Some(client)).await,
+            Err(CHANGED.to_string())
+        );
+        assert!(!d.path().join("live.ru.jsonl").exists());
     }
 
     #[tokio::test]
