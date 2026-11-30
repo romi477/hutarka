@@ -18,8 +18,8 @@ function length(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
-/** A button that says `done` for a moment after `run` succeeds; with
- * `icon`, an icon that turns into a check. */
+/** An icon button whose icon turns into a check and whose name says `done`
+ * for a moment after `run` succeeds. */
 function ActionButton({
   label,
   done,
@@ -30,7 +30,7 @@ function ActionButton({
 }: {
   label: string;
   done?: string;
-  icon?: IconName;
+  icon: IconName;
   /** Orange, for Delete. */
   warn?: boolean;
   run: () => Promise<unknown>;
@@ -45,23 +45,13 @@ function ActionButton({
         setTimeout(() => setShown(false), 1200);
       })
       .catch((e) => onError(String(e)));
-  if (icon)
-    return (
-      <IconButton
-        icon={shown ? "check" : icon}
-        label={shown && done ? done : label}
-        warn={warn}
-        onClick={onClick}
-      />
-    );
   return (
-    <button
-      type="button"
-      className="btn h-6 rounded-md px-2 text-[12px]"
+    <IconButton
+      icon={shown ? "check" : icon}
+      label={shown && done ? done : label}
+      warn={warn}
       onClick={onClick}
-    >
-      {shown ? done : label}
-    </button>
+    />
   );
 }
 
@@ -99,7 +89,8 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
           {facts.join(" · ")}
         </div>
         <ActionButton
-          label="Open"
+          label="Manage"
+          icon="settings"
           run={() => meetings.open(m.folder)}
           onError={onError}
         />

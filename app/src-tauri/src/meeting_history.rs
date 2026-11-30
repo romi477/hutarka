@@ -1,5 +1,5 @@
 //! History › Meetings: every meeting folder with its length and live
-//! transcript, and Copy, Export, Open, Show in Finder and Delete for one.
+//! transcript, and Manage, Copy, Export, Show in Finder and Delete for one.
 
 use std::path::{Path, PathBuf};
 

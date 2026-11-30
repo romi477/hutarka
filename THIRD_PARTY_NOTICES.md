@@ -60,7 +60,7 @@ SOFTWARE.
 
 ## Lucide
 
-Icon paths (`languages`, `rotate-cw`, `copy`, `check`, `trash-2`, `folder-open`, `file-down`) in `app/src/lib/icons.tsx` are taken from [Lucide](https://github.com/lucide-icons/lucide), ISC License.
+Icon paths (`languages`, `rotate-cw`, `copy`, `check`, `trash-2`, `folder-open`, `file-down`, `settings`) in `app/src/lib/icons.tsx` are taken from [Lucide](https://github.com/lucide-icons/lucide), ISC License.
 
 ```
 ISC License
