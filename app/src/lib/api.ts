@@ -448,10 +448,11 @@ export const live = {
     invoke<void>("live_set_name", { folder, name }),
   reveal: (folder: string) => invoke<void>("live_reveal", { folder }),
   setPinned: (pinned: boolean) => invoke("live_set_pinned", { pinned }),
-  copyAll: (source: TranscriptSource) => invoke("live_copy_all", { source }),
+  copyAll: (folder: string, source: TranscriptSource) =>
+    invoke("live_copy_all", { folder, source }),
   /** Save panel, then a Markdown file; false when cancelled. */
-  exportMd: (source: TranscriptSource) =>
-    invoke<boolean>("live_export", { source }),
+  exportMd: (folder: string, source: TranscriptSource) =>
+    invoke<boolean>("live_export", { folder, source }),
   /** Pause or Resume the meeting, as in the menu. */
   pause: (paused: boolean) => invoke("live_pause", { paused }),
   /** Stop the meeting; the window hears `ended` once its files are done. */

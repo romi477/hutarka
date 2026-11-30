@@ -318,9 +318,19 @@ pub fn live_stop(app: AppHandle) {
     std::thread::spawn(move || app.state::<Meetings>().stop());
 }
 
+/// The meeting folder the window's lines come from: the window names it,
+/// so a command never acts on a meeting the window has not shown yet.
+/// Empty: no meeting.
+fn shown_dir(root: &Path, folder: &str) -> Result<Option<PathBuf>, String> {
+    if folder.is_empty() {
+        return Ok(None);
+    }
+    crate::meeting_history::folder_in(root, folder).map(Some)
+}
+
 #[tauri::command]
-pub fn live_copy_all(app: AppHandle, source: Option<String>) -> Result<(), String> {
-    match current(&app).0 {
+pub fn live_copy_all(app: AppHandle, folder: String, source: Option<String>) -> Result<(), String> {
+    match shown_dir(app.state::<Meetings>().root(), &folder)? {
         Some(dir) => copy_source(&app, &dir, source.as_deref()),
         None => copy_meeting_lines(&app, &[]),
     }
@@ -346,8 +356,12 @@ fn copy_meeting_lines(app: &AppHandle, lines: &[Line]) -> Result<(), String> {
 /// Asks where to save the shown transcript as Markdown and writes it.
 /// `false` when the save panel was cancelled.
 #[tauri::command]
-pub async fn live_export(app: AppHandle, source: Option<String>) -> Result<bool, String> {
-    let Some(dir) = current(&app).0 else {
+pub async fn live_export(
+    app: AppHandle,
+    folder: String,
+    source: Option<String>,
+) -> Result<bool, String> {
+    let Some(dir) = shown_dir(app.state::<Meetings>().root(), &folder)? else {
         return Err("no live transcript to export".into());
     };
     export_source(&app, &dir, LIVE, source.as_deref())
@@ -549,6 +563,18 @@ mod tests {
             text: text.into(),
             echo,
         }
+    }
+
+    #[test]
+    fn copy_and_export_act_on_the_folder_the_window_shows() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("2026-11-30_1007_A")).unwrap();
+        assert_eq!(shown_dir(root.path(), ""), Ok(None));
+        assert_eq!(
+            shown_dir(root.path(), "2026-11-30_1007_A"),
+            Ok(Some(root.path().join("2026-11-30_1007_A")))
+        );
+        assert!(shown_dir(root.path(), "2026-11-30_1008_B").is_err());
     }
 
     #[test]

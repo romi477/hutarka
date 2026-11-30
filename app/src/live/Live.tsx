@@ -534,8 +534,9 @@ export function Live() {
   };
 
   const copyAll = () => {
+    // The folder of the lines on screen, not of a meeting still loading.
     live
-      .copyAll(source)
+      .copyAll(folder.current ?? "", source)
       .then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1200);
@@ -545,7 +546,7 @@ export function Live() {
 
   const exportMd = () => {
     live
-      .exportMd(source)
+      .exportMd(folder.current ?? "", source)
       .then((saved) => {
         if (!saved) return;
         setExported(true);
