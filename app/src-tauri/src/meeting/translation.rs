@@ -11,8 +11,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::meeting::live::journal::{self, Line};
 use crate::meeting::protocol::Track;
+use crate::translator::Lang;
 
-/// Lines shorter than this are not translated by Auto ("yes", "sure, ok").
+/// Which of the other side's lines Auto translates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Selection {
+    /// Lines of a few words or more: no "yes", "sure, ok".
+    #[default]
+    Essential,
+    /// Every line of theirs.
+    Full,
+}
+
+/// Lines shorter than this are left out by Essential ("yes", "sure, ok").
 const AUTO_MIN_WORDS: usize = 4;
 /// Shown lines before the translated one, sent as context.
 const CONTEXT_LINES: usize = 2;
@@ -23,25 +35,29 @@ struct Row {
     text: String,
 }
 
-/// The translations file of a transcript file.
-pub fn file_for(source_file: &str) -> Option<&'static str> {
+/// The translations file of a transcript file in one language:
+/// `live.jsonl` into German is `live.de.jsonl`.
+pub fn file_for(source_file: &str, to: Lang) -> Option<String> {
     match source_file {
-        "live.jsonl" => Some("live.ru.jsonl"),
-        "transcript.jsonl" => Some("transcript.ru.jsonl"),
+        "live.jsonl" | "transcript.jsonl" => Some(format!(
+            "{}.{}.jsonl",
+            source_file.trim_end_matches(".jsonl"),
+            to.code()
+        )),
         _ => None,
     }
 }
 
-fn path_for(dir: &Path, source_file: &str) -> io::Result<std::path::PathBuf> {
-    file_for(source_file)
+fn path_for(dir: &Path, source_file: &str, to: Lang) -> io::Result<std::path::PathBuf> {
+    file_for(source_file, to)
         .map(|f| dir.join(f))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown transcript file"))
 }
 
 /// Saved translations by line number; the last row of a line wins, broken
 /// rows are skipped. No file: none.
-pub fn read(dir: &Path, source_file: &str) -> io::Result<BTreeMap<u64, String>> {
-    let file = match fs::File::open(path_for(dir, source_file)?) {
+pub fn read(dir: &Path, source_file: &str, to: Lang) -> io::Result<BTreeMap<u64, String>> {
+    let file = match fs::File::open(path_for(dir, source_file, to)?) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) => return Err(e),
@@ -57,8 +73,8 @@ pub fn read(dir: &Path, source_file: &str) -> io::Result<BTreeMap<u64, String>> 
 
 /// Appends one translation. The folder must exist: a meeting renamed
 /// meanwhile is an error, never a new folder.
-pub fn append(dir: &Path, source_file: &str, n: u64, text: &str) -> io::Result<()> {
-    let path = path_for(dir, source_file)?;
+pub fn append(dir: &Path, source_file: &str, to: Lang, n: u64, text: &str) -> io::Result<()> {
+    let path = path_for(dir, source_file, to)?;
     if !dir.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -77,19 +93,24 @@ pub fn append(dir: &Path, source_file: &str, n: u64, text: &str) -> io::Result<(
         .write_all(&row)
 }
 
-/// Deletes the translations of a transcript file (it was replaced).
-pub fn remove(dir: &Path, source_file: &str) -> io::Result<()> {
-    match fs::remove_file(path_for(dir, source_file)?) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+/// Deletes the translations of a transcript file in every language (it
+/// was replaced).
+pub fn remove_all(dir: &Path, source_file: &str) -> io::Result<()> {
+    for to in Lang::ALL {
+        match fs::remove_file(path_for(dir, source_file, to)?) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
-/// Translated by Auto: the other side's lines of a few words or more.
-pub fn eligible(line: &Line) -> bool {
+/// Translated by Auto: the other side's lines; Essential only those of a
+/// few words or more.
+pub fn eligible(line: &Line, selection: Selection) -> bool {
     line.track == Track::Them
         && !line.echo
-        && line.text.split_whitespace().count() >= AUTO_MIN_WORDS
+        && (selection == Selection::Full || line.text.split_whitespace().count() >= AUTO_MIN_WORDS)
 }
 
 /// The text sent for line `n`: up to two shown lines before it as context,
@@ -115,6 +136,7 @@ mod tests {
     use super::*;
     use crate::meeting::live::journal;
     use crate::meeting::protocol::Track;
+    use crate::translator::Lang;
 
     fn line(n: u64, track: Track, text: &str) -> Line {
         journal::line(n, track, n * 1000, n * 1000 + 900, text)
@@ -122,23 +144,29 @@ mod tests {
 
     #[test]
     fn translation_files_sit_next_to_their_source() {
-        assert_eq!(file_for("live.jsonl"), Some("live.ru.jsonl"));
-        assert_eq!(file_for("transcript.jsonl"), Some("transcript.ru.jsonl"));
-        assert_eq!(file_for("x"), None);
+        assert_eq!(
+            file_for("live.jsonl", Lang::Ru).as_deref(),
+            Some("live.ru.jsonl")
+        );
+        assert_eq!(
+            file_for("transcript.jsonl", Lang::De).as_deref(),
+            Some("transcript.de.jsonl")
+        );
+        assert_eq!(file_for("x", Lang::Ru), None);
     }
 
     #[test]
     fn last_row_for_a_line_wins_and_broken_rows_are_skipped() {
         let d = tempfile::tempdir().expect("dir");
-        append(d.path(), "live.jsonl", 3, "а").expect("append");
+        append(d.path(), "live.jsonl", Lang::Ru, 3, "а").expect("append");
         std::fs::OpenOptions::new()
             .append(true)
             .open(d.path().join("live.ru.jsonl"))
             .and_then(|mut f| std::io::Write::write_all(&mut f, b"{\n"))
             .expect("broken row");
-        append(d.path(), "live.jsonl", 3, "б").expect("append");
-        append(d.path(), "live.jsonl", 5, "в").expect("append");
-        let read = read(d.path(), "live.jsonl").expect("read");
+        append(d.path(), "live.jsonl", Lang::Ru, 3, "б").expect("append");
+        append(d.path(), "live.jsonl", Lang::Ru, 5, "в").expect("append");
+        let read = read(d.path(), "live.jsonl", Lang::Ru).expect("read");
         assert_eq!(
             read,
             BTreeMap::from([(3, "б".to_string()), (5, "в".to_string())])
@@ -148,40 +176,57 @@ mod tests {
     #[test]
     fn no_translation_file_is_an_empty_map() {
         let d = tempfile::tempdir().expect("dir");
-        assert!(read(d.path(), "transcript.jsonl").expect("read").is_empty());
+        assert!(
+            read(d.path(), "transcript.jsonl", Lang::Ru)
+                .expect("read")
+                .is_empty()
+        );
+        append(d.path(), "live.jsonl", Lang::De, 1, "Hallo").expect("append");
+        assert!(
+            read(d.path(), "live.jsonl", Lang::Ru)
+                .expect("read")
+                .is_empty()
+        );
     }
 
     #[test]
     fn append_into_a_missing_folder_fails() {
         let d = tempfile::tempdir().expect("dir");
         let gone = d.path().join("gone");
-        assert!(append(&gone, "live.jsonl", 1, "x").is_err());
+        assert!(append(&gone, "live.jsonl", Lang::Ru, 1, "x").is_err());
         assert!(!gone.exists());
     }
 
     #[test]
-    fn removing_translations_keeps_the_other_source() {
+    fn removing_translations_takes_every_language_and_keeps_the_other_source() {
         let d = tempfile::tempdir().expect("dir");
-        append(d.path(), "live.jsonl", 1, "a").expect("append");
-        append(d.path(), "transcript.jsonl", 1, "b").expect("append");
-        remove(d.path(), "transcript.jsonl").expect("remove");
-        remove(d.path(), "transcript.jsonl").expect("missing is fine");
+        append(d.path(), "live.jsonl", Lang::Ru, 1, "a").expect("append");
+        append(d.path(), "transcript.jsonl", Lang::Ru, 1, "b").expect("append");
+        append(d.path(), "transcript.jsonl", Lang::Es, 1, "c").expect("append");
+        remove_all(d.path(), "transcript.jsonl").expect("remove");
+        remove_all(d.path(), "transcript.jsonl").expect("missing is fine");
         assert!(!d.path().join("transcript.ru.jsonl").exists());
+        assert!(!d.path().join("transcript.es.jsonl").exists());
         assert!(d.path().join("live.ru.jsonl").exists());
     }
 
     #[test]
-    fn only_their_lines_of_four_words_are_eligible() {
-        assert!(eligible(&line(1, Track::Them, "we will ship it")));
-        assert!(!eligible(&line(2, Track::Them, "yes sure ok")));
-        assert!(!eligible(&line(
-            3,
-            Track::Me,
-            "one two three four five six"
-        )));
-        let mut echo = line(4, Track::Them, "one two three four five six");
-        echo.echo = true;
-        assert!(!eligible(&echo));
+    fn essential_takes_their_lines_of_four_words_full_takes_all_of_theirs() {
+        use Selection::{Essential, Full};
+        assert!(eligible(
+            &line(1, Track::Them, "we will ship it"),
+            Essential
+        ));
+        assert!(!eligible(&line(2, Track::Them, "yes sure ok"), Essential));
+        assert!(eligible(&line(2, Track::Them, "yes sure ok"), Full));
+        assert!(eligible(&line(2, Track::Them, "Yeah."), Full));
+        for selection in [Essential, Full] {
+            let mine = line(3, Track::Me, "one two three four five six");
+            assert!(!eligible(&mine, selection));
+            let mut echo = line(4, Track::Them, "one two three four five six");
+            echo.echo = true;
+            assert!(!eligible(&echo, selection));
+        }
     }
 
     #[test]

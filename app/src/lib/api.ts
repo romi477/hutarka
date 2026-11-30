@@ -111,7 +111,14 @@ export interface SettingsView {
   meeting_translate: boolean;
   /** The other side's lines are translated without asking. */
   meeting_translate_auto: boolean;
+  /** What meeting lines are translated into. */
+  meeting_translate_to: Lang;
+  /** Which of the other side's lines Auto translates. */
+  meeting_translate_selection: Selection;
 }
+
+/** Essential: their lines of four words or more; Full: all their lines. */
+export type Selection = "essential" | "full";
 
 /** Auto: Parakeet Ultra, language found per piece. Russian: GigaAM v3. */
 export type MeetingLanguage = "auto" | "russian";
@@ -389,20 +396,34 @@ export type LiveSnapshot = {
 export interface TranslationEvent {
   folder: string;
   source: TranscriptSource;
+  to: Lang;
   n: number;
   state: "queued" | "done" | "error";
   text: string | null;
   error: string | null;
 }
 
-/** Russian translations of meeting lines. */
+/** The meeting window's translation choices, as saved in settings. */
+export type TranslateChoice = {
+  on: boolean;
+  auto: boolean;
+  to: Lang;
+  selection: Selection;
+};
+
+/** Translations of meeting lines. */
 export const translate = {
   /** One line, before the lines Auto queued. */
-  line: (folder: string, source: TranscriptSource, n: number) =>
-    invoke<void>("meeting_translate", { folder, source, n }),
+  line: (folder: string, source: TranscriptSource, to: Lang, n: number) =>
+    invoke<void>("meeting_translate", { folder, source, to, n }),
   /** Every line Auto translates that has no translation yet. */
-  auto: (folder: string, source: TranscriptSource) =>
-    invoke<void>("meeting_translate_auto", { folder, source }),
+  auto: (
+    folder: string,
+    source: TranscriptSource,
+    to: Lang,
+    selection: Selection,
+  ) =>
+    invoke<void>("meeting_translate_auto", { folder, source, to, selection }),
   onEvent: (f: (e: TranslationEvent) => void): Promise<UnlistenFn> =>
     listen<TranslationEvent>("meeting:translation", (e) => f(e.payload)),
 };
@@ -411,9 +432,8 @@ export const translate = {
 export const live = {
   snapshot: (source?: TranscriptSource) =>
     invoke<LiveSnapshot>("live_snapshot", { source }),
-  /** Saves Translate and Auto; Translate makes the window twice as wide. */
-  setTranslate: (on: boolean, auto: boolean) =>
-    invoke<void>("live_set_translate", { on, auto }),
+  /** Saves the Translate choices; Translate makes the window twice as wide. */
+  setTranslate: (t: TranslateChoice) => invoke<void>("live_set_translate", t),
   setName: (folder: string, name: string) =>
     invoke<void>("live_set_name", { folder, name }),
   reveal: (folder: string) => invoke<void>("live_reveal", { folder }),

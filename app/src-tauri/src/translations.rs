@@ -15,6 +15,7 @@ use crate::lookup::AppState;
 use crate::meeting::live::journal;
 use crate::meeting::translation;
 use crate::settings::PromptSpec;
+use crate::translator::{Lang, render};
 use crate::windows;
 
 const MAX_TOKENS: u32 = 1024;
@@ -25,6 +26,8 @@ pub const NO_KEY: &str = "No Anthropic API key";
 pub struct TranslationEvent {
     pub folder: String,
     pub source: &'static str,
+    /// The language code: `ru`, `de`…
+    pub to: Lang,
     pub n: u64,
     /// `queued`, `done` or `error`.
     pub state: &'static str,
@@ -38,6 +41,7 @@ pub struct Job {
     pub dir: PathBuf,
     /// `live.jsonl` or `transcript.jsonl`.
     pub source_file: &'static str,
+    pub to: Lang,
     pub n: u64,
 }
 
@@ -50,6 +54,7 @@ impl Job {
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             source: source_name(self.source_file),
+            to: self.to,
             n: self.n,
             state,
             text: None,
@@ -104,11 +109,11 @@ impl Queue {
             .retain(|j| !(j.dir == dir && j.source_file == source_file));
     }
 
-    fn pending(&self, dir: &Path, source_file: &str) -> Vec<u64> {
+    fn pending(&self, dir: &Path, source_file: &str, to: Lang) -> Vec<u64> {
         self.running
             .iter()
             .chain(self.waiting.iter())
-            .filter(|j| j.dir == dir && j.source_file == source_file)
+            .filter(|j| j.dir == dir && j.source_file == source_file && j.to == to)
             .map(|j| j.n)
             .collect()
     }
@@ -144,7 +149,7 @@ async fn translate_one(
     let lines = journal::read_file(&job.dir, job.source_file)
         .map_err(|e| format!("Cannot read the transcript: {e}"))?;
     let text = translation::user_text(&lines, job.n).ok_or("Line not found")?;
-    let mut req = Request::new(prompt.model.clone(), prompt.system.clone(), text);
+    let mut req = Request::new(prompt.model.clone(), render(&prompt.system, job.to), text);
     req.effort = prompt.effort;
     req.max_tokens = MAX_TOKENS;
     let answer = client.complete(&req).await.map_err(|e| e.to_string())?;
@@ -152,7 +157,7 @@ async fn translate_one(
     if answer.is_empty() {
         return Err("Empty translation".into());
     }
-    translation::append(&job.dir, job.source_file, job.n, &answer)
+    translation::append(&job.dir, job.source_file, job.to, job.n, &answer)
         .map_err(|e| format!("Cannot save the translation: {e}"))?;
     Ok(answer)
 }
@@ -200,12 +205,12 @@ impl Translations {
         }
     }
 
-    /// Lines of a transcript file waiting or being translated.
-    pub fn pending(&self, dir: &Path, source_file: &str) -> Vec<u64> {
+    /// Lines of a transcript file waiting or being translated into `to`.
+    pub fn pending(&self, dir: &Path, source_file: &str, to: Lang) -> Vec<u64> {
         self.queue
             .0
             .lock()
-            .map(|q| q.pending(dir, source_file))
+            .map(|q| q.pending(dir, source_file, to))
             .unwrap_or_default()
     }
 }
@@ -283,13 +288,14 @@ mod tests {
         Job {
             dir: PathBuf::from(dir),
             source_file,
+            to: Lang::Ru,
             n,
         }
     }
 
     fn prompt() -> PromptSpec {
         PromptSpec {
-            system: "translate".into(),
+            system: "Translate into {to}.".into(),
             model: "claude-haiku-5-5".into(),
             effort: Effort::Low,
         }
@@ -335,9 +341,22 @@ mod tests {
         assert!(!q.push(j1.clone(), false));
         assert_eq!(q.next(), Some(j1.clone()));
         assert!(!q.push(j1.clone(), false));
-        assert_eq!(q.pending(Path::new("/a"), "live.jsonl"), vec![1]);
+        assert_eq!(q.pending(Path::new("/a"), "live.jsonl", Lang::Ru), vec![1]);
         q.done(&j1);
         assert!(q.push(j1, false));
+    }
+
+    #[test]
+    fn same_line_into_another_language_is_its_own_job() {
+        let mut q = Queue::default();
+        let ru = job("/a", "live.jsonl", 1);
+        let de = Job {
+            to: Lang::De,
+            ..ru.clone()
+        };
+        assert!(q.push(ru, false));
+        assert!(q.push(de, false));
+        assert_eq!(q.pending(Path::new("/a"), "live.jsonl", Lang::De), vec![1]);
     }
 
     #[test]
@@ -364,9 +383,15 @@ mod tests {
         q.push(job("/a", "transcript.jsonl", 2), false);
         q.push(job("/b", "transcript.jsonl", 3), false);
         q.drop_folder(Path::new("/a"), "transcript.jsonl");
-        assert_eq!(q.pending(Path::new("/a"), "live.jsonl"), vec![1]);
-        assert!(q.pending(Path::new("/a"), "transcript.jsonl").is_empty());
-        assert_eq!(q.pending(Path::new("/b"), "transcript.jsonl"), vec![3]);
+        assert_eq!(q.pending(Path::new("/a"), "live.jsonl", Lang::Ru), vec![1]);
+        assert!(
+            q.pending(Path::new("/a"), "transcript.jsonl", Lang::Ru)
+                .is_empty()
+        );
+        assert_eq!(
+            q.pending(Path::new("/b"), "transcript.jsonl", Lang::Ru),
+            vec![3]
+        );
     }
 
     #[tokio::test]
@@ -376,6 +401,7 @@ mod tests {
         let j = Job {
             dir: d.path().to_owned(),
             source_file: "live.jsonl",
+            to: Lang::Ru,
             n: 3,
         };
         assert_eq!(
@@ -391,6 +417,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/v1/messages"))
             .and(body_string_contains("<line>\\nwe will ship it\\n</line>"))
+            .and(body_string_contains("Translate into Russian."))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "content": [{"type": "text", "text": "<translation>Мы выпустим это</translation>"}],
                 "stop_reason": "end_turn"
@@ -403,6 +430,7 @@ mod tests {
         let j = Job {
             dir: d.path().to_owned(),
             source_file: "live.jsonl",
+            to: Lang::Ru,
             n: 3,
         };
         let client = Client::new("k".into(), server.uri()).expect("client");
@@ -410,7 +438,7 @@ mod tests {
             translate_one(&j, &prompt(), Some(client)).await,
             Ok("Мы выпустим это".to_string())
         );
-        let saved = translation::read(d.path(), "live.jsonl").expect("read");
+        let saved = translation::read(d.path(), "live.jsonl", Lang::Ru).expect("read");
         assert_eq!(saved.get(&3).map(String::as_str), Some("Мы выпустим это"));
     }
 
@@ -421,6 +449,7 @@ mod tests {
         let j = Job {
             dir: d.path().to_owned(),
             source_file: "live.jsonl",
+            to: Lang::Ru,
             n: 9,
         };
         let client = Client::new("k".into(), "http://127.0.0.1:9".into()).expect("client");

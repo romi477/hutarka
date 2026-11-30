@@ -109,7 +109,7 @@ pub fn run(
         check()?;
         fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())?;
         // Line numbers of the old transcript no longer match.
-        if let Err(e) = super::translation::remove(dir, FILE) {
+        if let Err(e) = super::translation::remove_all(dir, FILE) {
             log::warn!("cannot remove old translations: {e}");
         }
         Ok(())

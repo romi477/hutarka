@@ -3,6 +3,7 @@
 //! written by Hutarka itself (see `settings_file`), never sent to a webview.
 //! Starting values come from `resources/default-settings.json`, not code.
 
+use crate::meeting::translation::Selection;
 use std::sync::OnceLock;
 
 use hutarka_llm::{Effort, Request};
@@ -72,6 +73,16 @@ pub struct Settings {
     /// The other side's lines are translated without asking.
     #[serde(default)]
     pub meeting_translate_auto: bool,
+    /// What meeting lines are translated into.
+    #[serde(default = "default_translate_to")]
+    pub meeting_translate_to: Lang,
+    /// Which of the other side's lines Auto translates.
+    #[serde(default)]
+    pub meeting_translate_selection: Selection,
+}
+
+fn default_translate_to() -> Lang {
+    Lang::Ru
 }
 
 pub const LIVE_CUT_MIN_S: u64 = 4;
@@ -171,6 +182,8 @@ fn shipped() -> &'static Shipped {
                 live_cut_s: LIVE_CUT_MAX_S,
                 meeting_translate: false,
                 meeting_translate_auto: false,
+                meeting_translate_to: Lang::Ru,
+                meeting_translate_selection: Selection::Essential,
             },
             template,
             previous_templates: f.previous_translate_templates,
@@ -396,6 +409,8 @@ pub struct SettingsView {
     pub live_cut_s: u64,
     pub meeting_translate: bool,
     pub meeting_translate_auto: bool,
+    pub meeting_translate_to: Lang,
+    pub meeting_translate_selection: Selection,
 }
 
 /// Last six characters of a key of at least 20 (real keys are ~100).
@@ -421,6 +436,8 @@ impl From<&Settings> for SettingsView {
             live_cut_s: s.live_cut_s,
             meeting_translate: s.meeting_translate,
             meeting_translate_auto: s.meeting_translate_auto,
+            meeting_translate_to: s.meeting_translate_to,
+            meeting_translate_selection: s.meeting_translate_selection,
         }
     }
 }
@@ -553,6 +570,18 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         obj.get("meeting_translate_auto"),
         "meeting_translate_auto",
         &mut s.meeting_translate_auto,
+        &mut bad,
+    );
+    take(
+        obj.get("meeting_translate_to"),
+        "meeting_translate_to",
+        &mut s.meeting_translate_to,
+        &mut bad,
+    );
+    take(
+        obj.get("meeting_translate_selection"),
+        "meeting_translate_selection",
+        &mut s.meeting_translate_selection,
         &mut bad,
     );
     match obj.get("targets") {
@@ -830,6 +859,22 @@ mod tests {
         assert_eq!(s.prompts.meeting, defaults().prompts.meeting);
         assert!(!s.meeting_translate);
         assert!(!s.meeting_translate_auto);
+        assert_eq!(s.meeting_translate_to, Lang::Ru);
+        assert_eq!(s.meeting_translate_selection, Selection::Essential);
+    }
+
+    #[test]
+    fn translation_language_and_selection_are_kept() {
+        let (s, bad) = from_stored(json!({
+            "meeting_translate_to": "de",
+            "meeting_translate_selection": "full"
+        }));
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.meeting_translate_to, Lang::De);
+        assert_eq!(s.meeting_translate_selection, Selection::Full);
+        let (s, bad) = from_stored(json!({"meeting_translate_to": "xx"}));
+        assert_eq!(s.meeting_translate_to, Lang::Ru);
+        assert_eq!(bad, vec!["meeting_translate_to".to_string()]);
     }
 
     #[test]
@@ -864,7 +909,13 @@ mod tests {
     #[test]
     fn shipped_meeting_prompt_asks_for_the_tag_and_one_address() {
         let p = &defaults().prompts.meeting.system;
-        for word in ["<translation>", "</translation>", "«ты»", "«вы»"] {
+        for word in [
+            "<translation>",
+            "</translation>",
+            "{to}",
+            "informal",
+            "formal",
+        ] {
             assert!(p.contains(word), "{word}: {p}");
         }
     }
@@ -880,7 +931,7 @@ mod tests {
     #[test]
     fn shipped_meeting_prompt_keeps_context_out_of_the_answer() {
         let p = &defaults().prompts.meeting;
-        for word in ["<context>", "<line>", "Russian", "no Markdown"] {
+        for word in ["<context>", "<line>", "{to}", "no Markdown"] {
             assert!(p.system.contains(word), "{word}: {}", p.system);
         }
         assert_eq!(p.model, "claude-haiku-5-5");

@@ -10,6 +10,9 @@ import {
   translate,
   type TranscriptSource,
   type TranslationEvent,
+  type TranslateChoice,
+  type Lang,
+  LANG_NAMES,
   live,
   settings,
   speech,
@@ -222,8 +225,16 @@ export function Live() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [stopping, setStopping] = useState(false);
   const [now, setNow] = useState(Date.now());
-  const [translateOn, setTranslateOn] = useState(false);
-  const [autoOn, setAutoOn] = useState(false);
+  const [choice, setChoice] = useState<TranslateChoice>({
+    on: false,
+    auto: false,
+    to: "ru",
+    selection: "essential",
+  });
+  const translateOn = choice.on;
+  const autoOn = choice.auto;
+  // The language shown, for events that arrive between renders.
+  const shownTo = useRef<Lang>("ru");
   const [translations, setTranslations] = useState<Record<number, Translation>>(
     {},
   );
@@ -309,7 +320,11 @@ export function Live() {
       if (job.state === "failed") setError(job.error || "Transcription failed");
     });
     const offTranslation = translate.onEvent((e) => {
-      if (e.folder !== folder.current || e.source !== shownSource.current)
+      if (
+        e.folder !== folder.current ||
+        e.source !== shownSource.current ||
+        e.to !== shownTo.current
+      )
         return;
       setTranslations((prev) => ({
         ...prev,
@@ -339,8 +354,13 @@ export function Live() {
       settings.get().then((s) => {
         setLanguage(s.meeting_language);
         setCut(s.live_cut_s);
-        setTranslateOn(s.meeting_translate);
-        setAutoOn(s.meeting_translate_auto);
+        shownTo.current = s.meeting_translate_to;
+        setChoice({
+          on: s.meeting_translate,
+          auto: s.meeting_translate_auto,
+          to: s.meeting_translate_to,
+          selection: s.meeting_translate_selection,
+        });
       });
       speech.models().then(setModels);
     };
@@ -369,20 +389,37 @@ export function Live() {
   useEffect(() => {
     if (!translateOn || !autoOn || !meetingFolder || shown.length === 0) return;
     const t = setTimeout(() => {
-      translate.auto(meetingFolder, source).catch((e) => setError(String(e)));
+      translate
+        .auto(meetingFolder, source, choice.to, choice.selection)
+        .catch((e) => setError(String(e)));
     }, 300);
     return () => clearTimeout(t);
-  }, [translateOn, autoOn, meetingFolder, source, shown.length]);
+  }, [
+    translateOn,
+    autoOn,
+    meetingFolder,
+    source,
+    shown.length,
+    choice.to,
+    choice.selection,
+  ]);
 
-  const chooseTranslate = (on: boolean, auto: boolean) => {
-    setTranslateOn(on);
-    setAutoOn(auto);
-    live.setTranslate(on, auto).catch((e) => setError(String(e)));
+  const chooseTranslate = (patch: Partial<TranslateChoice>) => {
+    const next = { ...choice, ...patch };
+    setChoice(next);
+    const languageChanged = next.to !== shownTo.current;
+    shownTo.current = next.to;
+    if (languageChanged) setTranslations({});
+    live
+      .setTranslate(next)
+      // Another language: its own saved translations.
+      .then(() => languageChanged && load(source))
+      .catch((e) => setError(String(e)));
   };
 
   const translateLine = (n: number) => {
     if (!meetingFolder) return;
-    translate.line(meetingFolder, source, n).catch((e) =>
+    translate.line(meetingFolder, source, choice.to, n).catch((e) =>
       setTranslations((prev) => ({
         ...prev,
         [n]: { state: "error", error: String(e) },
@@ -658,12 +695,12 @@ export function Live() {
           <>
             <label
               className="flex h-6 items-center gap-1.5 text-[12px]"
-              title="Show a Russian translation next to every line"
+              title="Show a translation next to every line"
             >
               <input
                 type="checkbox"
                 checked={translateOn}
-                onChange={(e) => chooseTranslate(e.target.checked, autoOn)}
+                onChange={(e) => chooseTranslate({ on: e.target.checked })}
                 className="m-0 h-3.5 w-3.5"
               />
               Translate
@@ -689,20 +726,58 @@ export function Live() {
             className="flex items-center gap-2 border-l px-4 py-1"
             style={{ borderColor: "var(--line)" }}
           >
-            <span className="flex-1">Russian</span>
+            <select
+              aria-label="Translate into"
+              value={choice.to}
+              onChange={(e) => chooseTranslate({ to: e.target.value as Lang })}
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{
+                background: "var(--field)",
+                borderColor: "var(--border)",
+                color: "var(--fg)",
+              }}
+            >
+              {(Object.keys(LANG_NAMES) as Lang[]).map((l) => (
+                <option key={l} value={l}>
+                  {LANG_NAMES[l]}
+                </option>
+              ))}
+            </select>
+            <div className="flex-1" />
             <label
               className="flex items-center gap-1.5 text-[12px]"
               style={{ color: "var(--fg)" }}
-              title="Translate the other side's lines of four words or more without asking"
+              title="Translate the other side's lines without asking"
             >
               <input
                 type="checkbox"
                 checked={autoOn}
-                onChange={(e) => chooseTranslate(true, e.target.checked)}
+                onChange={(e) => chooseTranslate({ auto: e.target.checked })}
                 className="m-0 h-3.5 w-3.5"
               />
               Auto
             </label>
+            <select
+              aria-label="Lines Auto translates"
+              title="Essential: their lines of four words or more. Full: all their lines. Yours are never translated by Auto."
+              value={choice.selection}
+              disabled={!autoOn}
+              onChange={(e) =>
+                chooseTranslate({
+                  selection: e.target.value as TranslateChoice["selection"],
+                })
+              }
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{
+                background: "var(--field)",
+                borderColor: "var(--border)",
+                color: "var(--fg)",
+                opacity: autoOn ? 1 : 0.5,
+              }}
+            >
+              <option value="essential">Essential</option>
+              <option value="full">Full</option>
+            </select>
           </div>
         </div>
       )}

@@ -9,9 +9,12 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
+use crate::lookup::AppState;
 use crate::meeting::live::journal::{self, Line};
+use crate::meeting::translation::Selection;
 use crate::meeting::{self, Meetings, State, elapsed_label, translation};
 use crate::translations::{Job, Translations};
+use crate::translator::Lang;
 use crate::windows::LIVE;
 
 /// Window width without and with Translate.
@@ -198,11 +201,7 @@ fn show(app: &AppHandle) {
                 .unwrap_or_else(|| "Meeting".into()),
         )
         .inner_size(
-            if app
-                .state::<crate::lookup::AppState>()
-                .settings()
-                .meeting_translate
-            {
+            if app.state::<AppState>().settings().meeting_translate {
                 WIDE
             } else {
                 NARROW
@@ -249,11 +248,12 @@ pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnaps
     let (source, lines, translations, translating) = match dir {
         Some(dir) => {
             let (source, file) = source_file(&dir, source.as_deref())?;
+            let to = app.state::<AppState>().settings().meeting_translate_to;
             (
                 source,
                 journal::read_file(&dir, file).map_err(|e| e.to_string())?,
-                translation::read(&dir, file).map_err(|e| e.to_string())?,
-                app.state::<Translations>().pending(&dir, file),
+                translation::read(&dir, file, to).map_err(|e| e.to_string())?,
+                app.state::<Translations>().pending(&dir, file, to),
             )
         }
         None => ("live", Vec::new(), BTreeMap::new(), Vec::new()),
@@ -385,10 +385,19 @@ pub fn live_set_name(app: AppHandle, folder: String, name: String) -> Result<(),
 }
 
 /// Auto's lines: eligible, in reading order, not translated or queued yet.
-fn auto_lines(lines: &[Line], done: &BTreeMap<u64, String>, pending: &[u64]) -> Vec<u64> {
+fn auto_lines(
+    lines: &[Line],
+    selection: Selection,
+    done: &BTreeMap<u64, String>,
+    pending: &[u64],
+) -> Vec<u64> {
     journal::shown(lines)
         .into_iter()
-        .filter(|l| translation::eligible(l) && !done.contains_key(&l.n) && !pending.contains(&l.n))
+        .filter(|l| {
+            translation::eligible(l, selection)
+                && !done.contains_key(&l.n)
+                && !pending.contains(&l.n)
+        })
         .map(|l| l.n)
         .collect()
 }
@@ -410,6 +419,7 @@ pub fn meeting_translate(
     app: AppHandle,
     folder: String,
     source: String,
+    to: Lang,
     n: u64,
 ) -> Result<(), String> {
     let (dir, source_file) = translation_target(&app, &folder, &source)?;
@@ -417,6 +427,7 @@ pub fn meeting_translate(
         Job {
             dir,
             source_file,
+            to,
             n,
         },
         true,
@@ -430,17 +441,20 @@ pub fn meeting_translate_auto(
     app: AppHandle,
     folder: String,
     source: String,
+    to: Lang,
+    selection: Selection,
 ) -> Result<(), String> {
     let (dir, source_file) = translation_target(&app, &folder, &source)?;
     let lines = journal::read_file(&dir, source_file).map_err(|e| e.to_string())?;
-    let done = translation::read(&dir, source_file).map_err(|e| e.to_string())?;
+    let done = translation::read(&dir, source_file, to).map_err(|e| e.to_string())?;
     let jobs = app.state::<Translations>();
-    let pending = jobs.pending(&dir, source_file);
-    for n in auto_lines(&lines, &done, &pending) {
+    let pending = jobs.pending(&dir, source_file, to);
+    for n in auto_lines(&lines, selection, &done, &pending) {
         jobs.ask(
             Job {
                 dir: dir.clone(),
                 source_file,
+                to,
                 n,
             },
             false,
@@ -449,12 +463,21 @@ pub fn meeting_translate_auto(
     Ok(())
 }
 
-/// Saves Translate and Auto; Translate makes the window twice as wide.
+/// Saves Translate, Auto, the language and Auto's selection; Translate
+/// makes the window twice as wide.
 #[tauri::command]
-pub fn live_set_translate(app: AppHandle, on: bool, auto: bool) -> Result<(), String> {
+pub fn live_set_translate(
+    app: AppHandle,
+    on: bool,
+    auto: bool,
+    to: Lang,
+    selection: Selection,
+) -> Result<(), String> {
     crate::lookup::save_settings(&app, |s| {
         s.meeting_translate = on;
         s.meeting_translate_auto = auto;
+        s.meeting_translate_to = to;
+        s.meeting_translate_selection = selection;
         Ok(())
     })?;
     if let Some(window) = app.get_webview_window(LIVE) {
@@ -548,7 +571,14 @@ mod tests {
             line(7, 7_000, Track::Them, "queued already four words", false),
         ];
         let done = std::collections::BTreeMap::from([(6, "x".to_string())]);
-        assert_eq!(auto_lines(&lines, &done, &[7]), vec![2, 1]);
+        assert_eq!(
+            auto_lines(&lines, Selection::Essential, &done, &[7]),
+            vec![2, 1]
+        );
+        assert_eq!(
+            auto_lines(&lines, Selection::Full, &done, &[7]),
+            vec![2, 4, 1]
+        );
     }
 
     #[test]
