@@ -22,7 +22,7 @@ use crate::windows::{HISTORY, LIVE, SETTINGS};
 static REGULAR: AtomicBool = AtomicBool::new(false);
 
 /// Windows that make Hutarka a regular app.
-fn ordinary(label: &str) -> bool {
+pub(crate) fn ordinary(label: &str) -> bool {
     [SETTINGS, HISTORY, LIVE].contains(&label)
 }
 

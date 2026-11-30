@@ -33,7 +33,7 @@ Other commands of the same script:
 
 `APP_DEST=/path/Hutarka.app` installs elsewhere; `NO_LAUNCH=1` does not start the app after installing.
 
-The app lives in the menu bar. While Settings, History or a meeting window is open, it also has a Dock icon and its own menu bar (Hutarka, Edit, Window), so macOS window commands (Window › Move & Resize, Fn-Ctrl-arrows) act on its windows; the icon goes away when the last of them closes.
+The app lives in the menu bar. While Settings, History or a meeting window is open, it also has a Dock icon and its own menu bar (Hutarka, Edit, Window), so macOS window commands (Window › Move & Resize, Fn-Ctrl-arrows) act on its windows; the icon goes away when the last of them closes. **⌘Q** closes the window in front (Hutarka menu › Close Window) and leaves Hutarka running; it quits only from the menu bar icon's **Quit**.
 
 ## First run
 

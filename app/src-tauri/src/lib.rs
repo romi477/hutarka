@@ -27,7 +27,7 @@ mod translator;
 mod tray;
 mod windows;
 
-use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{ActivationPolicy, AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -69,6 +69,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_nspanel::init())
         .on_window_event(activation::on_window_event)
+        .on_menu_event(on_menu_event)
         .manage(popup::Anchor::default())
         .manage(live_window::Viewing::default())
         .invoke_handler(tauri::generate_handler![
@@ -257,6 +258,25 @@ fn finish_meeting(app: &AppHandle) {
 /// Settings (the popup does them itself: it never makes the app active).
 /// The Window menu is where macOS puts its tiling commands (Window › Move &
 /// Resize, Fn-Ctrl-arrows); without it they do nothing in Hutarka's windows.
+/// The app menu's ⌘Q item.
+const CLOSE_WINDOW: &str = "close-window";
+
+/// ⌘Q: closes the focused window (Settings, History, a meeting window).
+fn on_menu_event(app: &AppHandle, event: MenuEvent) {
+    if event.id() != CLOSE_WINDOW {
+        return;
+    }
+    let focused = app
+        .webview_windows()
+        .into_values()
+        .find(|w| activation::ordinary(w.label()) && w.is_focused().unwrap_or(false));
+    if let Some(window) = focused
+        && let Err(e) = window.close()
+    {
+        log::error!("cannot close the window: {e}");
+    }
+}
+
 pub(crate) fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     let edit = Submenu::with_items(
         app,
@@ -276,7 +296,15 @@ pub(crate) fn install_menu(app: &AppHandle) -> tauri::Result<()> {
         app,
         "Hutarka",
         true,
-        &[&PredefinedMenuItem::quit(app, None)?],
+        // ⌘Q closes the window in front, not the app: Hutarka keeps running
+        // in the menu bar and quits only from its menu (Quit Hutarka).
+        &[&MenuItem::with_id(
+            app,
+            CLOSE_WINDOW,
+            "Close Window",
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?],
     )?;
     let window = Submenu::with_items(
         app,
