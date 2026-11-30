@@ -427,17 +427,22 @@ impl Meetings {
         self.set_paused(false);
     }
 
+    /// The menu and the meeting window both come here, so both see the
+    /// change (`on_change`).
     fn set_paused(&self, paused: bool) {
         let mut inner = self.lock();
-        if let Some(m) = inner.state.as_mut()
-            && !m.stopping
-            && m.paused != paused
-        {
-            m.paused = paused;
-            if let Some(run) = m.run.as_mut() {
-                send(run, if paused { "pause" } else { "resume" });
-            }
+        let Some(m) = inner.state.as_mut() else {
+            return;
+        };
+        if m.stopping || m.paused == paused {
+            return;
         }
+        m.paused = paused;
+        if let Some(run) = m.run.as_mut() {
+            send(run, if paused { "pause" } else { "resume" });
+        }
+        drop(inner);
+        (self.on_change)();
     }
 
     /// Stops the recording and returns once its files are final: the helper
@@ -1108,6 +1113,20 @@ exit 0
         let log = log(&f);
         assert!(log.contains("stdin pause"), "{log}");
         assert!(log.contains("stdin resume"), "{log}");
+    }
+
+    #[test]
+    fn pause_and_resume_announce_the_change_wherever_they_come_from() {
+        let f = fake(Opts::default());
+        f.meetings.start().unwrap();
+        let before = f.changes.load(Ordering::SeqCst);
+        f.meetings.pause();
+        assert_eq!(f.changes.load(Ordering::SeqCst), before + 1);
+        f.meetings.pause();
+        assert_eq!(f.changes.load(Ordering::SeqCst), before + 1, "no change, no news");
+        f.meetings.resume();
+        assert_eq!(f.changes.load(Ordering::SeqCst), before + 2);
+        f.meetings.stop();
     }
 
     #[test]

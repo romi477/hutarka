@@ -346,11 +346,9 @@ fn meeting_action(app: &AppHandle, id: &str) -> bool {
         "meeting-show" => crate::live_window::open(app),
         "meeting-pause" => {
             app.state::<Meetings>().pause();
-            refresh(app);
         }
         "meeting-resume" => {
             app.state::<Meetings>().resume();
-            refresh(app);
         }
         "meeting-stop" => {
             std::thread::spawn(move || handle.state::<Meetings>().stop());

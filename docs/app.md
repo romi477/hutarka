@@ -154,7 +154,7 @@ One window for any meeting, recording or finished, live or audio only. It opens 
 - **First row**: the name field (**Name this meeting**) and **Pin** (keeps the window above other windows and on every Space, not over full-screen apps). Under it: the date and time, the length, `Live transcript` or `Audio only`, and `Recording` or `Paused`.
 - **Second row**: while a live meeting records, **Chunk every** and **Language** (see [Live transcript](#live-transcript)); after Stop, **From audio** | **Live** when the meeting has both texts, **Model** and **Transcribe**; on the right, **Translate** (see below).
 - **Bottom row**, under the lines: **Show in Finder** (opens the meeting folder) on the left; **Copy all** (the text as `[1:05] Them: text` lines) and **Export…** (a Markdown file: the name, or the folder name, as the title, then one `**[1:05] Them:** text` paragraph per line) on the right.
-- **Last row**, while the meeting records: **Pause** (then **Resume**) and **Stop**, centred, as in the menu.
+- **Last row**, while the meeting records: **Pause** (then **Resume**) and **Stop**, centred, as in the menu; a Pause or Resume from the menu shows here at once, and the other way round.
 
 The lines show meeting time, **Me** or **Them**, and the text (selectable), in time order. The window follows the newest line; scrolled up to read, it stays put and **Latest ↓** jumps back. An audio-only meeting shows `Audio only: text after Stop, with Transcribe` while it records; a finished one without text shows `No text yet: Transcribe reads the audio`.
 
@@ -187,7 +187,7 @@ Speech is cut at pauses (1 second of silence), so a line appears a second or two
 - `track`: `me` (microphone) or `them` (computer's sound); `speaker`: `Me` or `Them`; `kind`: `speech`.
 - `echo`: present (`true`) only on a `Me` line judged to be the other side's voice.
 
-Problems show as a line in the menu and in the window: `Live transcript is falling behind: some speech was skipped` (more than 3 minutes of speech waiting), `Live transcript: recognition failed for some speech` and `Live transcript is not being saved: cannot write live.jsonl` (for example, the disk is full). A restart of the recorder mid-call (see above) keeps the same transcript going; Stop waits at most 20 seconds for the last lines, and Quit stops waiting after 40 seconds in all, so the last lines may be missing then (the audio files are complete either way; words already recognized and waiting to join the next line are written).
+Problems show as a line in the menu and in the window: `Live transcript is falling behind: some speech was skipped` (more than 3 minutes of speech waiting), `Live transcript: recognition failed for some speech` and `Live transcript is not being saved: cannot write live.jsonl` (for example, the disk is full). An audio track that stops being saved (for example `them.m4a`: disk full) shows in the window too, above any live transcript problem. A restart of the recorder mid-call (see above) keeps the same transcript going; Stop waits at most 20 seconds for the last lines, and Quit stops waiting after 40 seconds in all, so the last lines may be missing then (the audio files are complete either way; words already recognized and waiting to join the next line are written).
 
 ## Microphone
 

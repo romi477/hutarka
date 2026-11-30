@@ -131,15 +131,31 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
             .map_or("n/a", |p| jobs.voices_status(p, recording)),
         voice_error: dir.as_deref().and_then(|p| jobs.voice_error(p)),
         sources,
-        error: (recording || last)
-            .then(|| {
-                status
-                    .live_error
-                    .or_else(|| status.live_warning.map(|w| w.label().to_string()))
-            })
-            .flatten(),
+        error: window_error(
+            recording || last,
+            status.error,
+            status.live_error,
+            status.live_warning,
+        ),
     };
     (dir, view)
+}
+
+/// What the window says went wrong with the meeting it shows (`shown`: the
+/// recording or the last one): an audio track that is not saved first,
+/// then the live transcript's error or warning.
+fn window_error(
+    shown: bool,
+    recording: Option<String>,
+    live_error: Option<String>,
+    live_warning: Option<crate::meeting::live::LiveWarning>,
+) -> Option<String> {
+    if !shown {
+        return None;
+    }
+    let live = live_error.or_else(|| live_warning.map(|w| w.label().to_string()));
+    let all: Vec<String> = recording.into_iter().chain(live).collect();
+    (!all.is_empty()).then(|| all.join("\n"))
 }
 
 fn available_sources(dir: &Path) -> Vec<&'static str> {
@@ -293,8 +309,6 @@ pub fn live_pause(app: AppHandle, paused: bool) {
     } else {
         meetings.resume();
     }
-    crate::tray::refresh(&app);
-    emit_status(&app);
 }
 
 /// Stop from the window: the files are finished in the background, and the
@@ -535,6 +549,27 @@ mod tests {
             text: text.into(),
             echo,
         }
+    }
+
+    #[test]
+    fn a_track_that_stops_saving_shows_before_live_problems() {
+        use crate::meeting::live::LiveWarning::FallingBehind;
+        let behind = Some(FallingBehind);
+        assert_eq!(
+            window_error(true, None, None, behind).as_deref(),
+            Some(FallingBehind.label())
+        );
+        let stopped = Some("Live transcript stopped".to_string());
+        assert_eq!(
+            window_error(true, None, stopped.clone(), behind).as_deref(),
+            Some("Live transcript stopped")
+        );
+        let disk = Some("them.m4a: disk full".to_string());
+        assert_eq!(
+            window_error(true, disk.clone(), stopped.clone(), behind).as_deref(),
+            Some("them.m4a: disk full\nLive transcript stopped")
+        );
+        assert_eq!(window_error(false, disk, stopped, behind), None);
     }
 
     #[test]
