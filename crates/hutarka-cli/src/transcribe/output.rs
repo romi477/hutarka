@@ -49,6 +49,20 @@ pub fn tracks(path: &Path) -> Result<Vec<Track>, String> {
         .map(|e| e.path())
         .filter(|p| p.is_file())
         .collect();
+    // `me.1.m4a`, `them.2.m4a`: the recorder restarted and the parts were
+    // never joined; the main files hold only the start of the meeting.
+    if let Some(part) = names.iter().find_map(|p| {
+        let name = p.file_name()?.to_str()?;
+        let (stem, _ext) = name.rsplit_once('.')?;
+        let (track, n) = stem.split_once('.')?;
+        ((track == "me" || track == "them") && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| name.to_string())
+    }) {
+        return Err(format!(
+            "{}: recording parts are not joined ({part}): the main files hold only the start of the meeting",
+            path.display()
+        ));
+    }
     let mut out = Vec::new();
     for speaker in [Speaker::Me, Speaker::Them] {
         let found: Vec<&PathBuf> = names
@@ -190,6 +204,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = tracks(dir.path()).unwrap_err();
         assert!(err.contains("me.*") && err.contains("them.*"), "{err}");
+    }
+
+    #[test]
+    fn a_folder_with_unjoined_parts_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "me.m4a");
+        touch(dir.path(), "them.m4a");
+        touch(dir.path(), "them.1.m4a");
+        let err = tracks(dir.path()).unwrap_err();
+        assert!(err.contains("them.1.m4a") && err.contains("not joined"), "{err}");
     }
 
     #[test]

@@ -126,7 +126,7 @@ hutarka transcribe <PATH> [--lang <CODE>] [--model <gigaam|parakeet|whisper-turb
 
 Recognizes speech locally with the same code and models as dictation in the app. No network, no key. `transcribe` is a subcommand only as the first argument and only without `--to`/`--prompt`: `hutarka transcribe --to ru` still translates the word.
 
-- `PATH`: an audio or video file (WAV, M4A/AAC, MP3, AIFF, ALAC, or the sound of an MP4/MOV; not Opus/OGG), or a meeting folder with `me.*` (your microphone) and/or `them.*` (the other side). A folder's tracks are recognized separately and merged by time.
+- `PATH`: an audio or video file (WAV, M4A/AAC, MP3, AIFF, ALAC, or the sound of an MP4/MOV; not Opus/OGG), or a meeting folder with `me.*` (your microphone) and/or `them.*` (the other side). A folder's tracks are recognized separately and merged by time. A folder that still holds recording parts (`me.1.m4a`, `them.2.m4a`: the recorder restarted and the parts were not joined) is refused, since its main files hold only the start of the meeting.
 - `--lang <CODE>`: the spoken language, passed to the model as a hint. `--lang ru` picks GigaAM.
 - `--model`: overrides the choice. `gigaam`: GigaAM v3, Russian only, fastest. `parakeet`: Parakeet Ultra, English and 24 more European languages, detects the language itself; the default when `--lang` is not `ru`. `whisper-turbo`: Whisper Large v3 Turbo, many languages, slower.
 - `--json`: one JSON object per line instead of text.
@@ -154,7 +154,7 @@ hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync > transcript.md
 
 Progress and timing go to stderr (`hutarka: me: 12:30 of audio in 41.0 s (18x)`), so the redirect gets only the transcript. A silent track gives no lines.
 
-Exit codes: `0` printed; `1` failed: the model is not downloaded (the message names it and points to Settings › Speech), the file or folder is missing, the format is unsupported or broken (a damaged packet, or a file shorter than its header says, such as a recording cut off mid-copy: no partial transcript is printed), a folder has no `me.*`/`them.*` (or two `me.*` files), or nothing was recognized; `2` wrong flags or no `PATH`.
+Exit codes: `0` printed; `1` failed: the model is not downloaded (the message names it and points to Settings › Speech), the file or folder is missing, the format is unsupported or broken (a damaged packet, or a file shorter than its header says, such as a recording cut off mid-copy: no partial transcript is printed), a folder has no `me.*`/`them.*` (or two `me.*` files, or unjoined parts), or nothing was recognized; `2` wrong flags or no `PATH`.
 
 ## Shell aliases
 

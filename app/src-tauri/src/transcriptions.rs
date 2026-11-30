@@ -397,6 +397,9 @@ pub fn meeting_transcribe(
     if meetings.status().dir.as_deref() == Some(&dir) {
         return Err("Stop the recording first".into());
     }
+    if folders::has_parts(&dir) {
+        return Err(transcribe::PARTS.into());
+    }
     let model = live_model(language);
     if !catalog::path_of(&jobs.models, model).is_file() {
         return Err(format!(

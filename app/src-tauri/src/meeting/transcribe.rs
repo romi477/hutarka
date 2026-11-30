@@ -9,6 +9,8 @@ use std::{
 };
 
 pub const FILE: &str = "transcript.jsonl";
+pub const PARTS: &str =
+    "Recording parts are not joined: Transcribe would read only the start of the meeting";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +65,9 @@ pub fn run(
             Ok(())
         }
     };
+    if super::folders::has_parts(dir) {
+        return Err(PARTS.into());
+    }
     let mut tracks = vec![];
     for (track, file) in [(Track::Me, "me.m4a"), (Track::Them, "them.m4a")] {
         check()?;
@@ -176,6 +181,16 @@ mod tests {
                 .unwrap()
                 .success()
         );
+    }
+
+    #[test]
+    fn unjoined_parts_are_not_transcribed() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        audio(dir, "me.m4a");
+        audio(dir, "me.1.m4a");
+        assert_eq!(run(dir, &fake(&[]), &|| false, &|_| {}).unwrap_err(), PARTS);
+        assert!(!dir.join(FILE).exists());
     }
 
     #[test]
