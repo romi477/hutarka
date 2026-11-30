@@ -3,7 +3,7 @@
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-const SETTINGS: &str = "settings";
+pub const SETTINGS: &str = "settings";
 pub const HISTORY: &str = "history";
 /// The live transcript window.
 pub const LIVE: &str = "live";

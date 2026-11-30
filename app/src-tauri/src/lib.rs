@@ -1,5 +1,6 @@
 //! Hutarka: menu bar app with the selection translator.
 
+mod activation;
 mod clipboard_lock;
 mod commands;
 mod dictation;
@@ -67,9 +68,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_nspanel::init())
+        .on_window_event(activation::on_window_event)
         .manage(popup::Anchor::default())
         .manage(live_window::Viewing::default())
         .invoke_handler(tauri::generate_handler![
+            activation::window_clicked,
             lookup::popup_snapshot,
             lookup::rerun,
             lookup::choose_target,

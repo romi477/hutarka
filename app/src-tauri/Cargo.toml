@@ -32,7 +32,7 @@ enigo = "0.6"
 objc2 = "0.6"
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "AudioHardwareDeprecated"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSString"] }
-objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSRunningApplication", "NSSound"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSRunningApplication", "NSSound"] }
 objc2-application-services = { version = "0.3", features = ["HIServices", "AXUIElement", "AXError", "AXAttributeConstants"] }
 tauri-plugin-log = "2"
 # Microphone capture (16 kHz mono).

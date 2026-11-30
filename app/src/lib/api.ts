@@ -464,3 +464,14 @@ export const live = {
   onReload: (f: (folder: string | null) => void): Promise<UnlistenFn> =>
     listen<string | null>("live:reload", (e) => f(e.payload)),
 };
+
+/** For Settings, History and the meeting window (never the popup): a click
+ * makes Hutarka the active app, so macOS window shortcuts (Fn-Ctrl-arrows)
+ * act on this window and not on the app behind it. */
+export function activateOnClick() {
+  window.addEventListener(
+    "mousedown",
+    () => void invoke("window_clicked").catch(() => {}),
+    { capture: true },
+  );
+}
