@@ -8,7 +8,6 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::dictation::coordinator::Dictation;
-use crate::journal;
 use crate::lookup::AppState;
 use crate::meeting::{self, Meetings, State};
 use crate::microphone;
@@ -46,7 +45,6 @@ fn recent_label(text: &str) -> String {
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let recent = app.state::<Dictation>().recent();
     let modes = app.state::<AppState>().settings().modes;
-    let has_ok = journal::last_ok(&recent).is_some();
     let menu = Menu::new(app)?;
     append_meeting(app, &menu)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -58,13 +56,6 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         None::<&str>,
     )?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "paste-last",
-        "Paste last dictation",
-        has_ok,
-        None::<&str>,
-    )?)?;
     let submenu = Submenu::with_id(app, "recent", "Recent dictations", !recent.is_empty())?;
     for (i, record) in recent.iter().take(RECENT).enumerate() {
         submenu.append(&MenuItem::with_id(
@@ -392,8 +383,7 @@ fn rebuild(app: &AppHandle) {
 /// Time for the menu to close and the app under it to have its field back.
 const PASTE_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Paste last dictation and Recent dictations: into the app in front once
-/// the menu has closed.
+/// Recent dictations: into the app in front once the menu has closed.
 fn paste_later(app: &AppHandle, text: String) {
     if !crate::selection::accessibility_trusted() {
         log::warn!("paste last dictation: no Accessibility permission");
@@ -417,12 +407,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "translate" => crate::lookup::trigger(app),
-            "paste-last" => {
-                let recent = app.state::<Dictation>().recent();
-                if let Some(r) = journal::last_ok(&recent) {
-                    paste_later(app, r.text.clone());
-                }
-            }
             "history" => windows::open_history(app),
             "settings" => windows::open_settings(app, None),
             "quit" => app.exit(0),

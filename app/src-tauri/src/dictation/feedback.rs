@@ -130,7 +130,7 @@ pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
         PanelState::Recording { .. } => {
             Some(format!("{}:{:02}", elapsed_secs / 60, elapsed_secs % 60))
         }
-        // Not pasted: menu bar › Paste last dictation.
+        // Not pasted: menu bar › Recent dictations.
         PanelState::NotPasted { .. } => Some("Not pasted".into()),
         _ => None,
     }

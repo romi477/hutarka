@@ -128,11 +128,6 @@ pub fn recent_dictations(root: &Path, skip: usize, limit: usize) -> Vec<Dictatio
     out
 }
 
-/// The newest successful dictation.
-pub fn last_ok(records: &[DictationRecord]) -> Option<&DictationRecord> {
-    records.iter().find(|r| r.status == DictationStatus::Ok)
-}
-
 fn append_line(
     dir: &Path,
     rec: &impl Serialize,
@@ -289,16 +284,6 @@ mod tests {
             next.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
             ["0"]
         );
-    }
-
-    #[test]
-    fn last_ok_skips_error_lines() {
-        let records = [
-            dictation("failed", DictationStatus::Error),
-            dictation("good", DictationStatus::Ok),
-        ];
-        assert_eq!(last_ok(&records).map(|r| r.text.as_str()), Some("good"));
-        assert_eq!(last_ok(&records[..1]), None);
     }
 
     #[test]
