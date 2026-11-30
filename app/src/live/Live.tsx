@@ -663,23 +663,27 @@ export function Live() {
         style={{ borderColor: "var(--line)" }}
       >
         {!liveNow && status?.sources.length === 2 && (
-          <div
-            role="group"
-            aria-label="Transcript source"
-            className="flex gap-1"
+          <label
+            className="mr-2 flex items-center gap-1.5 text-[12px]"
+            title="Which text to show. Live: recognized piece by piece during the call. Transcribed: recognized from the whole recording by Transcribe, usually better."
           >
-            {status.sources.map((src) => (
-              <button
-                key={src}
-                className={button}
-                aria-pressed={source === src}
-                style={{ color: source === src ? "var(--accent)" : undefined }}
-                onClick={() => load(src)}
-              >
-                {src === "live" ? "Live" : "From audio"}
-              </button>
-            ))}
-          </div>
+            Text
+            <select
+              value={source}
+              onChange={(e) => load(e.target.value as TranscriptSource)}
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{
+                background: "var(--field)",
+                borderColor: "var(--border)",
+              }}
+            >
+              {status.sources.map((src) => (
+                <option key={src} value={src}>
+                  {src === "live" ? "Live" : "Transcribed"}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {liveNow && status.mode === "live" && cut != null && (
           <label
