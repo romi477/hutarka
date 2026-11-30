@@ -31,17 +31,17 @@ export function History() {
   ];
   return (
     <div className="flex h-screen flex-col" style={{ background: "var(--bg-solid)", color: "var(--fg)" }}>
-      <div className="flex gap-1 border-b px-4 py-2" style={{ borderColor: "var(--line)" }}>
+      <div className="flex justify-center gap-1 border-b px-4 py-2" style={{ borderColor: "var(--line)" }}>
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => choose(t.id)}
-            className="h-6 rounded-md px-3 text-[12px] font-medium"
+            className="h-6 rounded-md border px-3 text-[12px] font-medium"
             style={
               tab === t.id
-                ? { background: "var(--accent)", color: "var(--bg-solid)" }
-                : { background: "transparent", color: "var(--fg-2)" }
+                ? { borderColor: "var(--accent)", color: "var(--accent)" }
+                : { borderColor: "transparent", color: "var(--fg-2)" }
             }
           >
             {t.label}
@@ -63,13 +63,12 @@ function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
-function CopyButton({ text, label, word }: { text: string; label: string; word?: string }) {
+function CopyButton({ text, label }: { text: string; label: string }) {
   const [done, setDone] = useState(false);
   return (
     <IconButton
       icon={done ? "check" : "copy"}
       label={done ? "Copied" : label}
-      text={word}
       onClick={() => {
         history.copy(text).then(() => {
           setDone(true);
@@ -111,7 +110,6 @@ function Entry({ r }: { r: DictationRecord }) {
           {facts.join(" · ")}
         </div>
         <CopyButton text={r.text} label="Copy" />
-        {showRaw && <CopyButton text={r.raw} label="Copy raw: the recognition before the prompt" word="Raw" />}
       </div>
     </div>
   );
