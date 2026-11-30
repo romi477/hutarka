@@ -1,0 +1,390 @@
+//! Translating meeting lines: one queue for the app, one request at a time
+//! on its own thread. Each answer is appended to the source's `.ru.jsonl`
+//! and announced to the meeting window as `meeting:translation`.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+use hutarka_llm::{Client, Request};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::lookup::AppState;
+use crate::meeting::live::journal;
+use crate::meeting::translation;
+use crate::settings::PromptSpec;
+use crate::windows;
+
+const MAX_TOKENS: u32 = 1024;
+pub const NO_KEY: &str = "No Anthropic API key";
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationEvent {
+    pub folder: String,
+    pub source: &'static str,
+    pub n: u64,
+    /// `queued`, `done` or `error`.
+    pub state: &'static str,
+    pub text: Option<String>,
+    pub error: Option<String>,
+}
+
+/// One line of one transcript file of one meeting folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub dir: PathBuf,
+    /// `live.jsonl` or `transcript.jsonl`.
+    pub source_file: &'static str,
+    pub n: u64,
+}
+
+impl Job {
+    fn event(&self, state: &'static str) -> TranslationEvent {
+        TranslationEvent {
+            folder: self
+                .dir
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            source: source_name(self.source_file),
+            n: self.n,
+            state,
+            text: None,
+            error: None,
+        }
+    }
+}
+
+/// The window's name of a transcript file.
+pub fn source_name(source_file: &str) -> &'static str {
+    if source_file == crate::meeting::transcribe::FILE {
+        "transcript"
+    } else {
+        "live"
+    }
+}
+
+#[derive(Default)]
+struct Queue {
+    waiting: VecDeque<Job>,
+    running: Option<Job>,
+}
+
+impl Queue {
+    /// False when the line is already waiting or being translated.
+    fn push(&mut self, job: Job, front: bool) -> bool {
+        if self.running.as_ref() == Some(&job) || self.waiting.contains(&job) {
+            return false;
+        }
+        if front {
+            self.waiting.push_front(job);
+        } else {
+            self.waiting.push_back(job);
+        }
+        true
+    }
+
+    fn next(&mut self) -> Option<Job> {
+        let job = self.waiting.pop_front()?;
+        self.running = Some(job.clone());
+        Some(job)
+    }
+
+    fn done(&mut self, job: &Job) {
+        if self.running.as_ref() == Some(job) {
+            self.running = None;
+        }
+    }
+
+    fn drop_folder(&mut self, dir: &Path, source_file: &str) {
+        self.waiting
+            .retain(|j| !(j.dir == dir && j.source_file == source_file));
+    }
+
+    fn pending(&self, dir: &Path, source_file: &str) -> Vec<u64> {
+        self.running
+            .iter()
+            .chain(self.waiting.iter())
+            .filter(|j| j.dir == dir && j.source_file == source_file)
+            .map(|j| j.n)
+            .collect()
+    }
+}
+
+/// Translates one line and saves the answer. `client` is None without a
+/// key: no request is sent.
+async fn translate_one(
+    job: &Job,
+    prompt: &PromptSpec,
+    client: Option<Client>,
+) -> Result<String, String> {
+    let client = client.ok_or(NO_KEY)?;
+    let lines = journal::read_file(&job.dir, job.source_file)
+        .map_err(|e| format!("Cannot read the transcript: {e}"))?;
+    let text = translation::user_text(&lines, job.n).ok_or("Line not found")?;
+    let mut req = Request::new(prompt.model.clone(), prompt.system.clone(), text);
+    req.effort = prompt.effort;
+    req.max_tokens = MAX_TOKENS;
+    let answer = client.complete(&req).await.map_err(|e| e.to_string())?;
+    let answer = answer.trim().to_string();
+    translation::append(&job.dir, job.source_file, job.n, &answer)
+        .map_err(|e| format!("Cannot save the translation: {e}"))?;
+    Ok(answer)
+}
+
+type Emit = dyn Fn(TranslationEvent) + Send + Sync;
+
+pub struct Translations {
+    queue: Arc<(Mutex<Queue>, Condvar)>,
+    emit: Arc<Emit>,
+}
+
+impl Translations {
+    pub fn new(app: AppHandle) -> Self {
+        let emitter = app.clone();
+        let emit: Arc<Emit> = Arc::new(move |e: TranslationEvent| {
+            if let Err(err) = emitter.emit_to(windows::LIVE, "meeting:translation", e) {
+                log::warn!("meeting:translation: {err}");
+            }
+        });
+        let this = Translations {
+            queue: Default::default(),
+            emit: emit.clone(),
+        };
+        let queue = this.queue.clone();
+        std::thread::spawn(move || work(&app, &queue, &*emit));
+        this
+    }
+
+    /// Queues a line (at the front for a click); a line already queued is
+    /// left where it is.
+    pub fn ask(&self, job: Job, front: bool) {
+        let (lock, wake) = &*self.queue;
+        let Ok(mut q) = lock.lock() else { return };
+        let event = job.event("queued");
+        if q.push(job, front) {
+            (self.emit)(event);
+            wake.notify_one();
+        }
+    }
+
+    /// Drops the waiting lines of a transcript file (it is being replaced).
+    pub fn forget(&self, dir: &Path, source_file: &str) {
+        if let Ok(mut q) = self.queue.0.lock() {
+            q.drop_folder(dir, source_file);
+        }
+    }
+
+    /// Lines of a transcript file waiting or being translated.
+    pub fn pending(&self, dir: &Path, source_file: &str) -> Vec<u64> {
+        self.queue
+            .0
+            .lock()
+            .map(|q| q.pending(dir, source_file))
+            .unwrap_or_default()
+    }
+}
+
+fn work(app: &AppHandle, queue: &(Mutex<Queue>, Condvar), emit: &Emit) {
+    let (lock, wake) = queue;
+    loop {
+        let job = {
+            let Ok(mut q) = lock.lock() else { return };
+            loop {
+                if let Some(job) = q.next() {
+                    break job;
+                }
+                q = match wake.wait(q) {
+                    Ok(q) => q,
+                    Err(_) => return,
+                };
+            }
+        };
+        let settings = app.state::<AppState>().settings();
+        let key = settings.api_key.trim().to_string();
+        let started = Instant::now();
+        let outcome = if key.is_empty() {
+            Err(NO_KEY.to_string())
+        } else {
+            match app.state::<AppState>().client_for(&key) {
+                Ok(client) => tauri::async_runtime::block_on(translate_one(
+                    &job,
+                    &settings.prompts.meeting,
+                    Some(client),
+                )),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        let mut event = job.event("done");
+        match outcome {
+            Ok(text) => {
+                log::info!(
+                    "translation {} {} n={}: done in {} ms",
+                    event.folder,
+                    event.source,
+                    job.n,
+                    started.elapsed().as_millis()
+                );
+                event.text = Some(text);
+            }
+            Err(e) => {
+                log::warn!(
+                    "translation {} {} n={}: failed: {e}",
+                    event.folder,
+                    event.source,
+                    job.n
+                );
+                event.state = "error";
+                event.error = Some(e);
+            }
+        }
+        if let Ok(mut q) = lock.lock() {
+            q.done(&job);
+        }
+        emit(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meeting::protocol::Track;
+    use hutarka_llm::Effort;
+    use std::io::Write;
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn job(dir: &str, source_file: &'static str, n: u64) -> Job {
+        Job {
+            dir: PathBuf::from(dir),
+            source_file,
+            n,
+        }
+    }
+
+    fn prompt() -> PromptSpec {
+        PromptSpec {
+            system: "translate".into(),
+            model: "claude-haiku-5-5".into(),
+            effort: Effort::Low,
+        }
+    }
+
+    fn write_lines(dir: &Path) {
+        let mut f = std::fs::File::create(dir.join("live.jsonl")).expect("file");
+        for (n, track, text) in [
+            (1, Track::Them, "hello there"),
+            (2, Track::Me, "hi"),
+            (3, Track::Them, "we will ship it"),
+        ] {
+            let l = journal::line(n, track, n * 1000, n * 1000 + 900, text);
+            writeln!(f, "{}", serde_json::to_string(&l).expect("json")).expect("write");
+        }
+    }
+
+    #[test]
+    fn queued_line_is_not_queued_twice() {
+        let mut q = Queue::default();
+        let j1 = job("/a", "live.jsonl", 1);
+        assert!(q.push(j1.clone(), false));
+        assert!(!q.push(j1.clone(), false));
+        assert_eq!(q.next(), Some(j1.clone()));
+        assert!(!q.push(j1.clone(), false));
+        assert_eq!(q.pending(Path::new("/a"), "live.jsonl"), vec![1]);
+        q.done(&j1);
+        assert!(q.push(j1, false));
+    }
+
+    #[test]
+    fn manual_translate_goes_first() {
+        let mut q = Queue::default();
+        let (j1, j2, j3) = (
+            job("/a", "live.jsonl", 1),
+            job("/a", "live.jsonl", 2),
+            job("/a", "live.jsonl", 3),
+        );
+        q.push(j1.clone(), false);
+        q.push(j2.clone(), false);
+        q.push(j3.clone(), true);
+        assert_eq!(q.next(), Some(j3));
+        assert_eq!(q.next(), Some(j1));
+        assert_eq!(q.next(), Some(j2));
+        assert_eq!(q.next(), None);
+    }
+
+    #[test]
+    fn forgetting_a_folder_drops_its_queued_lines() {
+        let mut q = Queue::default();
+        q.push(job("/a", "live.jsonl", 1), false);
+        q.push(job("/a", "transcript.jsonl", 2), false);
+        q.push(job("/b", "transcript.jsonl", 3), false);
+        q.drop_folder(Path::new("/a"), "transcript.jsonl");
+        assert_eq!(q.pending(Path::new("/a"), "live.jsonl"), vec![1]);
+        assert!(q.pending(Path::new("/a"), "transcript.jsonl").is_empty());
+        assert_eq!(q.pending(Path::new("/b"), "transcript.jsonl"), vec![3]);
+    }
+
+    #[tokio::test]
+    async fn no_key_fails_without_a_request() {
+        let d = tempfile::tempdir().expect("dir");
+        write_lines(d.path());
+        let j = Job {
+            dir: d.path().to_owned(),
+            source_file: "live.jsonl",
+            n: 3,
+        };
+        assert_eq!(
+            translate_one(&j, &prompt(), None).await,
+            Err(NO_KEY.to_string())
+        );
+        assert!(!d.path().join("live.ru.jsonl").exists());
+    }
+
+    #[tokio::test]
+    async fn answer_is_saved_next_to_its_source() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .and(body_string_contains("<line>\\nwe will ship it\\n</line>"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "content": [{"type": "text", "text": " Мы выпустим это \n"}],
+                "stop_reason": "end_turn"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let d = tempfile::tempdir().expect("dir");
+        write_lines(d.path());
+        let j = Job {
+            dir: d.path().to_owned(),
+            source_file: "live.jsonl",
+            n: 3,
+        };
+        let client = Client::new("k".into(), server.uri()).expect("client");
+        assert_eq!(
+            translate_one(&j, &prompt(), Some(client)).await,
+            Ok("Мы выпустим это".to_string())
+        );
+        let saved = translation::read(d.path(), "live.jsonl").expect("read");
+        assert_eq!(saved.get(&3).map(String::as_str), Some("Мы выпустим это"));
+    }
+
+    #[tokio::test]
+    async fn a_line_that_is_gone_is_an_error() {
+        let d = tempfile::tempdir().expect("dir");
+        write_lines(d.path());
+        let j = Job {
+            dir: d.path().to_owned(),
+            source_file: "live.jsonl",
+            n: 9,
+        };
+        let client = Client::new("k".into(), "http://127.0.0.1:9".into()).expect("client");
+        assert_eq!(
+            translate_one(&j, &prompt(), Some(client)).await,
+            Err("Line not found".to_string())
+        );
+    }
+}

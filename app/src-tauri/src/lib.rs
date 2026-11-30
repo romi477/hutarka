@@ -21,6 +21,7 @@ mod session;
 mod settings;
 mod settings_file;
 mod transcriptions;
+mod translations;
 mod translator;
 mod tray;
 mod windows;
@@ -143,6 +144,7 @@ pub fn run() {
                 handle.clone(),
                 models_dir.clone(),
             ));
+            app.manage(translations::Translations::new(handle.clone()));
             let on_change = handle.clone();
             let on_line = handle.clone();
             let language = handle.clone();
