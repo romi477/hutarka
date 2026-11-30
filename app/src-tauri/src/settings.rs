@@ -899,11 +899,20 @@ mod tests {
 
     #[test]
     fn unedited_old_meeting_prompt_gets_the_new_one() {
-        let old = shipped().previous_meeting[0].clone();
-        let mut stored = defaults().prompts.meeting.clone();
-        stored.system = old;
-        let (s, _) = from_stored(json!({"prompts": {"meeting": stored}}));
-        assert_eq!(s.prompts.meeting.system, defaults().prompts.meeting.system);
+        assert!(shipped().previous_meeting.len() >= 3);
+        for old in shipped().previous_meeting.clone() {
+            let mut stored = defaults().prompts.meeting.clone();
+            stored.system = old;
+            let (s, _) = from_stored(json!({"prompts": {"meeting": stored}}));
+            assert_eq!(s.prompts.meeting.system, defaults().prompts.meeting.system);
+        }
+    }
+
+    #[test]
+    fn shipped_meeting_prompt_has_no_keep_unchanged_rule() {
+        // Haiku took it as leave to send Russian lines back untranslated.
+        let p = &defaults().prompts.meeting.system;
+        assert!(!p.contains("already in"), "{p}");
     }
 
     #[test]

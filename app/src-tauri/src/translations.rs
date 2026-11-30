@@ -140,6 +140,17 @@ fn answer_text(answer: &str) -> String {
 
 /// Translates one line and saves the answer. `client` is None without a
 /// key: no request is sent.
+/// Same words, ignoring case and punctuation.
+fn same_words(a: &str, b: &str) -> bool {
+    let words = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    words(a) == words(b)
+}
+
 async fn translate_one(
     job: &Job,
     prompt: &PromptSpec,
@@ -149,11 +160,20 @@ async fn translate_one(
     let lines = journal::read_file(&job.dir, job.source_file)
         .map_err(|e| format!("Cannot read the transcript: {e}"))?;
     let text = translation::user_text(&lines, job.n).ok_or("Line not found")?;
+    let line = lines
+        .iter()
+        .find(|l| l.n == job.n)
+        .map(|l| l.text.as_str())
+        .unwrap_or_default();
     let mut req = Request::new(prompt.model.clone(), render(&prompt.system, job.to), text);
     req.effort = prompt.effort;
     req.max_tokens = MAX_TOKENS;
-    let answer = client.complete(&req).await.map_err(|e| e.to_string())?;
-    let answer = answer_text(&answer);
+    let mut answer = answer_text(&client.complete(&req).await.map_err(|e| e.to_string())?);
+    // Now and then the model sends the line back untranslated: ask once
+    // more. Twice the same is a line already in the target language.
+    if same_words(&answer, line) {
+        answer = answer_text(&client.complete(&req).await.map_err(|e| e.to_string())?);
+    }
     if answer.is_empty() {
         return Err("Empty translation".into());
     }
@@ -440,6 +460,64 @@ mod tests {
         );
         let saved = translation::read(d.path(), "live.jsonl", Lang::Ru).expect("read");
         assert_eq!(saved.get(&3).map(String::as_str), Some("Мы выпустим это"));
+    }
+
+    fn reply(text: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "content": [{"type": "text", "text": format!("<translation>{text}</translation>")}],
+            "stop_reason": "end_turn"
+        }))
+    }
+
+    fn job_3(dir: &Path) -> Job {
+        Job {
+            dir: dir.to_owned(),
+            source_file: "live.jsonl",
+            to: Lang::Ru,
+            n: 3,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_repeats_the_line_is_asked_again() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(reply("We will ship it."))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(reply("Мы выпустим это"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let d = tempfile::tempdir().expect("dir");
+        write_lines(d.path());
+        let client = Client::new("k".into(), server.uri()).expect("client");
+        assert_eq!(
+            translate_one(&job_3(d.path()), &prompt(), Some(client)).await,
+            Ok("Мы выпустим это".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_line_repeated_twice_is_kept_as_is() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(reply("we will ship it"))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let d = tempfile::tempdir().expect("dir");
+        write_lines(d.path());
+        let client = Client::new("k".into(), server.uri()).expect("client");
+        assert_eq!(
+            translate_one(&job_3(d.path()), &prompt(), Some(client)).await,
+            Ok("we will ship it".to_string())
+        );
+        let saved = translation::read(d.path(), "live.jsonl", Lang::Ru).expect("read");
+        assert_eq!(saved.get(&3).map(String::as_str), Some("we will ship it"));
     }
 
     #[tokio::test]
