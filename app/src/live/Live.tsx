@@ -556,8 +556,13 @@ export function Live() {
   };
 
   const chooseLanguage = (next: MeetingLanguage) => {
+    const before = language;
     setLanguage(next);
-    settings.setMeetingLanguage(next).catch((e) => setError(String(e)));
+    settings.setMeetingLanguage(next).catch((e) => {
+      // Refused (its model is missing while live): the old one stays.
+      setLanguage(before);
+      setError(String(e));
+    });
   };
 
   const chooseCut = (seconds: number) => {

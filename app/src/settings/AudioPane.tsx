@@ -47,9 +47,14 @@ export function AudioPane() {
   };
 
   const chooseLanguage = (next: MeetingLanguage) => {
+    const before = language;
     setLanguage(next);
     setLanguageError(null);
-    settings.setMeetingLanguage(next).catch((e) => setLanguageError(String(e)));
+    settings.setMeetingLanguage(next).catch((e) => {
+      // Refused (its model is missing while live): the old one stays.
+      setLanguage(before);
+      setLanguageError(String(e));
+    });
   };
   const liveModel = language && models.find((m) => m.id === LIVE_MODEL[language]);
 

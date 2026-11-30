@@ -321,12 +321,17 @@ pub fn microphones(app: AppHandle, state: State<'_, AppState>) -> Microphones {
 }
 
 /// The Meeting language (Settings › Audio capture, Live window); a meeting
-/// recording now uses it from its next phrase.
+/// recording now uses it from its next phrase. During a live recording only
+/// a downloaded model: the transcript must not stop at the next phrase.
 #[tauri::command]
 pub fn set_meeting_language(
     app: AppHandle,
     language: crate::settings::MeetingLanguage,
 ) -> Result<(), String> {
+    let status = app.state::<crate::meeting::Meetings>().status();
+    if status.state != crate::meeting::State::Idle && status.live {
+        crate::meeting::live_model_ready(&models_dir(&app)?, language)?;
+    }
     save_settings(&app, |s| {
         s.meeting_language = language;
         Ok(())
