@@ -130,8 +130,8 @@ pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
         PanelState::Recording { .. } => {
             Some(format!("{}:{:02}", elapsed_secs / 60, elapsed_secs % 60))
         }
-        // Not pasted: the text waits on the clipboard.
-        PanelState::Copied { .. } => Some("⌘V".into()),
+        // Not pasted: menu bar › Paste last dictation.
+        PanelState::NotPasted { .. } => Some("Not pasted".into()),
         _ => None,
     }
 }
@@ -176,7 +176,7 @@ const FILL_FRAME: Duration = Duration::from_millis(80);
 /// Frames from empty to full, then frames it stays full before refilling.
 const FILL_FRAMES: u32 = 12;
 const FILL_HOLD: u32 = 4;
-const COPIED_FOR: Duration = Duration::from_millis(2500);
+const NOT_PASTED_FOR: Duration = Duration::from_millis(2500);
 
 /// The template icon's pixels, decoded once.
 fn icon_pixels() -> Option<&'static (Vec<u8>, u32, u32)> {
@@ -294,10 +294,10 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
             }
         });
     }
-    if matches!(state, PanelState::Copied { .. }) {
+    if matches!(state, PanelState::NotPasted { .. }) {
         let handle = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(COPIED_FOR);
+            std::thread::sleep(NOT_PASTED_FOR);
             draw(&handle, generation, |app| set_title(app, None));
         });
     }
@@ -355,10 +355,10 @@ mod tests {
         assert_eq!(tray_title(&transcribing(), 0), None);
         assert_eq!(tray_title(&PanelState::Hidden, 0), None);
         assert_eq!(tray_title(&error(), 0), None);
-        let copied = PanelState::Copied {
+        let not_pasted = PanelState::NotPasted {
             mode: "Russian".into(),
         };
-        assert_eq!(tray_title(&copied, 0).as_deref(), Some("⌘V"));
+        assert_eq!(tray_title(&not_pasted, 0).as_deref(), Some("Not pasted"));
     }
 
     #[test]

@@ -187,7 +187,7 @@ mod tests {
             mode: "Russian".into(),
             started_ms: 0
         }));
-        assert!(!visible(&PanelState::Copied {
+        assert!(!visible(&PanelState::NotPasted {
             mode: "Russian".into()
         }));
         assert!(!visible(&PanelState::Hidden));

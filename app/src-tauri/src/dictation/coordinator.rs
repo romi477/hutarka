@@ -48,8 +48,9 @@ pub enum PanelState {
     Pasted {
         mode: String,
     },
-    /// On the clipboard only.
-    Copied {
+    /// Not pasted (the field changed, or no Accessibility): menu bar ›
+    /// Paste last dictation pastes it later. Never left on the clipboard.
+    NotPasted {
         mode: String,
     },
     Error {
@@ -534,12 +535,16 @@ fn use_raw(app: &AppHandle, paste: bool) {
     };
     drop(phase);
     keys_tap::set_busy(false);
-    match deliver(app, &raw, paste.then_some(target).flatten().as_ref()) {
+    let delivered = if paste {
+        deliver(app, &raw, target.as_ref())
+    } else {
+        crate::paste::copy_text(app, &raw).map(|()| true)
+    };
+    match delivered {
         Ok(true) => show(app, PanelState::Hidden),
-        Ok(false) if !paste => show(app, PanelState::Hidden),
         Ok(false) => show(
             app,
-            PanelState::Copied {
+            PanelState::NotPasted {
                 mode: String::new(),
             },
         ),
@@ -575,21 +580,21 @@ fn current(app: &AppHandle, id: u64) -> bool {
         .unwrap_or(false)
 }
 
-/// Puts `text` on the clipboard and pastes it when `target` is still where
-/// the cursor is. True when pasted.
+/// Pastes `text` when `target` is still where the cursor is; the clipboard
+/// is given back afterwards. True when pasted; otherwise nothing changes
+/// (the text stays in the menu's Paste last dictation).
 fn deliver(app: &AppHandle, text: &str, target: Option<&Target>) -> Result<bool, String> {
     let now = Target::capture();
     if target.is_some() && selection::accessibility_trusted() && should_paste(target, now.as_ref())
     {
-        crate::paste::paste_text(app, text)?;
+        crate::paste::paste(app, text)?;
         Ok(true)
     } else {
         if let (Some(start), Some(now)) = (target, now.as_ref())
             && (start.window_unknown() || now.window_unknown())
         {
-            log::warn!("dictation: the app did not report its front window; copied, not pasted");
+            log::warn!("dictation: the app did not report its front window; not pasted");
         }
-        crate::paste::copy_text(app, text)?;
         Ok(false)
     }
 }
@@ -782,7 +787,7 @@ fn process(
                         mode: mode.name.clone(),
                     }
                 } else {
-                    PanelState::Copied {
+                    PanelState::NotPasted {
                         mode: mode.name.clone(),
                     }
                 },

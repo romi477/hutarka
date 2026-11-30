@@ -60,8 +60,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
-        "copy-last",
-        "Copy last dictation",
+        "paste-last",
+        "Paste last dictation",
         has_ok,
         None::<&str>,
     )?)?;
@@ -389,6 +389,24 @@ fn rebuild(app: &AppHandle) {
     }
 }
 
+/// Time for the menu to close and the app under it to have its field back.
+const PASTE_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Paste last dictation: into the app in front once the menu has closed.
+fn paste_later(app: &AppHandle, text: String) {
+    if !crate::selection::accessibility_trusted() {
+        log::warn!("paste last dictation: no Accessibility permission");
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PASTE_AFTER);
+        if let Err(e) = crate::paste::paste(&handle, &text) {
+            log::error!("paste last dictation: {e}");
+        }
+    });
+}
+
 fn copy(app: &AppHandle, text: &str) {
     if let Err(e) = crate::paste::copy_text(app, text) {
         log::error!("copy dictation: {e}");
@@ -404,10 +422,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "translate" => crate::lookup::trigger(app),
-            "copy-last" => {
+            "paste-last" => {
                 let recent = app.state::<Dictation>().recent();
                 if let Some(r) = journal::last_ok(&recent) {
-                    copy(app, &r.text);
+                    paste_later(app, r.text.clone());
                 }
             }
             "history" => windows::open_history(app),

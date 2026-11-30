@@ -265,7 +265,7 @@ export type PanelState =
   | { state: "transcribing"; mode: string }
   | { state: "correcting"; mode: string }
   | { state: "pasted"; mode: string }
-  | { state: "copied"; mode: string }
+  | { state: "not_pasted"; mode: string }
   | {
       state: "error";
       mode: string;

@@ -562,7 +562,7 @@ pub fn replace_result(app: AppHandle) -> Result<(), String> {
     popup::hide(&app);
     // Let the source app's window take the keyboard back before ⌘V.
     thread::sleep(Duration::from_millis(80));
-    paste::replace_selection(&app, &result)
+    paste::paste(&app, &result)
 }
 
 #[tauri::command]
