@@ -70,7 +70,7 @@ export const popup = {
   openAccessibility: () => invoke("open_accessibility"),
 };
 
-export type PromptId = `translate:${Lang}` | "word" | "explain";
+export type PromptId = `translate:${Lang}` | "word" | "explain" | "meeting";
 
 export interface PromptSpec {
   system: string;
@@ -96,6 +96,7 @@ export interface SettingsView {
   prompts: {
     word: PromptSpec;
     explain: PromptSpec;
+    meeting: PromptSpec;
   };
   /** Every language a card can have, in list order. */
   languages: Lang[];
@@ -106,6 +107,10 @@ export interface SettingsView {
   meeting_language: MeetingLanguage;
   /** Longest piece of continuous speech the live transcript reads, 4-15 s. */
   live_cut_s: number;
+  /** The meeting window shows a translation next to every line. */
+  meeting_translate: boolean;
+  /** The other side's lines are translated without asking. */
+  meeting_translate_auto: boolean;
 }
 
 /** Auto: Parakeet Ultra, language found per piece. Russian: GigaAM v3. */
