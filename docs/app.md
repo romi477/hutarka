@@ -151,9 +151,9 @@ hutarka transcribe ~/Hutarka/meetings/2026-11-29_1614 > transcript.md
 One window for any meeting, recording or finished, live or audio only. It opens when a live recording starts; menu bar › **Show meeting** brings it to the meeting recording now (in either mode), **Recent meetings** and History › Meetings › **Open** show an older one. Its title is the date, the time and the name.
 
 - **First row**: the name field (**Name this meeting**) and **Pin** (keeps the window above other windows and on every Space, not over full-screen apps). Under it: the date and time, the length, `Live transcript` or `Audio only`, and `Recording` or `Paused`.
-- **Second row**, while the meeting records: **Pause** (then **Resume**) and **Stop**, as in the menu.
-- **Next row**: while a live meeting records, **Chunk every** and **Language** (see [Live transcript](#live-transcript)); after Stop, **From audio** | **Live** when the meeting has both texts, **Model** and **Transcribe**; on the right, **Translate** (see below).
+- **Second row**: while a live meeting records, **Chunk every** and **Language** (see [Live transcript](#live-transcript)); after Stop, **From audio** | **Live** when the meeting has both texts, **Model** and **Transcribe**; on the right, **Translate** (see below).
 - **Bottom row**, under the lines: **Show in Finder** (opens the meeting folder) on the left; **Copy all** (the text as `[1:05] Them: text` lines) and **Export…** (a Markdown file: the name, or the folder name, as the title, then one `**[1:05] Them:** text` paragraph per line) on the right.
+- **Last row**, while the meeting records: **Pause** (then **Resume**) and **Stop**, centred, as in the menu.
 
 The lines show meeting time, **Me** or **Them**, and the text (selectable), in time order. The window follows the newest line; scrolled up to read, it stays put and **Latest ↓** jumps back. An audio-only meeting shows `Audio only: text after Stop, with Transcribe` while it records; a finished one without text shows `No text yet: Transcribe reads the audio`.
 

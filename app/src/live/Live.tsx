@@ -526,29 +526,6 @@ export function Live() {
           </div>
         )}
       </div>
-      {liveNow && (
-        <div
-          className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
-          style={{ borderColor: "var(--line)" }}
-        >
-          <button
-            type="button"
-            onClick={togglePause}
-            disabled={stopping}
-            className={button}
-          >
-            {status?.state === "paused" ? "Resume" : "Pause"}
-          </button>
-          <button
-            type="button"
-            onClick={stop}
-            disabled={stopping}
-            className={button}
-          >
-            {stopping ? "Stopping…" : "Stop"}
-          </button>
-        </div>
-      )}
       <div
         className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
         style={{ borderColor: "var(--line)" }}
@@ -817,6 +794,29 @@ export function Live() {
           {exported ? "Saved" : "Export…"}
         </button>
       </div>
+      {liveNow && (
+        <div
+          className="flex items-center justify-center gap-2 border-t px-4 py-1.5"
+          style={{ borderColor: "var(--line)" }}
+        >
+          <button
+            type="button"
+            onClick={togglePause}
+            disabled={stopping}
+            className={button}
+          >
+            {status?.state === "paused" ? "Resume" : "Pause"}
+          </button>
+          <button
+            type="button"
+            onClick={stop}
+            disabled={stopping}
+            className={button}
+          >
+            {stopping ? "Stopping…" : "Stop"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
