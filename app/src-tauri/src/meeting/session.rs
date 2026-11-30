@@ -291,6 +291,29 @@ impl Meetings {
         result
     }
 
+    /// Deletes a finished meeting's folder with `trash`; never the meeting
+    /// recording or still being finished.
+    pub fn delete(
+        &self,
+        dir: &Path,
+        trash: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut inner = self.lock();
+        if inner.state.as_ref().is_some_and(|m| m.dir == dir) {
+            return Err("Stop the recording first".into());
+        }
+        if inner.finishing_jobs.contains(dir) {
+            return Err("Wait for the recording to be finished".into());
+        }
+        trash(dir)?;
+        if inner.last_dir.as_deref() == Some(dir) {
+            inner.last_dir = None;
+        }
+        drop(inner);
+        (self.on_change)();
+        Ok(())
+    }
+
     pub fn set_voice_name(&self, dir: &Path, voice: u8, value: &str) -> Result<(), String> {
         let inner = self.lock();
         if inner.state.as_ref().is_some_and(|m| m.dir == dir) {
@@ -1458,6 +1481,25 @@ exit 0
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             (synced, renamed)
         );
+    }
+
+    #[test]
+    fn a_stopped_meeting_can_be_deleted_but_not_one_recording() {
+        let f = fake(Opts::default());
+        let meetings = f.meetings;
+        meetings.start().unwrap();
+        let dir = meetings.status().dir.unwrap();
+        let trash = |d: &Path| std::fs::remove_dir_all(d).map_err(|e| e.to_string());
+        assert_eq!(
+            meetings.delete(&dir, trash),
+            Err("Stop the recording first".to_string())
+        );
+        assert!(dir.is_dir());
+        meetings.stop();
+        assert_eq!(meetings.status().last_dir.as_ref(), Some(&dir));
+        meetings.delete(&dir, trash).unwrap();
+        assert!(!dir.exists());
+        assert_eq!(meetings.status().last_dir, None);
     }
 
     #[test]

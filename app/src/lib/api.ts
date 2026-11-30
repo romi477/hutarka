@@ -447,6 +447,8 @@ export const live = {
   setName: (folder: string, name: string) =>
     invoke<void>("live_set_name", { folder, name }),
   reveal: (folder: string) => invoke<void>("live_reveal", { folder }),
+  /** Asks, then moves a finished meeting to the Trash and closes the window. */
+  deleteMeeting: (folder: string) => invoke<void>("meeting_delete", { folder }),
   setPinned: (pinned: boolean) => invoke("live_set_pinned", { pinned }),
   copyAll: (folder: string, source: TranscriptSource) =>
     invoke("live_copy_all", { folder, source }),

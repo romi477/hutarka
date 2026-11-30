@@ -989,6 +989,21 @@ export function Live() {
             Show in Finder
           </button>
         )}
+        {status?.folder && !liveNow && !busy && !stopping && (
+          <button
+            type="button"
+            className={button}
+            style={{ color: "var(--warn)" }}
+            title="Move this meeting to the Trash: audio, transcripts and translations"
+            onClick={() =>
+              live
+                .deleteMeeting(status.folder)
+                .catch((e) => setError(String(e)))
+            }
+          >
+            Delete
+          </button>
+        )}
         <div className="flex-1" />
         <button
           type="button"

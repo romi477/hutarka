@@ -134,6 +134,7 @@ pub fn run() {
             live_window::live_export,
             live_window::live_pause,
             live_window::live_stop,
+            live_window::meeting_delete,
             meeting_history::meeting_list,
             meeting_history::meeting_copy,
             meeting_history::meeting_export,

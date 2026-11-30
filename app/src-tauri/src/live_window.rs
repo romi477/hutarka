@@ -542,6 +542,60 @@ pub fn live_set_translate(
     Ok(())
 }
 
+/// Asks, then moves a finished meeting's folder to the Trash: its audio,
+/// transcripts, translations and voices. The window showing it closes.
+#[tauri::command]
+pub async fn meeting_delete(app: AppHandle, folder: String) -> Result<(), String> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let meetings = app.state::<Meetings>();
+    let dir = crate::meeting_history::folder_in(meetings.root(), &folder)?;
+    let label = meeting::name::read(&dir).unwrap_or_else(|| folder.clone());
+    let mut ask = app
+        .dialog()
+        .message("Its audio, transcripts and translations go to the Trash.")
+        .title(format!("Delete “{label}”?"))
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Move to Trash".into(),
+            "Cancel".into(),
+        ));
+    if let Some(window) = app.get_webview_window(LIVE) {
+        ask = ask.parent(&window);
+    }
+    if !ask.blocking_show() {
+        return Ok(());
+    }
+    let jobs = app.state::<Transcriptions>();
+    jobs.while_idle(&dir, || meetings.delete(&dir, move_to_trash))?;
+    let translations = app.state::<Translations>();
+    translations.forget(&dir, journal::FILE);
+    translations.forget(&dir, meeting::transcribe::FILE);
+    let viewing = app.state::<Viewing>();
+    if viewing.get().as_deref() == Some(&dir) {
+        viewing.set(None);
+    }
+    if let Some(window) = app.get_webview_window(LIVE) {
+        let _ = window.close();
+    }
+    let _ = app.emit("meeting:renamed", ());
+    Ok(())
+}
+
+/// Moves `dir` to the Trash, where Finder can put it back.
+fn move_to_trash(dir: &Path) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|e| {
+            format!(
+                "Cannot move {} to the Trash: {}",
+                dir.display(),
+                e.localizedDescription()
+            )
+        })
+}
+
 #[tauri::command]
 pub fn live_reveal(app: AppHandle, folder: String) -> Result<(), String> {
     crate::meeting_history::meeting_reveal(app, folder)
