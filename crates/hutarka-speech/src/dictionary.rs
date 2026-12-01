@@ -251,14 +251,16 @@ impl Dictionary {
                     } else {
                         FoundKind::Exact
                     };
-                    (variant, kind, ending)
+                    (variant, kind, ending.to_owned())
                 })
                 .or_else(|| {
                     self.variants
                         .iter()
                         .filter(|v| !self.entries[v.entry].hint)
-                        .find(|v| v.near(rest, &mut spelling))
-                        .map(|v| (v, FoundKind::Near, ""))
+                        .find_map(|v| {
+                            v.near(rest, &mut spelling)
+                                .map(|ending| (v, FoundKind::Near, ending))
+                        })
                 });
             let Some((variant, kind, ending)) = found else {
                 index += 1;
@@ -277,7 +279,7 @@ impl Dictionary {
             entry.write_replacement(
                 &mut written,
                 heard.chars().next().is_some_and(char::is_uppercase),
-                ending,
+                &ending,
             );
             if seen.insert((heard, written.clone())) {
                 result.push(Found {
@@ -396,15 +398,14 @@ impl Variant {
         Some(&original[ending..])
     }
 
-    fn near(&self, words: &[Word], spelling: &mut Vec<char>) -> bool {
+    /// The word's ending after the matched stem when it is a near match.
+    fn near(&self, words: &[Word], spelling: &mut Vec<char>) -> Option<String> {
         let limit = match self.letters {
-            0..=5 => return false,
+            0..=5 => return None,
             6..=9 => 1,
             _ => 2,
         };
-        let Some((last, first)) = self.phrase(words) else {
-            return false;
-        };
+        let (last, first) = self.phrase(words)?;
         let tail = last.chars.as_slice();
         let endings = if self.wildcard {
             self.last_len.saturating_sub(limit).max(1)..=(self.last_len + limit).min(tail.len())
@@ -412,11 +413,15 @@ impl Variant {
             tail.len()..=tail.len()
         };
         let prefix_len = first.iter().map(|word| word.chars.len() + 1).sum::<usize>();
-        endings.into_iter().any(|end| {
+        // The split nearest to the stem's own length first, so a word that
+        // is the stem itself keeps no ending.
+        let mut endings: Vec<_> = endings.collect();
+        endings.sort_by_key(|end| end.abs_diff(self.last_len));
+        endings.into_iter().find_map(|end| {
             if (prefix_len + end).abs_diff(self.spelling.len()) > limit
                 || !tail[end..].iter().copied().all(cyrillic_letter)
             {
-                return false;
+                return None;
             }
             spelling.clear();
             for word in first {
@@ -424,7 +429,7 @@ impl Variant {
                 spelling.push(' ');
             }
             spelling.extend_from_slice(&tail[..end]);
-            within_distance(&self.spelling, spelling, limit)
+            within_distance(&self.spelling, spelling, limit).then(|| tail[end..].iter().collect())
         })
     }
 }
@@ -737,6 +742,17 @@ broken line
         assert_eq!(d.apply("Cafe\u{0301}."), "Cafe\u{0301}.");
         assert_eq!(d.apply("e\u{0301}lève"), "étudiant");
         assert_eq!(d.apply("хуторкои\u{0306}"), "Хутаркои\u{0306}");
+    }
+
+    #[test]
+    fn a_near_match_of_a_carrying_rule_keeps_the_ending() {
+        let (d, _) = Dictionary::parse("транскреб* → транскриб*");
+        let found = d.found("транскрибации");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, FoundKind::Near);
+        assert_eq!(found[0].written, "транскрибации");
+        let (d, _) = Dictionary::parse("рефант* → рефанд*");
+        assert_eq!(d.found("рефанды")[0].written, "рефанды");
     }
 
     #[test]
