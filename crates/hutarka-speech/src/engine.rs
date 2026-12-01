@@ -14,6 +14,7 @@ use crate::ModelId;
 use crate::catalog;
 use crate::engine_supervisor::{DeviceSelector, EngineError, EngineSupervisor, LoadSpec};
 use crate::tidy::tidy;
+use crate::voices;
 
 // The offline preset gave more unambiguous lines on the 57-minute fixture.
 const DIARIZE_PRESET: SortformerPreset = SortformerPreset::VeryHighLatency;
@@ -367,13 +368,34 @@ impl SpeechEngine for LocalEngine {
 }
 
 impl LocalEngine {
-    /// Finds the voices in a 16 kHz recording in the isolated worker.
+    /// Finds the voices in a 16 kHz recording in the isolated worker. A long
+    /// recording goes in overlapping windows ([`crate::voices`]), because
+    /// Sortformer loses its speakers over an hour or so.
     pub fn diarize(
         &self,
         pcm: Vec<f32>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<VoiceSpan>, SpeechError> {
-        self.diarize_with_preset(pcm, DIARIZE_PRESET, cancelled)
+        let windows = voices::plan(pcm.len());
+        if let [_] = windows.as_slice() {
+            return self.diarize_with_preset(pcm, DIARIZE_PRESET, cancelled);
+        }
+        let mut found = Vec::with_capacity(windows.len());
+        for range in windows {
+            let offset_ms = (range.start / 16) as u64;
+            let end_ms = (range.end / 16) as u64;
+            let mut spans =
+                self.diarize_with_preset(pcm[range].to_vec(), DIARIZE_PRESET, cancelled)?;
+            for span in &mut spans {
+                span.start_ms += offset_ms;
+                span.end_ms += offset_ms;
+            }
+            found.push(voices::Window {
+                range_ms: offset_ms..end_ms,
+                spans,
+            });
+        }
+        Ok(voices::stitch(found))
     }
 
     fn diarize_with_preset(
