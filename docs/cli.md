@@ -152,6 +152,8 @@ A single file has no `Me:`/`Them:` label. With `--json`:
 hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync > transcript.md
 ```
 
+With GigaAM the audio is recognized in pieces of 4 to 10 seconds cut at the quietest moment (as in the app's Transcribe), since it loses words on long stretches.
+
 For a meeting folder with both tracks, the speakers' sound (`them.*`) is subtracted from the microphone (`me.*`) before recognition, as in the app: without headphones the mic hears the call, and its words would show twice. The files are not changed.
 
 Progress and timing go to stderr (`hutarka: me: 12:30 of audio in 41.0 s (18x)`), so the redirect gets only the transcript. A silent track gives no lines.

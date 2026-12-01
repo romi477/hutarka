@@ -438,6 +438,35 @@ impl LocalEngine {
             language: language.map(str::to_string),
             ..Default::default()
         };
+        if model == ModelId::GigaamV3E2eRnnt {
+            let pieces = short_pieces(&pcm);
+            let total = pieces.len();
+            let mut done = 0;
+            let heard = pieces.iter().map(|p| p.heard.clone()).collect();
+            let mut next = pieces.iter();
+            let parts = run_pieces(heard, cancelled, |range| {
+                let result = self
+                    .supervisor
+                    .transcribe(pcm[range.clone()].to_vec(), run.clone())
+                    .map(|t| match next.next() {
+                        Some(p) => timed(range.start, range.len(), &owned(&t, p)),
+                        None => timed(range.start, range.len(), &t),
+                    })
+                    .map_err(|e| {
+                        state.model = None;
+                        SpeechError::Engine(e.to_string())
+                    });
+                done += 1;
+                on_piece(done, total);
+                result
+            })?;
+            state.last_used = Some(Instant::now());
+            let segments = join_pieces(parts);
+            if join_text(&segments).is_empty() {
+                return Err(SpeechError::Empty);
+            }
+            return Ok(segments);
+        }
         let pieces = if state.long_form {
             chunks_between(&pcm, LONG_MIN_PIECE, LONG_MAX_PIECE)
         } else {
@@ -497,9 +526,238 @@ fn energy(frame: &[f32]) -> f32 {
     frame.iter().map(|s| s * s).sum()
 }
 
+/// GigaAM was trained on utterances up to about 25 s and drops words on
+/// long stretches of audio, even inside one 25 s window. A recording is
+/// recognized in short pieces instead: each owns 4 to 10 s of the audio, cut
+/// at its quietest 300 ms, and is recognized with 2 s more on each side so
+/// a word at a cut is heard whole. Words go to the piece that owns their
+/// middle, so none is lost or doubled.
+const SHORT_MIN: usize = 4 * RATE;
+const SHORT_MAX: usize = 10 * RATE;
+const QUIET: usize = 3 * FRAME;
+const CONTEXT: usize = 2 * RATE;
+
+/// A short piece: the audio it owns, and the audio it is recognized from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Piece {
+    own: Range<usize>,
+    heard: Range<usize>,
+}
+
+/// The whole audio as short pieces, back to back.
+fn short_pieces(pcm: &[f32]) -> Vec<Piece> {
+    let mut owns = Vec::new();
+    let mut start = 0;
+    while pcm.len() - start > SHORT_MAX {
+        let from = start + SHORT_MIN;
+        let to = start + SHORT_MAX - QUIET;
+        let quietest = (from..=to)
+            .step_by(FRAME / 2)
+            .min_by(|&a, &b| energy(&pcm[a..a + QUIET]).total_cmp(&energy(&pcm[b..b + QUIET])))
+            .unwrap_or(to);
+        let cut = quietest + QUIET / 2;
+        owns.push(start..cut);
+        start = cut;
+    }
+    owns.push(start..pcm.len());
+    owns.into_iter()
+        .map(|own| Piece {
+            heard: own.start.saturating_sub(CONTEXT)..(own.end + CONTEXT).min(pcm.len()),
+            own,
+        })
+        .collect()
+}
+
+/// What piece `p` recognized (times from `p.heard.start`), cut to the words
+/// whose middle lies in what it owns.
+fn owned(t: &Transcript, p: &Piece) -> Transcript {
+    let tokens = &t.tokens;
+    if p.own == p.heard || !tokens.iter().any(|k| k.t1_ms > k.t0_ms) {
+        return t.clone();
+    }
+    let base = ms(p.heard.start) as i64;
+    let (own_from, own_to) = (ms(p.own.start) as i64, ms(p.own.end) as i64);
+    // Words: a token beginning with ▁ starts one; pieces and punctuation
+    // after it belong to it.
+    let mut words: Vec<Range<usize>> = Vec::new();
+    for (i, k) in tokens.iter().enumerate() {
+        match words.last_mut() {
+            Some(w) if !k.text.starts_with(['\u{2581}', ' ']) => w.end = i + 1,
+            _ => words.push(i..i + 1),
+        }
+    }
+    let kept: Vec<&Range<usize>> = words
+        .iter()
+        .filter(|w| {
+            let middle = base + (tokens[w.start].t0_ms + tokens[w.end - 1].t1_ms) / 2;
+            (own_from..own_to).contains(&middle)
+        })
+        .collect();
+    let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
+        return Transcript::default();
+    };
+    let (a, b) = (first.start, last.end);
+    let spell = |ks: &[transcribe_cpp::Token]| -> String {
+        ks.iter().map(|k| k.text.replace('\u{2581}', " ")).collect()
+    };
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let count = |s: &str| squash(s).chars().count();
+    let text = if squash(&spell(tokens)) == squash(&t.text) {
+        // Cut from the model's text, keeping its spacing.
+        let (_, rest) = split_after_chars(&t.text, count(&spell(&tokens[..a])));
+        split_after_chars(rest, count(&spell(&tokens[a..b])))
+            .0
+            .trim()
+            .to_string()
+    } else {
+        spell(&tokens[a..b]).trim().to_string()
+    };
+    Transcript {
+        text,
+        tokens: tokens[a..b].to_vec(),
+        ..Default::default()
+    }
+}
+
+/// Pieces' segments in order; a sentence a cut split in two (the first part
+/// ends without . ? ! … and the next follows within a pause) is one again.
+fn join_pieces(parts: Vec<Vec<Segment>>) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::new();
+    for part in parts {
+        let mut segments = part.into_iter();
+        let Some(next) = segments.next() else {
+            continue;
+        };
+        match out.last_mut() {
+            Some(prev)
+                if !prev.text.trim_end().ends_with(['.', '?', '!', '…'])
+                    && next.start_ms < prev.end_ms + PAUSE_MS as u64 =>
+            {
+                prev.text = format!("{} {}", prev.text, next.text);
+                prev.end_ms = next.end_ms;
+            }
+            _ => out.push(next),
+        }
+        out.extend(segments);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn speech_with_pauses(seconds: usize, pauses_at: &[usize]) -> Vec<f32> {
+        // Loud everywhere but 400 ms of silence at each `pauses_at` second.
+        (0..seconds * RATE)
+            .map(|i| {
+                let t = i as f32 / RATE as f32;
+                if pauses_at
+                    .iter()
+                    .any(|&p| t >= p as f32 && t < p as f32 + 0.4)
+                {
+                    0.0
+                } else {
+                    0.3 * (i as f32 * 0.07).sin()
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn short_pieces_cover_the_audio_and_cut_in_pauses() {
+        let pcm = speech_with_pauses(35, &[7, 15, 19, 28]);
+        let pieces = short_pieces(&pcm);
+        assert_eq!(pieces[0].own.start, 0);
+        assert_eq!(pieces.last().unwrap().own.end, pcm.len());
+        for w in pieces.windows(2) {
+            assert_eq!(w[0].own.end, w[1].own.start, "back to back");
+        }
+        for p in &pieces {
+            assert!(p.own.len() <= SHORT_MAX);
+            assert_eq!(p.heard.start, p.own.start.saturating_sub(CONTEXT));
+            assert_eq!(p.heard.end, (p.own.end + CONTEXT).min(pcm.len()));
+        }
+        for p in &pieces[..pieces.len() - 1] {
+            assert!(p.own.len() >= SHORT_MIN);
+            // In a pause: silence at the cut.
+            assert_eq!(pcm[p.own.end], 0.0, "cut at {} s", p.own.end / RATE);
+        }
+        // Short audio: one piece, heard as it is.
+        let one = short_pieces(&pcm[..8 * RATE]);
+        assert_eq!(
+            one,
+            vec![Piece {
+                own: 0..8 * RATE,
+                heard: 0..8 * RATE
+            }]
+        );
+    }
+
+    #[test]
+    fn a_piece_keeps_the_words_whose_middle_it_owns() {
+        // Heard from 8 s; owns 10..20 s. "Закончу" straddles 10 s but its
+        // middle is after it; "старое" and "лишнее" are context.
+        let t = Transcript {
+            text: "старое Закончу тесты. Ещё лишнее".into(),
+            tokens: vec![
+                token(500, 900, "▁старое"),
+                token(1900, 1990, "▁За"),
+                token(2000, 2300, "кончу"),
+                token(4000, 4300, "▁тесты"),
+                token(4300, 4340, "."),
+                token(11_000, 11_400, "▁Ещё"),
+                token(12_100, 12_500, "▁лишнее"),
+            ],
+            ..Default::default()
+        };
+        let p = Piece {
+            own: 10 * RATE..20 * RATE,
+            heard: 8 * RATE..22 * RATE,
+        };
+        let kept = owned(&t, &p);
+        assert_eq!(kept.text, "Закончу тесты. Ещё");
+        assert_eq!(kept.tokens.len(), 5);
+        // Normalized text the tokens do not spell: rebuilt from the tokens.
+        let t = Transcript {
+            text: "старое 20 тестов".into(),
+            tokens: vec![
+                token(500, 900, "▁старое"),
+                token(3000, 3300, "▁двадцать"),
+                token(3400, 3800, "▁тестов"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(owned(&t, &p).text, "двадцать тестов");
+    }
+
+    #[test]
+    fn a_sentence_split_by_a_cut_is_joined() {
+        let seg = |a, b, text: &str| Segment {
+            start_ms: a,
+            end_ms: b,
+            text: text.into(),
+        };
+        let joined = join_pieces(vec![
+            vec![seg(0, 2000, "Первая."), seg(2500, 9800, "Свой магазин")],
+            vec![
+                seg(10_100, 12_000, "создаёшь, там скрипт."),
+                seg(12_500, 13_000, "Да."),
+            ],
+            vec![seg(20_000, 21_000, "после паузы")],
+            vec![seg(30_000, 31_000, "Новая")],
+        ]);
+        assert_eq!(
+            joined,
+            vec![
+                seg(0, 2000, "Первая."),
+                seg(2500, 12_000, "Свой магазин создаёшь, там скрипт."),
+                seg(12_500, 13_000, "Да."),
+                seg(20_000, 21_000, "после паузы"),
+                seg(30_000, 31_000, "Новая"),
+            ]
+        );
+    }
 
     #[test]
     fn diarize_without_the_model_is_model_missing() {
