@@ -20,7 +20,7 @@ use output::{Speaker, Track, json_line, merge, text_line, tracks};
 fn without_echo(tracks: &[Track], audio: &mut [Vec<f32>]) -> Result<(), String> {
     let speakers: Vec<_> = tracks.iter().map(|t| t.speaker).collect();
     if let ([Some(Speaker::Me), Some(Speaker::Them)], [me, them]) = (speakers.as_slice(), audio) {
-        *me = hutarka_speech::cancel_echo(them, me)?;
+        hutarka_speech::cancel_echo(them, me, &|| false)?;
     }
     Ok(())
 }

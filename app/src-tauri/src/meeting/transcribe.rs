@@ -53,13 +53,16 @@ impl Recognize for Local<'_> {
 }
 
 /// The mic without the call heard from the speakers: their track is what
-/// the speakers played, on the same meeting time.
-fn without_echo(tracks: &mut [(Track, Vec<f32>)]) -> Result<(), String> {
+/// the speakers played, on the same meeting time. Cancel stops it within a
+/// second of audio.
+fn without_echo(
+    tracks: &mut [(Track, Vec<f32>)],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let [(Track::Me, me), (Track::Them, them)] = tracks else {
         return Ok(());
     };
-    *me = cancel_echo(them, me)?;
-    Ok(())
+    cancel_echo(them, me, cancelled)
 }
 
 pub fn run(
@@ -90,7 +93,7 @@ pub fn run(
         return Err("no audio in this meeting".into());
     }
     check()?;
-    without_echo(&mut tracks)?;
+    without_echo(&mut tracks, cancelled)?;
     let mut rows = vec![];
     for (track, pcm) in tracks {
         check()?;
@@ -213,14 +216,20 @@ mod tests {
             .map(|i| if i >= 640 { them[i - 640] * 0.3 } else { 0.0 })
             .collect();
         let mut tracks = vec![(Track::Me, leak.clone()), (Track::Them, them.clone())];
-        without_echo(&mut tracks).unwrap();
+        without_echo(&mut tracks, &|| false).unwrap();
         let tail = 16_000 * 8..;
         assert!(db(&tracks[0].1[tail.clone()]) < db(&leak[tail]) - 20.0);
         assert_eq!(tracks[1].1, them, "their track is left as it is");
         // No system track: the mic is left as it is.
         let mut alone = vec![(Track::Me, leak.clone())];
-        without_echo(&mut alone).unwrap();
+        without_echo(&mut alone, &|| false).unwrap();
         assert_eq!(alone[0].1, leak);
+        // Cancel during it.
+        let mut tracks = vec![(Track::Me, leak), (Track::Them, them)];
+        assert_eq!(
+            without_echo(&mut tracks, &|| true).unwrap_err(),
+            "cancelled"
+        );
     }
 
     #[test]

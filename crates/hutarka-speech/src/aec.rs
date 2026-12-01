@@ -31,15 +31,22 @@ impl Pipeline {
     /// Frames of `render` and `capture` (as long as each other, whole
     /// frames) into `out`.
     fn run(&mut self, render: &[f32], capture: &[f32], out: &mut Vec<f32>) -> Result<(), String> {
-        let fail = |e| format!("echo canceller: {e}");
         for (r, c) in render.chunks(AEC_FRAME).zip(capture.chunks(AEC_FRAME)) {
-            self.0.handle_render_frame(r).map_err(fail)?;
-            let mut f = [0.0; AEC_FRAME];
-            // Nothing comes out only while the pipeline fills: silence then.
-            self.0.process_capture_frame(c, &mut f).map_err(fail)?;
-            out.extend_from_slice(&f);
+            out.extend_from_slice(&self.frame(r, c)?);
         }
         Ok(())
+    }
+
+    /// One frame of each; the mic frame without the echo.
+    fn frame(&mut self, render: &[f32], capture: &[f32]) -> Result<[f32; AEC_FRAME], String> {
+        let fail = |e| format!("echo canceller: {e}");
+        self.0.handle_render_frame(render).map_err(fail)?;
+        let mut f = [0.0; AEC_FRAME];
+        // Nothing comes out only while the pipeline fills: silence then.
+        self.0
+            .process_capture_frame(capture, &mut f)
+            .map_err(fail)?;
+        Ok(f)
     }
 }
 
@@ -99,20 +106,40 @@ impl EchoCanceller {
     }
 }
 
-/// A whole mic track without the echo of `render` (the system track, same
-/// start). The result is as long as `capture`; past the end of `render` the
-/// speakers count as silent.
-pub fn cancel_echo(render: &[f32], capture: &[f32]) -> Result<Vec<f32>, String> {
-    let frames = capture.len().div_ceil(AEC_FRAME) * AEC_FRAME;
-    let padded = |s: &[f32]| {
-        let mut v = s[..s.len().min(frames)].to_vec();
-        v.resize(frames, 0.0);
-        v
-    };
-    let mut out = Vec::with_capacity(frames);
-    Pipeline::new()?.run(&padded(render), &padded(capture), &mut out)?;
-    out.truncate(capture.len());
-    Ok(out)
+/// What [`cancel_echo`] returns when `cancelled` said so.
+pub const CANCELLED: &str = "cancelled";
+
+/// Frames between checks of `cancelled`: a second of audio.
+const FRAMES_PER_CHECK: usize = 100;
+
+/// A whole mic track (`capture`, changed in place) without the echo of
+/// `render` (the system track, same start); past the end of `render` the
+/// speakers count as silent. Frame by frame, with no copies of the tracks;
+/// `cancelled` is asked every second of audio, and a yes ends it with
+/// [`CANCELLED`], `capture` then half done.
+pub fn cancel_echo(
+    render: &[f32],
+    capture: &mut [f32],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let mut pipeline = Pipeline::new()?;
+    let (mut r, mut c) = ([0.0; AEC_FRAME], [0.0; AEC_FRAME]);
+    for (i, frame) in capture.chunks_mut(AEC_FRAME).enumerate() {
+        if i % FRAMES_PER_CHECK == 0 && cancelled() {
+            return Err(CANCELLED.into());
+        }
+        let at = i * AEC_FRAME;
+        r.fill(0.0);
+        if at < render.len() {
+            let theirs = &render[at..(at + AEC_FRAME).min(render.len())];
+            r[..theirs.len()].copy_from_slice(theirs);
+        }
+        c.fill(0.0);
+        c[..frame.len()].copy_from_slice(frame);
+        let out = pipeline.frame(&r, &c)?;
+        frame.copy_from_slice(&out[..frame.len()]);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -160,8 +187,8 @@ mod tests {
     fn their_voice_on_the_mic_is_removed() {
         let render = voice(20, 7);
         let capture = leak(&render);
-        let out = cancel_echo(&render, &capture).unwrap();
-        assert_eq!(out.len(), capture.len());
+        let mut out = capture.clone();
+        cancel_echo(&render, &mut out, &|| false).unwrap();
         // After it has learned the room (the last 10 s).
         let tail = 10 * RATE..;
         let before = db(&capture[tail.clone()]);
@@ -180,7 +207,8 @@ mod tests {
         let mut capture = leak(&render);
         let own = tone(5);
         capture[10 * RATE..].copy_from_slice(&own);
-        let out = cancel_echo(&render, &capture).unwrap();
+        let mut out = capture.clone();
+        cancel_echo(&render, &mut out, &|| false).unwrap();
         let kept = db(&out[11 * RATE..]);
         let said = db(&own[RATE..]);
         assert!(kept > said - 6.0, "said {said:.1} dB, kept {kept:.1} dB");
@@ -191,7 +219,8 @@ mod tests {
         fn send<T: Send>(_: &T) {}
         let render = voice(3, 11);
         let capture = leak(&render);
-        let whole = cancel_echo(&render, &capture).unwrap();
+        let mut whole = capture.clone();
+        cancel_echo(&render, &mut whole, &|| false).unwrap();
         let mut aec = EchoCanceller::new().unwrap();
         send(&aec);
         let mut streamed = Vec::new();
@@ -208,13 +237,33 @@ mod tests {
     }
 
     #[test]
+    fn cancel_stops_it_within_a_second_of_audio() {
+        let render = voice(20, 5);
+        let mut capture = leak(&render);
+        let before = capture.clone();
+        let checks = std::cell::Cell::new(0);
+        let cancelled = || {
+            checks.set(checks.get() + 1);
+            checks.get() > 1
+        };
+        assert_eq!(
+            cancel_echo(&render, &mut capture, &cancelled),
+            Err(CANCELLED.to_string())
+        );
+        // One second went through, the rest was not touched.
+        assert_ne!(capture[..RATE], before[..RATE]);
+        assert_eq!(capture[2 * RATE..], before[2 * RATE..]);
+    }
+
+    #[test]
     fn a_short_or_missing_render_counts_as_silence() {
         let capture = tone(2);
-        let out = cancel_echo(&[], &capture).unwrap();
-        assert_eq!(out.len(), capture.len());
+        let mut out = capture.clone();
+        cancel_echo(&[], &mut out, &|| false).unwrap();
         assert!(db(&out[RATE..]) > db(&capture[RATE..]) - 6.0);
         // Not a whole number of frames.
-        let odd = &capture[..AEC_FRAME * 3 + 17];
-        assert_eq!(cancel_echo(&capture[..100], odd).unwrap().len(), odd.len());
+        let mut odd = capture[..AEC_FRAME * 3 + 17].to_vec();
+        cancel_echo(&capture[..100], &mut odd, &|| false).unwrap();
+        assert_eq!(odd.len(), AEC_FRAME * 3 + 17);
     }
 }
