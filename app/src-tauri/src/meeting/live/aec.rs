@@ -59,7 +59,8 @@ impl MicCleaner {
     pub fn push_them(&mut self, ms: u64, samples: &[f32]) -> Vec<Cleaned> {
         let at = ms * PER_MS;
         let end = self.render_at + self.render.len() as u64;
-        if !self.heard_them || at + GAP < end {
+        if !self.heard_them || at + GAP < end || at > end + RENDER_KEPT as u64 {
+            // A new stretch; past a long pause nothing kept would be needed.
             self.render.clear();
             self.render_at = at;
         } else if at > end + GAP {
@@ -69,6 +70,7 @@ impl MicCleaner {
         }
         self.heard_them = true;
         self.render.extend(samples);
+        self.keep_render_short();
         self.drain(false)
     }
 
@@ -96,6 +98,16 @@ impl MicCleaner {
         let out = self.drain(true);
         self.mic_at = None;
         out
+    }
+
+    /// At most [`RENDER_KEPT`] of their audio, the latest: also when the mic
+    /// never comes (it did not start).
+    fn keep_render_short(&mut self) {
+        if self.render.len() > RENDER_KEPT {
+            let old = self.render.len() - RENDER_KEPT;
+            self.render.drain(..old);
+            self.render_at += old as u64;
+        }
     }
 
     /// Their audio over `[at, at + AEC_FRAME)`; silence where there is none.
@@ -168,11 +180,7 @@ impl MicCleaner {
             self.render.drain(..old);
             self.render_at += old as u64;
         }
-        if self.render.len() > RENDER_KEPT {
-            let old = self.render.len() - RENDER_KEPT;
-            self.render.drain(..old);
-            self.render_at += old as u64;
-        }
+        self.keep_render_short();
         if cleaned.is_empty() {
             Vec::new()
         } else {
@@ -277,5 +285,19 @@ mod tests {
         let mut out = c.push_mic(11_000, &mic[..1600]);
         out.extend(c.push_them(11_000, &them[..1600]));
         assert_eq!(joined(&out, 11_000).len(), 1600);
+    }
+
+    #[test]
+    fn their_audio_without_the_mic_is_kept_short() {
+        let mut c = MicCleaner::new();
+        // A minute of theirs, no mic at all (it did not start).
+        for s in 0..60 {
+            c.push_them(s * 1000, &noise(1));
+        }
+        assert!(c.render.len() <= RENDER_KEPT);
+        // An hour's pause on their side is not filled with silence.
+        c.push_them(3_660_000, &noise(1));
+        assert!(c.render.len() <= RENDER_KEPT);
+        assert_eq!(c.render_at, 3_660_000 * PER_MS);
     }
 }
