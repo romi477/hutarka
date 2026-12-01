@@ -667,12 +667,46 @@ fn owned(t: &Transcript, p: &Piece) -> Transcript {
     }
 }
 
+/// Words at a cut both pieces kept: each piece puts a word near the cut at
+/// its own time, so both can count it as theirs. `next` starting before
+/// `prev` ends and repeating its last words (up to 3) loses them.
+fn drop_repeat(prev: &Segment, next: &mut Segment) {
+    if next.start_ms >= prev.end_ms {
+        return;
+    }
+    let plain = |w: &str| -> String {
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let before: Vec<String> = prev.text.split_whitespace().map(plain).collect();
+    let after: Vec<&str> = next.text.split_whitespace().collect();
+    for k in (1..=3.min(before.len()).min(after.len())).rev() {
+        let same = before[before.len() - k..]
+            .iter()
+            .zip(&after[..k])
+            .all(|(a, b)| !a.is_empty() && *a == plain(b));
+        if same {
+            next.text = after[k..].join(" ");
+            next.start_ms = next.start_ms.max(prev.end_ms).min(next.end_ms);
+            return;
+        }
+    }
+}
+
 /// Pieces' segments in order; a sentence a cut split in two (the first part
 /// ends without . ? ! … and the next follows within a pause) is one again.
 fn join_pieces(parts: Vec<Vec<Segment>>) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
     for part in parts {
-        let mut segments = part.into_iter();
+        let mut segments = part.into_iter().peekable();
+        if let (Some(prev), Some(first)) = (out.last(), segments.peek_mut()) {
+            drop_repeat(prev, first);
+            if first.text.trim().is_empty() {
+                segments.next();
+            }
+        }
         let Some(next) = segments.next() else {
             continue;
         };
@@ -878,6 +912,45 @@ mod tests {
                 seg(12_500, 13_000, "Да."),
                 seg(20_000, 21_000, "после паузы"),
                 seg(30_000, 31_000, "Новая"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_word_both_pieces_kept_at_a_cut_is_written_once() {
+        let seg = |a, b, text: &str| Segment {
+            start_ms: a,
+            end_ms: b,
+            text: text.into(),
+        };
+        // Each piece heard "есть" across the cut at its own time.
+        let joined = join_pieces(vec![
+            vec![seg(0, 6000, "У нас есть")],
+            vec![seg(5900, 8000, "есть два варианта.")],
+            vec![seg(8100, 9000, "Два, два.")],
+            vec![seg(9100, 10_000, "Два варианта")],
+        ]);
+        assert_eq!(
+            joined,
+            vec![
+                seg(0, 8000, "У нас есть два варианта."),
+                seg(8100, 9000, "Два, два."),
+                seg(9100, 10_000, "Два варианта"),
+            ]
+        );
+        // Several words, and a piece left with nothing.
+        let joined = join_pieces(vec![
+            vec![seg(0, 6000, "отправь копию договора.")],
+            vec![
+                seg(5500, 6100, "Копию договора."),
+                seg(7000, 8000, "А Павлу"),
+            ],
+        ]);
+        assert_eq!(
+            joined,
+            vec![
+                seg(0, 6000, "отправь копию договора."),
+                seg(7000, 8000, "А Павлу")
             ]
         );
     }
