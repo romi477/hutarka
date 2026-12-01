@@ -19,7 +19,7 @@ use crate::windows;
 
 const MAX_TOKENS: u32 = 1024;
 pub const NO_KEY: &str = "No Anthropic API key";
-/// The line changed while its translation was out (Transcribe again, or
+/// The line changed while its translation was out (Transcribe once more, or
 /// another meeting in the folder's old path).
 pub const CHANGED: &str = "The transcript changed: translate the line again";
 
@@ -268,7 +268,7 @@ async fn translate_one(
     if answer.is_empty() {
         return Err("Empty translation".into());
     }
-    // The file may have been replaced (Transcribe again) or another meeting
+    // The file may have been replaced (Transcribe once more) or another meeting
     // may sit in this path now: the answer belongs only to the same line.
     let now = crate::meeting::live::journal::read_file(&job.dir, job.source_file)
         .ok()
@@ -730,7 +730,7 @@ mod tests {
         let d = tempfile::tempdir().expect("dir");
         write_lines(d.path());
         let dir = d.path().to_owned();
-        // Transcribe again replaces the file while the request is out.
+        // Transcribing once more replaces the file while the request is out.
         Mock::given(method("POST"))
             .respond_with(move |_: &wiremock::Request| {
                 let l = journal::line(3, Track::Them, 3000, 3900, "a different line");

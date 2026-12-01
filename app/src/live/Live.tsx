@@ -766,9 +766,7 @@ export function Live() {
                     .catch((e) => setError(String(e)));
               }}
             >
-              {status.sources.includes("transcript")
-                ? "Transcribe again"
-                : "Transcribe"}
+              Transcribe
             </button>
           ))}
         {!liveNow && !busy && status?.voices === "none" && (
