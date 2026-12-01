@@ -31,8 +31,10 @@ pub struct TranscribeArgs {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ModelArg {
-    /// GigaAM v3, Russian only.
+    /// GigaAM v3 RNN-T, Russian only.
     Gigaam,
+    /// GigaAM v3 CTC, Russian only: what the app's Russian meetings use.
+    GigaamCtc,
     /// Parakeet Ultra, English and 24 more European languages.
     Parakeet,
     /// Whisper Large v3 Turbo, many languages, slower.
@@ -43,6 +45,7 @@ pub enum ModelArg {
 pub fn pick_model(model: Option<ModelArg>, lang: Option<&str>) -> ModelId {
     match model {
         Some(ModelArg::Gigaam) => ModelId::GigaamV3E2eRnnt,
+        Some(ModelArg::GigaamCtc) => ModelId::GigaamV3E2eCtc,
         Some(ModelArg::Parakeet) => ModelId::ParakeetUltra,
         Some(ModelArg::WhisperTurbo) => ModelId::WhisperLargeV3Turbo,
         None if lang.is_some_and(|l| l.eq_ignore_ascii_case("ru")) => ModelId::GigaamV3E2eRnnt,
@@ -68,6 +71,22 @@ mod tests {
             pick_model(Some(ModelArg::Gigaam), None),
             ModelId::GigaamV3E2eRnnt
         );
+        assert_eq!(
+            pick_model(Some(ModelArg::GigaamCtc), Some("ru")),
+            ModelId::GigaamV3E2eCtc
+        );
+    }
+
+    #[test]
+    fn gigaam_ctc_parses() {
+        let a = TranscribeArgs::try_parse_from([
+            "hutarka transcribe",
+            "a.m4a",
+            "--model",
+            "gigaam-ctc",
+        ])
+        .unwrap();
+        assert_eq!(a.model, Some(ModelArg::GigaamCtc));
     }
 
     #[test]
