@@ -58,6 +58,9 @@ struct Word {
     range: Range<usize>,
     lower: String,
     chars: Vec<char>,
+    // For each of `chars`: was the letter Cyrillic before `folded` (a word
+    // mixing both scripts is compared in Latin letters).
+    cyrillic: Vec<bool>,
     // Whether the gap before this word contains only horizontal whitespace.
     joined: bool,
 }
@@ -335,15 +338,22 @@ impl Variant {
     fn parse(form: &str, entry: usize) -> Result<Self, &'static str> {
         let wildcard = form.ends_with('*');
         let stem = form.strip_suffix('*').unwrap_or(form);
-        let words: Vec<_> = stem.split_whitespace().map(normalized_lower).collect();
+        let words: Vec<_> = stem
+            .split_whitespace()
+            .map(|word| folded(normalized_lower(word)))
+            .collect();
         if words.is_empty()
             || stem.ends_with(char::is_whitespace)
             || !words.iter().all(|word| valid_word(word))
         {
             return Err("invalid heard variant");
         }
-        if wildcard && !words.last().is_some_and(|w| w.ends_with(cyrillic_letter)) {
-            return Err("a * works after a Cyrillic word only");
+        if wildcard
+            && !words
+                .last()
+                .is_some_and(|w| w.ends_with(char::is_alphabetic))
+        {
+            return Err("a * works after a word ending in a letter only");
         }
         let spelling: Vec<_> = words.join(" ").chars().collect();
         let letters = spelling.iter().filter(|c| c.is_alphabetic()).count();
@@ -380,7 +390,11 @@ impl Variant {
             return (last.lower == *stem).then_some("");
         }
         let suffix = last.lower.strip_prefix(stem)?;
-        if !suffix.chars().all(cyrillic_letter) {
+        let ending_len = suffix.chars().count();
+        if !last.cyrillic[last.cyrillic.len() - ending_len..]
+            .iter()
+            .all(|&c| c)
+        {
             return None;
         }
         let original = &text[last.range.clone()];
@@ -419,7 +433,7 @@ impl Variant {
         endings.sort_by_key(|end| end.abs_diff(self.last_len));
         endings.into_iter().find_map(|end| {
             if (prefix_len + end).abs_diff(self.spelling.len()) > limit
-                || !tail[end..].iter().copied().all(cyrillic_letter)
+                || !last.cyrillic[end..].iter().all(|&c| c)
             {
                 return None;
             }
@@ -496,6 +510,45 @@ fn normalized_lower(text: &str) -> String {
     }
 }
 
+/// A word that mixes Latin and Cyrillic letters is how the recognizer writes
+/// a foreign name it is unsure about (`Теlegraм`). Its Cyrillic letters are
+/// replaced by the Latin ones they stand for, one for one, so it can match a
+/// rule written in Latin (`telegram`). Words in one script stay as they are.
+fn folded(lower: String) -> String {
+    let latin = lower.chars().any(|c| c.is_ascii_alphabetic());
+    if !latin || !lower.chars().any(cyrillic_letter) {
+        return lower;
+    }
+    lower.chars().map(latin_twin).collect()
+}
+
+fn latin_twin(c: char) -> char {
+    match c {
+        'а' => 'a',
+        'б' => 'b',
+        'в' => 'v',
+        'г' => 'g',
+        'д' => 'd',
+        'е' | 'ё' | 'э' => 'e',
+        'з' => 'z',
+        'и' => 'i',
+        'й' => 'y',
+        'к' => 'k',
+        'л' => 'l',
+        'м' => 'm',
+        'н' => 'n',
+        'о' => 'o',
+        'п' => 'p',
+        'р' => 'r',
+        'с' => 'c',
+        'т' => 't',
+        'у' => 'u',
+        'ф' => 'f',
+        'х' => 'h',
+        _ => c,
+    }
+}
+
 fn cyrillic_letter(c: char) -> bool {
     c.is_alphabetic()
         && matches!(c, '\u{0400}'..='\u{052f}' | '\u{1c80}'..='\u{1c8f}' | '\u{2de0}'..='\u{2dff}' | '\u{a640}'..='\u{a69f}' | '\u{1e030}'..='\u{1e08f}')
@@ -516,9 +569,12 @@ fn words(text: &str) -> Vec<Word> {
             start.get_or_insert(i);
         } else if let Some(from) = start.take() {
             let lower = normalized_lower(&text[from..i]);
+            let cyrillic = lower.chars().map(cyrillic_letter).collect();
+            let lower = folded(lower);
             result.push(Word {
                 range: from..i,
                 chars: lower.chars().collect(),
+                cyrillic,
                 lower,
                 joined: text[previous_end..from]
                     .chars()
@@ -597,7 +653,9 @@ pub fn prompt_block(found: &[Found]) -> Option<String> {
 /// Whether a rule already lists this heard text as a variant (an unfinished
 /// rule counts), compared like the matcher does.
 pub fn mentions(file: &str, heard: &str) -> bool {
-    let heard = normalized_lower(&heard.split_whitespace().collect::<Vec<_>>().join(" "));
+    let heard = folded(normalized_lower(
+        &heard.split_whitespace().collect::<Vec<_>>().join(" "),
+    ));
     file.lines().any(|line| {
         let line = strip_comment(line);
         line.split_once('\u{2192}')
@@ -606,8 +664,9 @@ pub fn mentions(file: &str, heard: &str) -> bool {
                 variants.split(',').any(|form| {
                     let form = form.trim();
                     let form = form.strip_suffix('*').unwrap_or(form);
-                    normalized_lower(&form.split_whitespace().collect::<Vec<_>>().join(" "))
-                        == heard
+                    folded(normalized_lower(
+                        &form.split_whitespace().collect::<Vec<_>>().join(" "),
+                    )) == heard
                 })
             })
     })
@@ -641,7 +700,7 @@ broken line
             Dictionary::parse("x → ?").1,
             ["line 1: nothing after \"→\""]
         );
-        assert_eq!(Dictionary::parse("bad* →").1.len(), 1);
+        assert_eq!(Dictionary::parse("bad1* →").1.len(), 1);
         assert!(Dictionary::parse("").0.is_empty());
     }
 
@@ -777,6 +836,47 @@ broken line
     }
 
     #[test]
+    fn a_name_in_mixed_scripts_matches_a_latin_rule() {
+        let d = Dictionary::parse("telegram → Telegram\npowerpoint → PowerPoint").0;
+        assert_eq!(
+            d.apply("Открой Теlegraм и Powэrpoint."),
+            "Открой Telegram и PowerPoint."
+        );
+        // A word in one script is left alone.
+        assert_eq!(d.apply("телеграм telegram"), "телеграм Telegram");
+    }
+
+    #[test]
+    fn a_mixed_word_keeps_its_cyrillic_ending() {
+        let d = Dictionary::parse("tiktok* → TikTok*\ntiktok → TikTok").0;
+        assert_eq!(d.apply("в TikTokом и в TikTok"), "в TikTokом и в TikTok");
+        assert_eq!(d.apply("в тиktоком"), "в TikTokом");
+        // A Latin ending is not an ending.
+        assert_eq!(d.apply("tiktoks"), "tiktoks");
+    }
+
+    #[test]
+    fn a_mixed_word_is_a_near_match_too() {
+        let d = Dictionary::parse("github → GitHub").0;
+        // One letter off after folding (`гиtлаub` is `gitlaub`).
+        let found = d.found("залей в гиtхаub");
+        assert!(
+            found.is_empty() || found[0].written == "GitHub",
+            "{found:?}"
+        );
+        let found = d.found("залей в Gitнub");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].written, "GitHub");
+    }
+
+    #[test]
+    fn a_mixed_variant_in_the_file_is_listed_as_the_same_word() {
+        assert!(mentions("Теlegraм → Telegram\n", "telegram"));
+        assert!(mentions("telegram → Telegram\n", "Теlegraм"));
+        assert!(!mentions("telegram → Telegram\n", "телеграм"));
+    }
+
+    #[test]
     fn a_hash_inside_a_rule_is_not_a_comment() {
         let (d, errors) = Dictionary::parse("си шарп → C# # язык\n# → x\nf шарп → F#");
         assert!(errors.is_empty());
@@ -795,10 +895,10 @@ broken line
     }
 
     #[test]
-    fn a_star_needs_a_cyrillic_stem() {
+    fn a_star_needs_a_letter_before_it() {
         assert_eq!(
-            Dictionary::parse("kubernet* → Kubernetes").1,
-            ["line 1: a * works after a Cyrillic word only"]
+            Dictionary::parse("a1* → x").1,
+            ["line 1: a * works after a word ending in a letter only"]
         );
         assert!(Dictionary::parse("a1 проперт* → x").1.is_empty());
     }
