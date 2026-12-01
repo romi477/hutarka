@@ -13,7 +13,12 @@ struct Metadata {
     name: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     voices: BTreeMap<u8, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    topic: String,
 }
+
+/// The longest topic kept, in characters.
+pub const TOPIC_MAX: usize = 300;
 
 fn metadata(dir: &Path) -> Metadata {
     fs::read(dir.join(FILE))
@@ -25,6 +30,21 @@ fn metadata(dir: &Path) -> Metadata {
 pub fn read(dir: &Path) -> Option<String> {
     let name = metadata(dir).name;
     Some(name).filter(|s| !s.trim().is_empty())
+}
+
+/// What the meeting is about, in the user's words: translation gets it as context.
+pub fn topic(dir: &Path) -> Option<String> {
+    Some(metadata(dir).topic).filter(|s| !s.trim().is_empty())
+}
+
+pub fn set_topic(dir: &Path, topic: &str) -> io::Result<()> {
+    let mut meta = metadata(dir);
+    let spaced: String = topic
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    meta.topic = spaced.trim().chars().take(TOPIC_MAX).collect();
+    save(dir, &meta)
 }
 
 pub fn voice_names(dir: &Path) -> BTreeMap<u8, String> {
@@ -52,7 +72,7 @@ pub fn set_voice_name(dir: &Path, voice: u8, name: &str) -> io::Result<()> {
 }
 
 fn save(dir: &Path, meta: &Metadata) -> io::Result<()> {
-    if meta.name.is_empty() && meta.voices.is_empty() {
+    if meta.name.is_empty() && meta.voices.is_empty() && meta.topic.is_empty() {
         return match fs::remove_file(dir.join(FILE)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
@@ -192,5 +212,22 @@ mod tests {
         assert_eq!(suffix(&"Ж".repeat(70)), "Ж".repeat(60));
         write(&moved, "").unwrap();
         assert_eq!(rename(&moved).unwrap(), dir);
+    }
+
+    #[test]
+    fn topic_is_trimmed_capped_and_kept_with_the_name() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        assert_eq!(topic(dir), None);
+        set_topic(dir, "  Sinek\non the Why \t").unwrap();
+        assert_eq!(topic(dir).as_deref(), Some("Sinek on the Why"));
+        write(dir, "Pod").unwrap();
+        assert_eq!(topic(dir).as_deref(), Some("Sinek on the Why"));
+        assert_eq!(read(dir).as_deref(), Some("Pod"));
+        set_topic(dir, &"я".repeat(TOPIC_MAX + 50)).unwrap();
+        assert_eq!(topic(dir).unwrap().chars().count(), TOPIC_MAX);
+        write(dir, "").unwrap();
+        set_topic(dir, "").unwrap();
+        assert!(!dir.join(FILE).exists());
     }
 }

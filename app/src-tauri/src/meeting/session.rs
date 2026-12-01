@@ -328,6 +328,12 @@ impl Meetings {
         Ok(())
     }
 
+    /// What the meeting is about; allowed while it records.
+    pub fn set_topic(&self, dir: &Path, value: &str) -> Result<(), String> {
+        let _inner = self.lock();
+        name::set_topic(dir, value).map_err(|e| format!("Cannot save the topic: {e}"))
+    }
+
     pub fn set_voice_name(&self, dir: &Path, voice: u8, value: &str) -> Result<(), String> {
         let inner = self.lock();
         if inner.state.as_ref().is_some_and(|m| m.dir == dir) {

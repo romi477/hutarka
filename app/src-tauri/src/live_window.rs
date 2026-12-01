@@ -32,6 +32,8 @@ pub struct LiveStatus {
     pub stopping: bool,
     pub duration_ms: Option<u64>,
     pub name: Option<String>,
+    /// What the meeting is about (sent to translation as context).
+    pub topic: Option<String>,
     pub mode: &'static str,
     pub sources: Vec<&'static str>,
     pub job: Option<JobStatus>,
@@ -128,6 +130,7 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
             .and_then(crate::meeting_history::duration),
         folder: dir.as_deref().map(folder_name).unwrap_or_default(),
         name: dir.as_deref().and_then(meeting::name::read),
+        topic: dir.as_deref().and_then(meeting::name::topic),
         job: dir.as_deref().and_then(|p| jobs.status(p)),
         voices: dir
             .as_deref()
@@ -420,6 +423,15 @@ pub fn live_set_name(app: AppHandle, folder: String, name: String) -> Result<(),
     Ok(())
 }
 
+#[tauri::command]
+pub fn live_set_topic(app: AppHandle, folder: String, topic: String) -> Result<(), String> {
+    let meetings = app.state::<Meetings>();
+    let dir = crate::meeting_history::folder_in(meetings.root(), &folder)?;
+    meetings.set_topic(&dir, &topic)?;
+    emit_status(&app);
+    Ok(())
+}
+
 /// Auto's lines: eligible, in reading order, not translated or queued yet.
 fn auto_lines(
     lines: &[Line],
@@ -691,7 +703,7 @@ mod tests {
             assert_eq!(copy_text(&rows), "[0:00] Аня: Hello\n[0:01] Me: Hi");
             assert!(export_text("Sync", &rows).contains("**[0:00] Аня:** Hello"));
             assert!(
-                translation::user_text(&rows, 2)
+                translation::user_text(&rows, 2, None)
                     .unwrap()
                     .contains("Аня: Hello")
             );

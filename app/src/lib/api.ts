@@ -407,6 +407,8 @@ export const transcribe = {
 
 export type LiveStatus = {
   name: string | null;
+  /** What the meeting is about; sent to translation as context. */
+  topic: string | null;
   mode: "audio" | "live";
   sources: TranscriptSource[];
   durationMs: number | null;
@@ -475,6 +477,8 @@ export const live = {
   setTranslate: (t: TranslateChoice) => invoke<void>("live_set_translate", t),
   setName: (folder: string, name: string) =>
     invoke<void>("live_set_name", { folder, name }),
+  setTopic: (folder: string, topic: string) =>
+    invoke<void>("live_set_topic", { folder, topic }),
   reveal: (folder: string) => invoke<void>("live_reveal", { folder }),
   /** Asks, then moves a finished meeting to the Trash and closes the window. */
   deleteMeeting: (folder: string) => invoke<void>("meeting_delete", { folder }),

@@ -250,7 +250,12 @@ async fn translate_one(
     let client = client.ok_or(NO_KEY)?;
     let lines = crate::meeting::voices::read_lines(&job.dir, job.source_file)
         .map_err(|e| format!("Cannot read the transcript: {e}"))?;
-    let text = translation::user_text(&lines, job.n).ok_or("Line not found")?;
+    let text = translation::user_text(
+        &lines,
+        job.n,
+        crate::meeting::name::topic(&job.dir).as_deref(),
+    )
+    .ok_or("Line not found")?;
     let line = lines
         .iter()
         .find(|l| l.n == job.n)

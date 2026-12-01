@@ -239,6 +239,58 @@ function MeetingName({
   );
 }
 
+function MeetingTopic({
+  folder,
+  topic,
+}: {
+  folder: string;
+  topic: string | null;
+}) {
+  const [draft, setDraft] = useState(topic ?? "");
+  const [error, setError] = useState("");
+  const save = () => {
+    if (draft.trim() === (topic ?? "")) {
+      setDraft(topic ?? "");
+      return;
+    }
+    live
+      .setTopic(folder, draft)
+      .then(() => setDraft(draft.trim()))
+      .catch((e) => setError(String(e)));
+  };
+  return (
+    <>
+      <input
+        aria-label="Meeting topic"
+        placeholder="What is it about? Helps translation with names and terms"
+        title="Sent with each line to the translation; lines already translated stay as they are"
+        maxLength={300}
+        value={draft}
+        className="w-full rounded border px-2 py-1 text-[12px]"
+        style={{ background: "var(--field)", borderColor: "var(--border)" }}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setError("");
+        }}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing)
+            e.currentTarget.blur();
+        }}
+      />
+      {error && (
+        <div
+          role="alert"
+          className="text-[12px]"
+          style={{ color: "var(--warn)" }}
+        >
+          {error}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Live() {
   const [source, setSource] = useState<TranscriptSource>("live");
   const [runChoice, setRunChoice] = useState<{
@@ -613,11 +665,18 @@ export function Live() {
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             {status?.folder ? (
-              <MeetingName
-                key={JSON.stringify([status.folder, status.name])}
-                folder={status.folder}
-                name={status.name}
-              />
+              <div className="flex flex-col gap-1">
+                <MeetingName
+                  key={JSON.stringify([status.folder, status.name])}
+                  folder={status.folder}
+                  name={status.name}
+                />
+                <MeetingTopic
+                  key={JSON.stringify([status.folder, status.topic])}
+                  folder={status.folder}
+                  topic={status.topic}
+                />
+              </div>
             ) : (
               <div className="text-[13px] font-semibold">No meeting</div>
             )}

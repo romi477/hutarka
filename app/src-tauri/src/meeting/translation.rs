@@ -115,10 +115,13 @@ pub fn eligible(line: &Line, selection: Selection) -> bool {
 
 /// The text sent for line `n`: up to two shown lines before it as context,
 /// then the line. None when `n` is not a shown line.
-pub fn user_text(lines: &[Line], n: u64) -> Option<String> {
+pub fn user_text(lines: &[Line], n: u64, topic: Option<&str>) -> Option<String> {
     let shown = journal::shown(lines);
     let at = shown.iter().position(|l| l.n == n)?;
     let mut out = String::new();
+    if let Some(topic) = topic.map(str::trim).filter(|t| !t.is_empty()) {
+        out.push_str(&format!("<topic>\n{topic}\n</topic>\n"));
+    }
     let context = &shown[at.saturating_sub(CONTEXT_LINES)..at];
     if !context.is_empty() {
         out.push_str("<context>\n");
@@ -239,14 +242,18 @@ mod tests {
             echo,
             line(4, Track::Them, "fourth"),
         ];
-        let text = user_text(&lines, 4).expect("text");
+        let text = user_text(&lines, 4, None).expect("text");
         assert!(
             text.contains("Them: first\nMe: second\n</context>\n<line>\nfourth\n</line>"),
             "{text}"
         );
         assert!(!text.contains("echo words"), "{text}");
-        assert!(user_text(&lines, 1).expect("text").starts_with("<line>\n"));
-        assert_eq!(user_text(&lines, 3), None);
+        assert!(
+            user_text(&lines, 1, None)
+                .expect("text")
+                .starts_with("<line>\n")
+        );
+        assert_eq!(user_text(&lines, 3, None), None);
     }
 
     #[test]
@@ -254,8 +261,22 @@ mod tests {
         let lines: Vec<Line> = (1..=5)
             .map(|n| line(n, Track::Them, &format!("l{n}")))
             .collect();
-        let text = user_text(&lines, 5).expect("text");
+        let text = user_text(&lines, 5, None).expect("text");
         assert!(!text.contains("l2"), "{text}");
         assert!(text.contains("Them: l3\nThem: l4\n"), "{text}");
+    }
+
+    #[test]
+    fn the_topic_comes_first_and_an_empty_one_is_left_out() {
+        let lines = vec![
+            line(1, Track::Them, "first"),
+            line(2, Track::Them, "second"),
+        ];
+        let text = user_text(&lines, 2, Some("  A podcast about Why  ")).expect("text");
+        assert!(
+            text.starts_with("<topic>\nA podcast about Why\n</topic>\n<context>\n"),
+            "{text}"
+        );
+        assert_eq!(user_text(&lines, 2, Some("  ")), user_text(&lines, 2, None));
     }
 }
