@@ -118,11 +118,7 @@ fn run(args: &TranscribeArgs) -> Result<(), String> {
             seconds % 60,
             seconds as f64 / took.max(0.001)
         );
-        if !dictionary.is_empty() {
-            for segment in &mut segments {
-                segment.text = dictionary.apply(&segment.text);
-            }
-        }
+        dictionary.apply_segments(&mut segments);
         recognized.push((track.speaker, segments));
     }
 

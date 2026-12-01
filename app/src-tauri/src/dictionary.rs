@@ -1,4 +1,4 @@
-use hutarka_speech::{Dictionary, EXAMPLE, Segment};
+use hutarka_speech::{Dictionary, EXAMPLE};
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -127,6 +127,10 @@ impl DictionaryFile {
         })?;
         let _cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         self.ensure_file()?;
+        // One click on an already listed phrase just opens the file.
+        if hutarka_speech::mentions(&fs::read_to_string(&self.path)?, &heard) {
+            return Ok(());
+        }
         OpenOptions::new()
             .append(true)
             .open(&self.path)?
@@ -153,37 +157,44 @@ impl DictionaryFile {
     }
 }
 
-pub fn apply_segments(d: &Dictionary, mut segments: Vec<Segment>) -> Vec<Segment> {
-    if !d.is_empty() {
-        for segment in &mut segments {
-            segment.text = d.apply(&segment.text);
-        }
-    }
-    segments
-}
-
 #[tauri::command]
 pub fn dictionary_status(file: State<'_, Arc<DictionaryFile>>) -> DictionaryStatus {
     file.status()
 }
 
+/// `open` and the file work run off the main thread: a sync command would
+/// freeze the windows while the editor starts.
 #[tauri::command]
-pub fn dictionary_open(file: State<'_, Arc<DictionaryFile>>) -> Result<(), String> {
-    file.create()
-        .map_err(|e| format!("Cannot create {}: {e}", file.path.display()))?;
-    file.open_editor()
+pub async fn dictionary_open(file: State<'_, Arc<DictionaryFile>>) -> Result<(), String> {
+    let file = file.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        file.create()
+            .map_err(|e| format!("Cannot create {}: {e}", file.path.display()))?;
+        file.open_editor()
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn dictionary_add(file: State<'_, Arc<DictionaryFile>>, heard: String) -> Result<(), String> {
-    file.add(&heard)
-        .map_err(|e| format!("Cannot add to {}: {e}", file.path.display()))?;
-    file.open_editor()
+pub async fn dictionary_add(
+    file: State<'_, Arc<DictionaryFile>>,
+    heard: String,
+) -> Result<(), String> {
+    let file = file.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        file.add(&heard)
+            .map_err(|e| format!("Cannot add to {}: {e}", file.path.display()))?;
+        file.open_editor()
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hutarka_speech::Segment;
     use std::{
         fs,
         time::{Duration, SystemTime},
@@ -217,14 +228,12 @@ mod tests {
     #[test]
     fn segments_keep_their_times() {
         let d = Dictionary::parse("пропертиз → properties").0;
-        let s = apply_segments(
-            &d,
-            vec![Segment {
-                start_ms: 5,
-                end_ms: 9,
-                text: "пропертиз.".into(),
-            }],
-        );
+        let mut s = vec![Segment {
+            start_ms: 5,
+            end_ms: 9,
+            text: "пропертиз.".into(),
+        }];
+        d.apply_segments(&mut s);
         assert_eq!(
             s,
             [Segment {
@@ -248,6 +257,8 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(dict.apply("интернал статус"), "internal_status");
         assert!(file.add("да, пропертиз").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        file.add("Интернал статус").unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), contents);
     }
 }

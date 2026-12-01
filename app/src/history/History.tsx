@@ -83,12 +83,27 @@ function Entry({ r }: { r: DictationRecord }) {
   const rawLine = useRef<HTMLDivElement>(null);
   const [dictionaryError, setDictionaryError] = useState("");
   const [adding, setAdding] = useState(false);
+  const [excerpt, setExcerpt] = useState("");
+  useEffect(() => {
+    const update = () => {
+      const selection = window.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      setExcerpt(
+        range && rawLine.current?.contains(range.commonAncestorContainer)
+          ? range.toString().trim()
+          : "",
+      );
+    };
+    document.addEventListener("selectionchange", update);
+    return () => document.removeEventListener("selectionchange", update);
+  }, []);
+  // Without a selection the whole recognition is the rule, which the file
+  // accepts only as plain words (the app checks it again).
+  const wholeIsPhrase = /^[\p{L}\p{N}_]+(?:[\p{M}\s'’-]+[\p{L}\p{N}_]+)*$/u.test(
+    r.raw.trim().replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_\p{M}]+$/gu, ""),
+  );
+  const canAdd = !adding && (!!excerpt || wholeIsPhrase);
   const addToDictionary = () => {
-    const selection = window.getSelection();
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    const excerpt = range && rawLine.current?.contains(range.commonAncestorContainer)
-      ? range.toString().trim()
-      : "";
     setDictionaryError("");
     setAdding(true);
     dictionary.add(excerpt || r.raw)
@@ -140,7 +155,8 @@ function Entry({ r }: { r: DictationRecord }) {
         <button
           type="button"
           className="btn rounded-md px-2 py-0.5 text-[12px]"
-          disabled={adding || !r.raw.trim()}
+          disabled={!canAdd}
+          title={canAdd ? undefined : "Select the misheard words in the original text"}
           onMouseDown={(e) => e.preventDefault()}
           onClick={addToDictionary}
         >

@@ -1,7 +1,11 @@
+use crate::Segment;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::ops::Range;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+
+/// Segments further apart than this are not one run for phrase matching.
+const RUN_GAP_MS: u64 = 2000;
 
 pub const EXAMPLE: &str = "\
 # Personal dictionary: heard variants on the left, written form on the right.
@@ -63,7 +67,7 @@ impl Dictionary {
         let mut dictionary = Self::default();
         let mut errors = Vec::new();
         for (i, line) in text.lines().enumerate() {
-            let line = line.split('#').next().unwrap_or_default().trim();
+            let line = strip_comment(line).trim();
             if !line.is_empty()
                 && let Err(error) = dictionary.add_line(line)
             {
@@ -86,6 +90,14 @@ impl Dictionary {
             .or_else(|| line.split_once("->"))
             .ok_or("no \"→\"")?;
         let written = written.trim();
+        if written.is_empty() {
+            // An unfinished rule, as "Add to dictionary" leaves it: heard
+            // variants are valid, the written form is still to be typed.
+            heard
+                .split(',')
+                .try_for_each(|form| Variant::parse(form.trim(), 0).map(drop))?;
+            return Ok(());
+        }
         let hint = written.ends_with('?');
         let written = written.strip_suffix('?').unwrap_or(written).trim_end();
         let carry_ending = written.ends_with('*');
@@ -121,31 +133,103 @@ impl Dictionary {
     }
 
     pub fn apply(&self, text: &str) -> String {
+        let mut output = String::with_capacity(text.len());
+        let mut end = 0;
+        for (range, replacement) in self.edits(text) {
+            output.push_str(&text[end..range.start]);
+            output.push_str(&replacement);
+            end = range.end;
+        }
+        output.push_str(&text[end..]);
+        output
+    }
+
+    /// Replace in timed segments. A phrase may span neighbouring segments of
+    /// one pause-free run: the replacement goes into the first, the matched
+    /// rest is removed from the others. Times stay as they are.
+    pub fn apply_segments(&self, segments: &mut [Segment]) {
         if self.is_empty() {
-            return text.into();
+            return;
+        }
+        let mut from = 0;
+        while from < segments.len() {
+            let mut to = from + 1;
+            while to < segments.len()
+                && segments[to]
+                    .start_ms
+                    .saturating_sub(segments[to - 1].end_ms)
+                    <= RUN_GAP_MS
+            {
+                to += 1;
+            }
+            self.apply_run(&mut segments[from..to]);
+            from = to;
+        }
+    }
+
+    fn apply_run(&self, run: &mut [Segment]) {
+        let mut text = String::new();
+        let mut spans = Vec::with_capacity(run.len());
+        for segment in run.iter() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            spans.push(text.len()..text.len() + segment.text.len());
+            text.push_str(&segment.text);
+        }
+        let edits = self.edits(&text);
+        if edits.is_empty() {
+            return;
+        }
+        for (segment, span) in run.iter_mut().zip(&spans) {
+            let mut output = String::new();
+            let mut at = span.start;
+            let mut continued = false;
+            for (range, replacement) in &edits {
+                if range.end <= span.start || range.start >= span.end {
+                    continue;
+                }
+                if range.start >= span.start {
+                    output.push_str(&text[at..range.start]);
+                    output.push_str(replacement);
+                } else {
+                    continued = true;
+                }
+                at = range.end.min(span.end);
+            }
+            output.push_str(&text[at..span.end]);
+            segment.text = if continued {
+                output.trim_start().to_owned()
+            } else {
+                output
+            };
+        }
+    }
+
+    /// Exact replacements as byte ranges of `text` with their new text.
+    fn edits(&self, text: &str) -> Vec<(Range<usize>, String)> {
+        let mut edits = Vec::new();
+        if self.is_empty() {
+            return edits;
         }
         let words = words(text);
-        let mut output = String::new();
-        let mut end = 0;
         let mut index = 0;
         while index < words.len() {
             let Some((variant, ending)) = self.exact(text, &words[index..], false) else {
                 index += 1;
                 continue;
             };
-            let entry = &self.entries[variant.entry];
             let start = words[index].range.start;
-            output.push_str(&text[end..start]);
-            entry.write_replacement(
-                &mut output,
+            let mut replacement = String::new();
+            self.entries[variant.entry].write_replacement(
+                &mut replacement,
                 text[start..].chars().next().is_some_and(char::is_uppercase),
                 ending,
             );
             index += variant.words.len();
-            end = words[index - 1].range.end;
+            edits.push((start..words[index - 1].range.end, replacement));
         }
-        output.push_str(&text[end..]);
-        output
+        edits
     }
 
     pub fn found(&self, text: &str) -> Vec<Found> {
@@ -252,11 +336,12 @@ impl Variant {
         let words: Vec<_> = stem.split_whitespace().map(normalized_lower).collect();
         if words.is_empty()
             || stem.ends_with(char::is_whitespace)
-            || !words.iter().all(|word| {
-                word.chars().next().is_some_and(word_start) && word.chars().all(word_char)
-            })
+            || !words.iter().all(|word| valid_word(word))
         {
             return Err("invalid heard variant");
+        }
+        if wildcard && !words.last().is_some_and(|w| w.ends_with(cyrillic_letter)) {
+            return Err("a * works after a Cyrillic word only");
         }
         let spelling: Vec<_> = words.join(" ").chars().collect();
         let letters = spelling.iter().filter(|c| c.is_alphabetic()).count();
@@ -357,6 +442,36 @@ pub fn literal_variant(text: &str) -> Option<String> {
         .then(|| flat[first..last].to_owned())
 }
 
+/// `#` starts a comment at the line start or after whitespace, so a written
+/// form such as `C#` keeps its `#`.
+fn strip_comment(line: &str) -> &str {
+    let mut previous = None;
+    for (i, c) in line.char_indices() {
+        if c == '#' && previous.is_none_or(char::is_whitespace) {
+            return &line[..i];
+        }
+        previous = Some(c);
+    }
+    line
+}
+
+/// A word the matcher can see: letters, digits, `_` and combining marks, with
+/// `-` or an apostrophe between them (`wi-fi`, `don't`).
+fn valid_word(word: &str) -> bool {
+    let chars: Vec<_> = word.chars().collect();
+    chars.first().is_some_and(|&c| word_start(c))
+        && chars.iter().enumerate().all(|(i, &c)| {
+            word_char(c)
+                || (is_joiner(c)
+                    && word_char(chars[i - 1])
+                    && chars.get(i + 1).is_some_and(|&n| word_start(n)))
+        })
+}
+
+fn is_joiner(c: char) -> bool {
+    matches!(c, '-' | '\'' | '\u{2019}')
+}
+
 fn word_start(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -369,7 +484,10 @@ fn normalized_lower(text: &str) -> String {
     if text.is_ascii() {
         text.to_ascii_lowercase()
     } else {
-        text.nfc().collect::<String>().to_lowercase()
+        text.nfc()
+            .collect::<String>()
+            .to_lowercase()
+            .replace('\u{2019}', "'")
     }
 }
 
@@ -379,14 +497,17 @@ fn cyrillic_letter(c: char) -> bool {
 }
 
 fn words(text: &str) -> Vec<Word> {
+    let chars: Vec<(usize, char)> = text
+        .char_indices()
+        .chain(std::iter::once((text.len(), '\0')))
+        .collect();
     let mut result = Vec::new();
     let mut start = None;
     let mut previous_end = 0;
-    for (i, c) in text
-        .char_indices()
-        .chain(std::iter::once((text.len(), '\0')))
-    {
-        if word_start(c) || (start.is_some() && is_combining_mark(c)) {
+    for (n, &(i, c)) in chars.iter().enumerate() {
+        let inside = start.is_some();
+        let joins = is_joiner(c) && inside && chars.get(n + 1).is_some_and(|&(_, c)| word_start(c));
+        if word_start(c) || (inside && is_combining_mark(c)) || joins {
             start.get_or_insert(i);
         } else if let Some(from) = start.take() {
             let lower = normalized_lower(&text[from..i]);
@@ -441,22 +562,50 @@ fn within_distance(mut a: &[char], mut b: &[char], limit: usize) -> bool {
     row[b.len()] <= limit
 }
 
+/// The part of the dictionary the LLM must decide on: near matches and hints.
+/// Exact matches are already replaced in the text it receives.
 pub fn prompt_block(found: &[Found]) -> Option<String> {
-    if found.is_empty() {
+    let open: Vec<_> = found
+        .iter()
+        .filter(|item| item.kind != FoundKind::Exact)
+        .collect();
+    if open.is_empty() {
         return None;
     }
     let mut block = String::from(
-        "Personal dictionary entries found in this text (heard → written). Write these terms in the written form where the speaker meant them; \"(maybe)\" is a near match, \"(hint)\" only if it fits the context:",
+        "Personal dictionary candidates found in this text (heard \u{2192} written). \"(maybe)\" is a near match of a known mishearing: use the written form where the speaker meant that term. \"(hint)\" only if it fits the context:",
     );
-    for item in found {
+    for item in open {
         let qualifier = match item.kind {
-            FoundKind::Exact => "",
             FoundKind::Near => " (maybe)",
-            FoundKind::Hint => " (hint)",
+            _ => " (hint)",
         };
-        let _ = write!(block, "\n- {} → {}{qualifier}", item.heard, item.written);
+        let _ = write!(
+            block,
+            "\n- {} \u{2192} {}{qualifier}",
+            item.heard, item.written
+        );
     }
     Some(block)
+}
+
+/// Whether a rule already lists this heard text as a variant (an unfinished
+/// rule counts), compared like the matcher does.
+pub fn mentions(file: &str, heard: &str) -> bool {
+    let heard = normalized_lower(&heard.split_whitespace().collect::<Vec<_>>().join(" "));
+    file.lines().any(|line| {
+        let line = strip_comment(line);
+        line.split_once('\u{2192}')
+            .or_else(|| line.split_once("->"))
+            .is_some_and(|(variants, _)| {
+                variants.split(',').any(|form| {
+                    let form = form.trim();
+                    let form = form.strip_suffix('*').unwrap_or(form);
+                    normalized_lower(&form.split_whitespace().collect::<Vec<_>>().join(" "))
+                        == heard
+                })
+            })
+    })
 }
 
 #[cfg(test)]
@@ -482,7 +631,12 @@ broken line
     fn a_file_parses_and_bad_lines_are_reported() {
         let (d, errors) = Dictionary::parse(FILE);
         assert_eq!(d.len(), 5);
-        assert_eq!(errors, ["line 7: no \"→\"", "line 8: nothing after \"→\""]);
+        assert_eq!(errors, ["line 7: no \"→\""]);
+        assert_eq!(
+            Dictionary::parse("x → ?").1,
+            ["line 1: nothing after \"→\""]
+        );
+        assert_eq!(Dictionary::parse("bad* →").1.len(), 1);
         assert!(Dictionary::parse("").0.is_empty());
     }
 
@@ -600,9 +754,94 @@ broken line
     fn prompt_block_lists_only_what_was_found() {
         assert_eq!(prompt_block(&[]), None);
         let block = prompt_block(&dict().found("пропертиз и пропэртиз и Зенит")).unwrap();
-        assert!(block.contains("пропертиз → properties"));
+        assert!(!block.contains("пропертиз →"));
         assert!(block.contains("пропэртиз → properties (maybe)"));
         assert!(block.contains("Зенит → Денис (hint)"));
         assert!(!block.contains("internal_status"));
+    }
+
+    #[test]
+    fn a_hash_inside_a_rule_is_not_a_comment() {
+        let (d, errors) = Dictionary::parse("си шарп → C# # язык\n# → x\nf шарп → F#");
+        assert!(errors.is_empty());
+        assert_eq!(d.len(), 2);
+        assert_eq!(d.apply("на си шарп и f шарп"), "на C# и F#");
+    }
+
+    #[test]
+    fn an_unfinished_rule_is_skipped_without_an_error() {
+        let (d, errors) = Dictionary::parse("фраза один →\nфраза два → \n");
+        assert!(errors.is_empty() && d.is_empty());
+        assert!(!Dictionary::parse("a,, →").1.is_empty());
+        assert!(mentions("# x\nФраза Один →\n", "фраза   один"));
+        assert!(mentions("a, b* → c", "B"));
+        assert!(!mentions("a → c # b", "b"));
+    }
+
+    #[test]
+    fn a_star_needs_a_cyrillic_stem() {
+        assert_eq!(
+            Dictionary::parse("kubernet* → Kubernetes").1,
+            ["line 1: a * works after a Cyrillic word only"]
+        );
+        assert!(Dictionary::parse("a1 проперт* → x").1.is_empty());
+    }
+
+    #[test]
+    fn hyphens_and_apostrophes_stay_inside_a_word() {
+        let (d, errors) =
+            Dictionary::parse("вай-фай → Wi-Fi\ndon't → do not\nwho's, whos → who is");
+        assert!(errors.is_empty());
+        assert_eq!(
+            d.apply("Вай-фай и don’t, вай и фай"),
+            "Wi-Fi и do not, вай и фай"
+        );
+        assert_eq!(d.apply("вай-фай-роутер who's"), "вай-фай-роутер who is");
+        assert!(Dictionary::parse("-ab → x").1.len() == 1);
+        assert!(Dictionary::parse("ab- → x").1.len() == 1);
+        assert_eq!(literal_variant("«don't»").as_deref(), Some("don't"));
+    }
+
+    fn seg(start_ms: u64, end_ms: u64, text: &str) -> Segment {
+        Segment {
+            start_ms,
+            end_ms,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_phrase_across_segments_is_replaced_once_with_times_kept() {
+        let mut segments = vec![
+            seg(0, 1000, "Поле интернал"),
+            seg(1200, 2000, "статус пустое."),
+            seg(9000, 9500, "статус"),
+        ];
+        dict().apply_segments(&mut segments);
+        assert_eq!(segments[0].text, "Поле internal_status");
+        assert_eq!(segments[1].text, "пустое.");
+        assert_eq!(segments[2].text, "статус");
+        assert_eq!((segments[1].start_ms, segments[1].end_ms), (1200, 2000));
+    }
+
+    #[test]
+    fn a_phrase_does_not_cross_a_long_pause_or_punctuation() {
+        let mut far = vec![seg(0, 1000, "интернал"), seg(5000, 6000, "статус")];
+        dict().apply_segments(&mut far);
+        assert_eq!(
+            (far[0].text.as_str(), far[1].text.as_str()),
+            ("интернал", "статус")
+        );
+        let mut dotted = vec![seg(0, 1000, "интернал."), seg(1100, 2000, "статус")];
+        dict().apply_segments(&mut dotted);
+        assert_eq!(dotted[0].text, "интернал.");
+    }
+
+    #[test]
+    fn segments_without_a_phrase_are_replaced_one_by_one() {
+        let mut segments = vec![seg(0, 1, "пропертиз."), seg(2, 3, "Хуторке")];
+        dict().apply_segments(&mut segments);
+        assert_eq!(segments[0].text, "properties.");
+        assert_eq!(segments[1].text, "Хутарке");
     }
 }

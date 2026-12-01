@@ -112,7 +112,7 @@ The menu also lists the modes with their keys.
 
 In **Settings › Speech › Dictionary**, click **Open dictionary** to create or open `~/Hutarka/dictionary.txt` in your text editor. Settings shows the number of entries and any errors with line numbers. Invalid lines are skipped.
 
-Write one rule per line in UTF-8. Put recognized variants on the left, separated by commas, and the intended spelling on the right. Use `→` or `->`. Blank lines and comments starting with `#` are ignored.
+Write one rule per line in UTF-8. Put recognized variants on the left, separated by commas, and the intended spelling on the right. Use `→` or `->`. Blank lines are ignored, and so is everything from a `#` that starts the line or follows a space (`C#` keeps its `#`). A rule with nothing yet after the arrow is an unfinished draft and is skipped without an error.
 
 ```text
 интернал статус, интернал статуз → internal_status
@@ -121,11 +121,11 @@ Write one rule per line in UTF-8. Put recognized variants on the left, separated
 зенит → Денис ?
 ```
 
-Matches are case-insensitive and use whole words. A trailing `*` on a variant accepts a Cyrillic ending. Keep the `*` on the right to preserve the ending (`хуторке` → `Хутарке`), or omit it to drop the ending (`пропертями` → `properties`). Longer exact phrases take precedence, and punctuation around the match stays in place. Use `?` for ambiguous corrections that require context.
+Matches are case-insensitive and use whole words. A trailing `*` on a variant accepts a Cyrillic ending and needs a Cyrillic word before it. A hyphen or apostrophe between letters (`вай-фай`, `don't`) belongs to the word. Keep the `*` on the right to preserve the ending (`хуторке` → `Хутарке`), or omit it to drop the ending (`пропертями` → `properties`). Longer exact phrases take precedence, and punctuation around the match stays in place. Use `?` for ambiguous corrections that require context.
 
-Exact replacements run locally after recognition and speech cleanup in dictation, live meetings and **Transcribe**. Dictation modes with a prompt send only dictionary entries relevant to the recognized text, including near matches and matched `?` hints. Unmatched entries stay local. The next recognition uses your saved edits. To refresh a finished meeting, run **Transcribe** again.
+Exact replacements run locally after recognition and speech cleanup in dictation, live meetings and **Transcribe**; in **Transcribe** a phrase may span neighbouring pieces that are less than two seconds apart. Dictation modes with a prompt get the text with exact replacements already made, plus only the near matches and matched `?` hints found in it. Unmatched entries stay local. The next recognition uses your saved edits. To refresh a finished meeting, run **Transcribe** again.
 
-In **History › Dictations**, select the misheard words in the original recognition and click **Add to dictionary**. Without a selection, the entry uses the entire original recognition. The editor opens with a new unfinished rule at the end of the file. Fill in the intended spelling and save. For text with internal punctuation, select a single word or a phrase without punctuation between words. History keeps the original recognition alongside the result.
+In **History › Dictations**, select the misheard words in the original recognition and click **Add to dictionary**. Without a selection, the button works only when the whole original recognition is plain words; otherwise select first. A phrase already in the file is not added twice. The editor opens with a new unfinished rule at the end of the file. Fill in the intended spelling and save. For text with internal punctuation, select a single word or a phrase without punctuation between words. History keeps the original recognition alongside the result.
 
 ## Meeting recording
 

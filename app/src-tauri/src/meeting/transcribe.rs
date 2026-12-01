@@ -1,6 +1,5 @@
 //! Recognize the finished audio tracks and publish their merged journal.
 use super::{live::journal, protocol::Track};
-use crate::dictionary::apply_segments;
 use hutarka_speech::{Dictionary, LocalEngine, ModelId, Segment, SpeechError, cancel_echo, decode};
 use serde::Serialize;
 use std::{
@@ -108,18 +107,15 @@ pub fn run(
             })
         };
         report(0);
-        let segments = recognizer.recognize(pcm, &|done, total| {
+        let mut segments = recognizer.recognize(pcm, &|done, total| {
             if total > 0 {
                 report(total_ms * done as u64 / total as u64);
             }
         })?;
         check()?;
         report(total_ms);
-        rows.extend(
-            apply_segments(dictionary, segments)
-                .into_iter()
-                .map(|s| (track, s)),
-        );
+        dictionary.apply_segments(&mut segments);
+        rows.extend(segments.into_iter().map(|s| (track, s)));
     }
     rows.sort_by_key(|(track, s)| (s.start_ms, *track == Track::Them));
     let tmp = dir.join("transcript.jsonl.tmp");
