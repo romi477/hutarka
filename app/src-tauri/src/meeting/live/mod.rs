@@ -7,6 +7,7 @@
 //! (one engine); no partials, no Apple speech, no names or respelling; echo
 //! lines are written marked instead of hidden in a store.
 
+pub mod aec;
 pub mod chunker;
 pub mod echo;
 pub mod echo_detect;
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 use hutarka_speech::Segment;
 
 use crate::meeting::protocol::Track;
+use aec::MicCleaner;
 pub use chunker::MaxPiece;
 use chunker::{Chunk, Chunker};
 use echo::{EchoAudio, Seg};
@@ -128,6 +130,8 @@ struct Held {
 
 struct Shared {
     cut: Chunker,
+    /// The mic without the speakers' sound, before it is cut.
+    aec: MicCleaner,
     echo: EchoDetector,
     #[cfg(test)]
     echo_override: Option<Box<dyn EchoAudio + Send>>,
@@ -362,6 +366,7 @@ impl Live {
         let shared = Arc::new((
             Mutex::new(Shared {
                 cut: Chunker::with_max(max),
+                aec: MicCleaner::new(),
                 echo: EchoDetector::new(),
                 #[cfg(test)]
                 echo_override: None,
@@ -416,9 +421,21 @@ impl Live {
             if s.closing {
                 return;
             }
+            // The echo check compares the raw mic with their track.
             s.echo.push(track, ms, samples);
-            for chunk in s.cut.push(track, ms, samples) {
-                s.queue(chunk, self.timing.max_queued, &mut out);
+            let mic = match track {
+                Track::Them => {
+                    for chunk in s.cut.push(track, ms, samples) {
+                        s.queue(chunk, self.timing.max_queued, &mut out);
+                    }
+                    s.aec.push_them(ms, samples)
+                }
+                Track::Me => s.aec.push_mic(ms, samples),
+            };
+            for (ms, samples) in mic {
+                for chunk in s.cut.push(Track::Me, ms, &samples) {
+                    s.queue(chunk, self.timing.max_queued, &mut out);
+                }
             }
         }
         cv.notify_all();
@@ -437,6 +454,11 @@ impl Live {
                 return;
             }
             s.closing = true;
+            for (ms, samples) in s.aec.flush() {
+                for chunk in s.cut.push(Track::Me, ms, &samples) {
+                    s.queue(chunk, self.timing.max_queued, &mut out);
+                }
+            }
             for chunk in s.cut.flush() {
                 s.queue(chunk, self.timing.max_queued, &mut out);
             }
@@ -606,17 +628,24 @@ mod tests {
     }
 
     fn tone(ms: usize, amp: f32) -> Vec<f32> {
+        pitch(ms, amp, 0.0864)
+    }
+
+    fn pitch(ms: usize, amp: f32, step: f32) -> Vec<f32> {
         (0..ms * 16)
-            .map(|i| amp * (i as f32 * 0.0864).sin())
+            .map(|i| amp * (i as f32 * step).sin())
             .collect()
     }
 
     /// `quiet` ms of silence, `talk` ms of speech, then 1.2 s silence, from
     /// meeting time `at`, in 100 ms frames.
     fn say(live: &Live, track: Track, at: u64, quiet: usize, talk: usize) {
+        // Different voices: the same sound on both tracks would be the mic
+        // hearing the speakers, and taken off it.
+        let step = if track == Track::Me { 0.0864 } else { 0.157 };
         let audio = [
             vec![0.0; quiet * 16],
-            tone(talk, 0.05),
+            pitch(talk, 0.05, step),
             vec![0.0; 1200 * 16],
         ]
         .concat();
@@ -817,6 +846,32 @@ mod tests {
         let lines = r.lines.lock().unwrap();
         assert_eq!(lines[0].track, Track::Them, "their later line comes first");
         assert_eq!(lines[1].track, Track::Me);
+    }
+
+    #[test]
+    fn the_speakers_heard_by_the_mic_make_no_mic_line() {
+        let r = run(Fake::new(), quick());
+        // Their voice for 8 s; the mic hears it 40 ms late, 10 dB down.
+        let mut x = 3u32;
+        let mut them: Vec<f32> = (0..8 * 16_000)
+            .map(|i| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let syllable = (i as f32 / 16_000.0 * 6.0).sin().abs();
+                ((x >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.4 * syllable
+            })
+            .collect();
+        them.extend(vec![0.0; 2 * 16_000]);
+        let mic: Vec<f32> = (0..them.len())
+            .map(|i| if i >= 640 { them[i - 640] * 0.3 } else { 0.0 })
+            .collect();
+        for (i, (m, t)) in mic.chunks(1600).zip(them.chunks(1600)).enumerate() {
+            r.live.push(Track::Me, i as u64 * 100, m);
+            r.live.push(Track::Them, i as u64 * 100, t);
+        }
+        r.live.finish(Duration::from_secs(5));
+        let lines = read_lines(r.dir.path()).unwrap();
+        assert!(lines.iter().any(|l| l.track == Track::Them));
+        assert!(!lines.iter().any(|l| l.track == Track::Me), "{lines:?}");
     }
 
     #[test]

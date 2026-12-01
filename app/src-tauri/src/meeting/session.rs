@@ -938,9 +938,12 @@ mod tests {
                     format!("{{\"ms\":{at},\"n\":1600,\"t\":\"pcm\",\"track\":\"{track}\"}}\n")
                         .bytes(),
                 );
+                // Different voices: the same sound on both would be the
+                // mic hearing the speakers, and taken off it.
+                let step = if track == "me" { 0.0864 } else { 0.157 };
                 for i in 0..1600 {
                     let v = if talking {
-                        0.05 * (i as f32 * 0.0864).sin()
+                        0.05 * (i as f32 * step).sin()
                     } else {
                         0.0
                     };

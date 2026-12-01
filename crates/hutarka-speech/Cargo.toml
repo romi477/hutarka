@@ -15,6 +15,7 @@ serde_json = "1"
 # Audio files: WAV, AIFF, MP3, AAC/ALAC in M4A/MP4/MOV.
 symphonia = { version = "0.5.5", features = ["aac", "alac", "isomp4", "mp3", "aiff"] }
 rubato = "5"
+aec3 = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 hound = "3"

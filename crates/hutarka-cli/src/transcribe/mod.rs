@@ -13,7 +13,17 @@ use clap::Parser;
 use hutarka_speech::{LocalEngine, SpeechEngine, SpeechError, catalog};
 
 use args::{TranscribeArgs, pick_model};
-use output::{json_line, merge, text_line, tracks};
+use output::{Speaker, Track, json_line, merge, text_line, tracks};
+
+/// A meeting folder: the mic without the call heard from the speakers
+/// (their track is what the speakers played, on the same meeting time).
+fn without_echo(tracks: &[Track], audio: &mut [Vec<f32>]) -> Result<(), String> {
+    let speakers: Vec<_> = tracks.iter().map(|t| t.speaker).collect();
+    if let ([Some(Speaker::Me), Some(Speaker::Them)], [me, them]) = (speakers.as_slice(), audio) {
+        *me = hutarka_speech::cancel_echo(them, me)?;
+    }
+    Ok(())
+}
 
 /// `argv` starts with "transcribe".
 pub fn main(argv: &[OsString]) -> ExitCode {
@@ -47,6 +57,8 @@ fn run(args: &TranscribeArgs) -> Result<(), String> {
     for track in &tracks {
         audio.push(hutarka_speech::decode(&track.path).map_err(|e| e.to_string())?);
     }
+
+    without_echo(&tracks, &mut audio)?;
 
     let engine = LocalEngine::new(models_dir);
     let started = Instant::now();
@@ -115,4 +127,47 @@ fn run(args: &TranscribeArgs) -> Result<(), String> {
     }
     out.flush()
         .map_err(|e| format!("cannot write the transcript: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn track(speaker: Option<Speaker>) -> Track {
+        Track {
+            speaker,
+            path: PathBuf::new(),
+        }
+    }
+
+    fn db(s: &[f32]) -> f32 {
+        let e = s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32;
+        10.0 * (e + 1e-12).log10()
+    }
+
+    #[test]
+    fn the_mic_of_a_meeting_loses_the_speakers_sound() {
+        let mut x = 5u32;
+        let them: Vec<f32> = (0..16_000 * 15)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((x >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.4
+            })
+            .collect();
+        let leak: Vec<f32> = (0..them.len())
+            .map(|i| if i >= 640 { them[i - 640] * 0.3 } else { 0.0 })
+            .collect();
+        let meeting = [track(Some(Speaker::Me)), track(Some(Speaker::Them))];
+        let mut audio = vec![leak.clone(), them.clone()];
+        without_echo(&meeting, &mut audio).unwrap();
+        let tail = 16_000 * 8..;
+        assert!(db(&audio[0][tail.clone()]) < db(&leak[tail]) - 20.0);
+        assert_eq!(audio[1], them);
+        // One file, or a folder with only the mic: as it is.
+        let mut one = vec![leak.clone()];
+        without_echo(&[track(None)], &mut one).unwrap();
+        without_echo(&[track(Some(Speaker::Me))], &mut one).unwrap();
+        assert_eq!(one[0], leak);
+    }
 }

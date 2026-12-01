@@ -1,6 +1,6 @@
 //! Recognize the finished audio tracks and publish their merged journal.
 use super::{live::journal, protocol::Track};
-use hutarka_speech::{LocalEngine, ModelId, Segment, SpeechError, decode};
+use hutarka_speech::{LocalEngine, ModelId, Segment, SpeechError, cancel_echo, decode};
 use serde::Serialize;
 use std::{
     fs,
@@ -52,6 +52,16 @@ impl Recognize for Local<'_> {
     }
 }
 
+/// The mic without the call heard from the speakers: their track is what
+/// the speakers played, on the same meeting time.
+fn without_echo(tracks: &mut [(Track, Vec<f32>)]) -> Result<(), String> {
+    let [(Track::Me, me), (Track::Them, them)] = tracks else {
+        return Ok(());
+    };
+    *me = cancel_echo(them, me)?;
+    Ok(())
+}
+
 pub fn run(
     dir: &Path,
     recognizer: &dyn Recognize,
@@ -79,6 +89,8 @@ pub fn run(
     if tracks.is_empty() {
         return Err("no audio in this meeting".into());
     }
+    check()?;
+    without_echo(&mut tracks)?;
     let mut rows = vec![];
     for (track, pcm) in tracks {
         check()?;
@@ -181,6 +193,34 @@ mod tests {
                 .unwrap()
                 .success()
         );
+    }
+
+    fn db(s: &[f32]) -> f32 {
+        let e = s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32;
+        10.0 * (e + 1e-12).log10()
+    }
+
+    #[test]
+    fn the_call_from_the_speakers_is_taken_off_the_mic() {
+        let mut x = 1u32;
+        let them: Vec<f32> = (0..16_000 * 15)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((x >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.4
+            })
+            .collect();
+        let leak: Vec<f32> = (0..them.len())
+            .map(|i| if i >= 640 { them[i - 640] * 0.3 } else { 0.0 })
+            .collect();
+        let mut tracks = vec![(Track::Me, leak.clone()), (Track::Them, them.clone())];
+        without_echo(&mut tracks).unwrap();
+        let tail = 16_000 * 8..;
+        assert!(db(&tracks[0].1[tail.clone()]) < db(&leak[tail]) - 20.0);
+        assert_eq!(tracks[1].1, them, "their track is left as it is");
+        // No system track: the mic is left as it is.
+        let mut alone = vec![(Track::Me, leak.clone())];
+        without_echo(&mut alone).unwrap();
+        assert_eq!(alone[0].1, leak);
     }
 
     #[test]

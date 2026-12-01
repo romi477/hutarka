@@ -152,6 +152,8 @@ A single file has no `Me:`/`Them:` label. With `--json`:
 hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync > transcript.md
 ```
 
+For a meeting folder with both tracks, the speakers' sound (`them.*`) is subtracted from the microphone (`me.*`) before recognition, as in the app: without headphones the mic hears the call, and its words would show twice. The files are not changed.
+
 Progress and timing go to stderr (`hutarka: me: 12:30 of audio in 41.0 s (18x)`), so the redirect gets only the transcript. A silent track gives no lines.
 
 Exit codes: `0` printed; `1` failed: the model is not downloaded (the message names it and points to Settings › Speech), the file or folder is missing, the format is unsupported or broken (a damaged packet, or a file shorter than its header says, such as a recording cut off mid-copy: no partial transcript is printed), a folder has no `me.*`/`them.*` (or two `me.*` files, or unjoined parts), or nothing was recognized; `2` wrong flags or no `PATH`.

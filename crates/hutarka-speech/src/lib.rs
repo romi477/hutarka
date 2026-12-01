@@ -2,12 +2,14 @@
 //! `hutarka` CLI (`hutarka transcribe`): the model catalog, the transcribe-cpp
 //! worker process and the local engine on top of it.
 
+pub mod aec;
 pub mod catalog;
 mod decode;
 mod engine;
 #[allow(dead_code)] // Handy's streaming API and device listing, kept unused
 pub mod engine_supervisor;
 
+pub use aec::{AEC_FRAME, EchoCanceller, cancel_echo};
 pub use decode::{DecodeError, decode, duration_ms};
 pub use engine::{LocalEngine, Segment, SpeechEngine, SpeechError, VoiceSpan, join_text};
 
