@@ -29,7 +29,7 @@ const CUTS = [4, 6, 10, 15];
 
 const LANGUAGES: { value: MeetingLanguage; label: string; model: string }[] = [
   { value: "auto", label: "Auto", model: "parakeet-ultra" },
-  { value: "russian", label: "Russian", model: "gigaam-v3-e2e-rnnt" },
+  { value: "russian", label: "Russian", model: "gigaam-v3-e2e-ctc" },
 ];
 
 /** `1:05`, or `1:02:05` past an hour (as the menu shows meeting time). */

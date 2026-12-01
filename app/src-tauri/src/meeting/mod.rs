@@ -49,7 +49,7 @@ impl live::Transcriber for Local {
 pub fn live_model(language: MeetingLanguage) -> ModelId {
     match language {
         MeetingLanguage::Auto => ModelId::ParakeetUltra,
-        MeetingLanguage::Russian => ModelId::GigaamV3E2eRnnt,
+        MeetingLanguage::Russian => ModelId::GigaamV3E2eCtc,
     }
 }
 
@@ -138,7 +138,7 @@ mod tests {
         };
         assert_eq!(local.model(), ModelId::ParakeetUltra);
         russian.store(true, Ordering::SeqCst);
-        assert_eq!(local.model(), ModelId::GigaamV3E2eRnnt);
+        assert_eq!(local.model(), ModelId::GigaamV3E2eCtc);
     }
 
     #[test]
@@ -149,11 +149,7 @@ mod tests {
             err.contains("GigaAM") && err.contains("Settings › Speech"),
             "{err}"
         );
-        std::fs::write(
-            catalog::path_of(models.path(), ModelId::GigaamV3E2eRnnt),
-            [],
-        )
-        .unwrap();
+        std::fs::write(catalog::path_of(models.path(), ModelId::GigaamV3E2eCtc), []).unwrap();
         assert_eq!(
             live_model_ready(models.path(), MeetingLanguage::Russian),
             Ok(())
@@ -165,7 +161,7 @@ mod tests {
         assert_eq!(live_model(MeetingLanguage::Auto), ModelId::ParakeetUltra);
         assert_eq!(
             live_model(MeetingLanguage::Russian),
-            ModelId::GigaamV3E2eRnnt
+            ModelId::GigaamV3E2eCtc
         );
     }
 }

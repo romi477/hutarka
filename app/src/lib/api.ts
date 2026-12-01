@@ -129,7 +129,7 @@ export interface SettingsView {
 /** Essential: their lines of four words or more; Full: all their lines. */
 export type Selection = "essential" | "full";
 
-/** Auto: Parakeet Ultra, language found per piece. Russian: GigaAM v3. */
+/** Auto: Parakeet Ultra, language found per piece. Russian: GigaAM v3 CTC. */
 export type MeetingLanguage = "auto" | "russian";
 
 export type TriggerKey =

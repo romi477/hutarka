@@ -102,8 +102,8 @@ fn default_live_cut_s() -> u64 {
 
 /// A live meeting's language. Parakeet Ultra ignores language hints, so the
 /// choice is the model: Auto is Parakeet Ultra (English, Polish and more,
-/// language detected per piece), Russian is GigaAM v3, which writes
-/// nothing but Russian.
+/// language detected per piece), Russian is GigaAM v3 CTC, which writes
+/// nothing but Russian and drops fewer phrases than its RNN-T twin.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MeetingLanguage {

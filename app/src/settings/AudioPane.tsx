@@ -15,7 +15,7 @@ const muted = { color: "var(--muted)" };
 /** The live model each Meeting language uses (Rust `meeting::live_model`). */
 const LIVE_MODEL: Record<MeetingLanguage, SpeechModelId> = {
   auto: "parakeet-ultra",
-  russian: "gigaam-v3-e2e-rnnt",
+  russian: "gigaam-v3-e2e-ctc",
 };
 
 /** Settings › Audio capture: what meeting recording needs. Recording itself
@@ -96,7 +96,7 @@ export function AudioPane() {
             style={{ background: "var(--field)", borderColor: "var(--border)" }}
           >
             <option value="auto">Auto: Parakeet Ultra</option>
-            <option value="russian">Russian: GigaAM v3</option>
+            <option value="russian">Russian: GigaAM v3 CTC</option>
           </select>
           {liveModel && liveModel.status.state !== "ready" && (
             <span className="text-[12px]" style={{ color: "var(--warn)" }}>
