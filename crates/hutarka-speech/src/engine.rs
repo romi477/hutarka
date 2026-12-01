@@ -13,6 +13,7 @@ use transcribe_cpp::{Backend, RunOptions, SortformerPreset, Transcript};
 use crate::ModelId;
 use crate::catalog;
 use crate::engine_supervisor::{DeviceSelector, EngineError, EngineSupervisor, LoadSpec};
+use crate::tidy::tidy;
 
 // The offline preset gave more unambiguous lines on the 57-minute fixture.
 const DIARIZE_PRESET: SortformerPreset = SortformerPreset::VeryHighLatency;
@@ -464,7 +465,7 @@ impl LocalEngine {
                 result
             })?;
             state.last_used = Some(Instant::now());
-            let segments = join_pieces(parts);
+            let segments = tidied(join_pieces(parts));
             if join_text(&segments).is_empty() {
                 return Err(SpeechError::Empty);
             }
@@ -492,7 +493,7 @@ impl LocalEngine {
             result
         })?;
         state.last_used = Some(Instant::now());
-        let segments: Vec<Segment> = parts.into_iter().flatten().collect();
+        let segments = tidied(parts.into_iter().flatten().collect());
         if join_text(&segments).is_empty() {
             return Err(SpeechError::Empty);
         }
@@ -567,6 +568,20 @@ fn short_pieces(pcm: &[f32]) -> Vec<Piece> {
         .map(|own| Piece {
             heard: own.start.saturating_sub(CONTEXT)..(own.end + CONTEXT).min(pcm.len()),
             own,
+        })
+        .collect()
+}
+
+/// Lines without hesitations, a leading dash or a lone dot (see [`tidy`]);
+/// a line with nothing left goes.
+fn tidied(segments: Vec<Segment>) -> Vec<Segment> {
+    segments
+        .into_iter()
+        .filter_map(|s| {
+            Some(Segment {
+                text: tidy(&s.text)?,
+                ..s
+            })
         })
         .collect()
 }
@@ -820,6 +835,23 @@ mod tests {
             heard: 0..14 * RATE,
         };
         assert_eq!(owned(&t, &next).text, "А Павлу");
+    }
+
+    #[test]
+    fn recognized_lines_are_tidied() {
+        let seg = |a, text: &str| Segment {
+            start_ms: a,
+            end_ms: a + 500,
+            text: text.into(),
+        };
+        assert_eq!(
+            tidied(vec![
+                seg(0, "— Э-э, да."),
+                seg(1000, "."),
+                seg(2000, "Хмм.")
+            ]),
+            vec![seg(0, "Да.")]
+        );
     }
 
     #[test]
