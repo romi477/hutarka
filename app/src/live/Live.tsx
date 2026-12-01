@@ -966,6 +966,23 @@ export function Live() {
           />
         )}
         <div className="flex-1" />
+        {liveNow && (
+          <>
+            <IconButton
+              icon={status?.state === "paused" ? "play" : "pause"}
+              label={status?.state === "paused" ? "Resume" : "Pause"}
+              onClick={togglePause}
+              disabled={stopping}
+            />
+            <IconButton
+              icon="stop"
+              label={stopping ? "Stopping…" : "Stop"}
+              onClick={stop}
+              disabled={stopping}
+            />
+            <div className="flex-1" />
+          </>
+        )}
         <IconButton
           icon={copied ? "check" : "copy"}
           label={copied ? "Copied" : "Copy"}
@@ -979,29 +996,6 @@ export function Live() {
           disabled={shown.length === 0}
         />
       </div>
-      {liveNow && (
-        <div
-          className="flex items-center justify-center gap-2 border-t px-4 py-2"
-          style={{ borderColor: "var(--line)" }}
-        >
-          <button
-            type="button"
-            onClick={togglePause}
-            disabled={stopping}
-            className={button}
-          >
-            {status?.state === "paused" ? "Resume" : "Pause"}
-          </button>
-          <button
-            type="button"
-            onClick={stop}
-            disabled={stopping}
-            className={button}
-          >
-            {stopping ? "Stopping…" : "Stop"}
-          </button>
-        </div>
-      )}
       </footer>
     </div>
   );
