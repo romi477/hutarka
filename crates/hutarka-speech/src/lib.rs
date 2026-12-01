@@ -20,12 +20,21 @@ use serde::{Deserialize, Serialize};
 pub enum ModelId {
     #[serde(rename = "gigaam-v3-e2e-rnnt")]
     GigaamV3E2eRnnt,
+    #[serde(rename = "gigaam-v3-e2e-ctc")]
+    GigaamV3E2eCtc,
     #[serde(rename = "whisper-large-v3-turbo")]
     WhisperLargeV3Turbo,
     #[serde(rename = "parakeet-ultra")]
     ParakeetUltra,
     #[serde(rename = "sortformer-speakers")]
     SortformerSpeakers,
+}
+
+impl ModelId {
+    /// GigaAM (either decoder): Russian only, recognized in short pieces.
+    pub fn is_gigaam(self) -> bool {
+        matches!(self, Self::GigaamV3E2eRnnt | Self::GigaamV3E2eCtc)
+    }
 }
 
 /// The app's models folder, which the CLI reads too: `$HUTARKA_MODELS_DIR`,

@@ -438,7 +438,7 @@ impl LocalEngine {
             language: language.map(str::to_string),
             ..Default::default()
         };
-        if model == ModelId::GigaamV3E2eRnnt {
+        if model.is_gigaam() {
             let pieces = short_pieces(&pcm);
             let total = pieces.len();
             let mut done = 0;
@@ -448,9 +448,12 @@ impl LocalEngine {
                 let result = self
                     .supervisor
                     .transcribe(pcm[range.clone()].to_vec(), run.clone())
-                    .map(|t| match next.next() {
-                        Some(p) => timed(range.start, range.len(), &owned(&t, p)),
-                        None => timed(range.start, range.len(), &t),
+                    .map(|mut t| {
+                        snap_word_starts(&mut t);
+                        match next.next() {
+                            Some(p) => timed(range.start, range.len(), &owned(&t, p)),
+                            None => timed(range.start, range.len(), &t),
+                        }
                     })
                     .map_err(|e| {
                         state.model = None;
@@ -568,6 +571,28 @@ fn short_pieces(pcm: &[f32]) -> Vec<Piece> {
         .collect()
 }
 
+/// Letters of one word this far apart: the first one's time is wrong.
+const WORD_GAP_MS: i64 = 500;
+
+/// GigaAM CTC gives the first token of a run at 0 ms, however late the word
+/// is said ("▁П" at 0, "ривет" at 2.9 s). A token that starts a word and is
+/// far ahead of the rest of that word is moved to just before it.
+fn snap_word_starts(t: &mut Transcript) {
+    for i in 0..t.tokens.len().saturating_sub(1) {
+        let (k, next) = (&t.tokens[i], &t.tokens[i + 1]);
+        if k.text.starts_with(['\u{2581}', ' '])
+            && !next.text.starts_with(['\u{2581}', ' '])
+            && next.text.chars().any(char::is_alphanumeric)
+            && next.t0_ms - k.t1_ms > WORD_GAP_MS
+        {
+            let len = (k.t1_ms - k.t0_ms).max(0);
+            let at = next.t0_ms;
+            let k = &mut t.tokens[i];
+            (k.t0_ms, k.t1_ms) = (at - len, at);
+        }
+    }
+}
+
 /// What piece `p` recognized (times from `p.heard.start`), cut to the words
 /// whose middle lies in what it owns.
 fn owned(t: &Transcript, p: &Piece) -> Transcript {
@@ -589,7 +614,15 @@ fn owned(t: &Transcript, p: &Piece) -> Transcript {
     let kept: Vec<&Range<usize>> = words
         .iter()
         .filter(|w| {
-            let middle = base + (tokens[w.start].t0_ms + tokens[w.end - 1].t1_ms) / 2;
+            // Where its letters are: GigaAM CTC puts a full stop where the
+            // pause after the word ends, maybe past the cut.
+            let end = tokens[w.start..w.end]
+                .iter()
+                .rev()
+                .find(|k| k.text.chars().any(char::is_alphanumeric))
+                .unwrap_or(&tokens[w.end - 1])
+                .t1_ms;
+            let middle = base + (tokens[w.start].t0_ms + end) / 2;
             (own_from..own_to).contains(&middle)
         })
         .collect();
@@ -729,6 +762,64 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(owned(&t, &p).text, "двадцать тестов");
+    }
+
+    #[test]
+    fn a_word_start_put_at_the_first_frame_joins_its_word() {
+        // GigaAM CTC gives a window's first token at 0 ms, however late
+        // the word is said: "▁П" at 0, "ривет" at 2.9 s.
+        let mut t = Transcript {
+            text: "Привет. Глянь".into(),
+            tokens: vec![
+                token(0, 40, "▁П"),
+                token(2880, 2920, "ри"),
+                token(3000, 3120, "вет"),
+                token(3240, 3280, "."),
+                token(3440, 3720, "▁Глянь"),
+            ],
+            ..Default::default()
+        };
+        snap_word_starts(&mut t);
+        assert_eq!((t.tokens[0].t0_ms, t.tokens[0].t1_ms), (2840, 2880));
+        let segments = timed(0, 4 * RATE, &t);
+        // Sentences: "Привет." whole, not "П" and "ривет.".
+        assert_eq!(segments[0].text, "Привет.");
+        assert_eq!(segments[0].start_ms, 2840);
+        assert_eq!(segments[1].text, "Глянь");
+        // Letters of one word close together stay as they are.
+        let before = t.clone();
+        snap_word_starts(&mut t);
+        assert_eq!(t.tokens, before.tokens);
+    }
+
+    #[test]
+    fn a_late_full_stop_does_not_move_a_word_over_the_cut() {
+        // GigaAM CTC puts the full stop where the pause ends: "договора"
+        // is said at 5.5..6.0 s, its "." comes at 7.8 s. The piece owns up
+        // to 6.5 s, so the word is its own; the next piece does not get it.
+        let t = Transcript {
+            text: "копию договора. А Павлу".into(),
+            tokens: vec![
+                token(5080, 5120, "▁ко"),
+                token(5200, 5360, "пию"),
+                token(5480, 5520, "▁до"),
+                token(5600, 6000, "говора"),
+                token(7800, 7840, "."),
+                token(8000, 8040, "▁А"),
+                token(8240, 8520, "▁Павлу"),
+            ],
+            ..Default::default()
+        };
+        let here = Piece {
+            own: 0..6 * RATE + RATE / 2,
+            heard: 0..9 * RATE,
+        };
+        assert_eq!(owned(&t, &here).text, "копию договора.");
+        let next = Piece {
+            own: 6 * RATE + RATE / 2..12 * RATE,
+            heard: 0..14 * RATE,
+        };
+        assert_eq!(owned(&t, &next).text, "А Павлу");
     }
 
     #[test]

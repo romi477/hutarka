@@ -26,7 +26,7 @@ This folder documents what exists and works today. Plans and design notes are no
 - CMake, to build the speech recognition engine (transcribe-cpp) for both the app and the CLI (`brew install cmake`).
 - Node.js, to build the app's UI (`brew install node`).
 - An Anthropic API key, for anything that calls an LLM (translation, dictation prompts, `hutarka --prompt`/`--to`). `hutarka transcribe` needs no key.
-- Speech models, for dictation, meeting transcripts and `hutarka transcribe`: downloaded in the app, Settings › Speech (GigaAM v3 for Russian, Parakeet Ultra for English, Whisper Large v3 Turbo, Sortformer for voices). The CLI reads them from the app's models folder.
+- Speech models, for dictation, meeting transcripts and `hutarka transcribe`: downloaded in the app, Settings › Speech (GigaAM v3 and GigaAM v3 CTC for Russian, Parakeet Ultra for English, Whisper Large v3 Turbo, Sortformer for voices). The CLI reads them from the app's models folder.
 
 ## Building from source
 

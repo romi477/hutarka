@@ -27,7 +27,7 @@ pub struct CatalogEntry {
 
 pub const SPEAKERS: ModelId = ModelId::SortformerSpeakers;
 
-pub const CATALOG: [CatalogEntry; 4] = [
+pub const CATALOG: [CatalogEntry; 5] = [
     CatalogEntry {
         id: ModelId::GigaamV3E2eRnnt,
         role: Role::Asr,
@@ -37,6 +37,16 @@ pub const CATALOG: [CatalogEntry; 4] = [
         file: "gigaam-v3-e2e-rnnt-Q8_0.gguf",
         size: 273_724_832,
         sha256: "78d63b47723b7f8d78c6113a6ef983b5a86e2a86f6c273e1f5cb6967b1c4467a",
+    },
+    CatalogEntry {
+        id: ModelId::GigaamV3E2eCtc,
+        role: Role::Asr,
+        name: "GigaAM v3 CTC (Russian)",
+        repository: "handy-computer/gigaam-v3-e2e-ctc-gguf",
+        revision: "59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b",
+        file: "gigaam-v3-e2e-ctc-Q8_0.gguf",
+        size: 272_151_136,
+        sha256: "9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb",
     },
     CatalogEntry {
         id: ModelId::WhisperLargeV3Turbo,
@@ -116,6 +126,7 @@ mod tests {
     fn every_model_has_exactly_one_entry() {
         for id in [
             ModelId::GigaamV3E2eRnnt,
+            ModelId::GigaamV3E2eCtc,
             ModelId::WhisperLargeV3Turbo,
             ModelId::ParakeetUltra,
             ModelId::SortformerSpeakers,
