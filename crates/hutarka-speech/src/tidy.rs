@@ -10,7 +10,7 @@ pub fn tidy(text: &str) -> Option<String> {
     let mut capital = false;
     for word in text.split_whitespace() {
         let core = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-        if !is_hesitation(core) {
+        if !is_hesitation(core) || is_unit_or_initial(word, kept.last()) {
             let mut word = word.to_string();
             if std::mem::take(&mut capital) {
                 word = capitalized(&word);
@@ -51,6 +51,24 @@ fn is_hesitation(word: &str) -> bool {
     let word = word.to_lowercase();
     let parts: Vec<&str> = word.split('-').collect();
     parts.iter().all(|p| hum(p)) || (parts.len() >= 2 && parts.iter().all(|p| only(p, 'а')))
+}
+
+/// "мм" after a number is millimetres ("10 мм"); a capital "М." inside a
+/// sentence is an initial ("написал М. Горький"). Neither is a hesitation.
+fn is_unit_or_initial(word: &str, prev: Option<&String>) -> bool {
+    let Some(prev) = prev else {
+        return false;
+    };
+    let core: String = word.chars().filter(|c| c.is_alphabetic()).collect();
+    if matches!(core.as_str(), "м" | "мм") && prev.chars().any(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let mut chars = word.chars();
+    let initial = matches!(
+        (chars.next(), chars.next(), chars.next()),
+        (Some(c), Some('.'), None) if c.is_uppercase()
+    );
+    initial && !prev.ends_with(['.', '?', '!', '…'])
 }
 
 /// A dash right after the end of a sentence opens the next speaker's
@@ -171,6 +189,25 @@ mod tests {
         ] {
             assert_eq!(t(s), Some(s.into()), "{s}");
         }
+    }
+
+    #[test]
+    fn a_unit_after_a_number_stays() {
+        assert_eq!(t("Зазор 10 мм."), Some("Зазор 10 мм.".into()));
+        assert_eq!(
+            t("толщина 2,5 мм, не больше"),
+            Some("толщина 2,5 мм, не больше".into())
+        );
+        assert_eq!(t("в 5, э-э, часов"), Some("в 5, часов".into()));
+    }
+
+    #[test]
+    fn an_initial_inside_a_sentence_stays() {
+        assert_eq!(
+            t("Это написал М. Горький."),
+            Some("Это написал М. Горький.".into())
+        );
+        assert_eq!(t("М. Хорошо."), Some("Хорошо.".into()));
     }
 
     #[test]
