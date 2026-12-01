@@ -973,12 +973,14 @@ export function Live() {
               label={status?.state === "paused" ? "Resume" : "Pause"}
               onClick={togglePause}
               disabled={stopping}
+              style={{ color: "var(--accent)" }}
             />
             <IconButton
               icon="stop"
               label={stopping ? "Stopping…" : "Stop"}
               onClick={stop}
               disabled={stopping}
+              style={{ color: "var(--accent)" }}
             />
             <div className="flex-1" />
           </>
