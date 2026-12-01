@@ -572,7 +572,12 @@ export function Live() {
     date,
     duration != null && clock(duration),
     status?.mode === "live" ? "Live transcript" : "Audio only",
-    liveNow && (status.state === "paused" ? "Paused" : "Recording"),
+    liveNow &&
+      (stopping || status.stopping
+        ? "Stopping…"
+        : status.state === "paused"
+          ? "Paused"
+          : "Recording"),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -972,14 +977,14 @@ export function Live() {
               icon={status?.state === "paused" ? "play" : "pause"}
               label={status?.state === "paused" ? "Resume" : "Pause"}
               onClick={togglePause}
-              disabled={stopping}
+              disabled={stopping || status?.stopping}
               style={{ color: "var(--accent)" }}
             />
             <IconButton
               icon="stop"
               label={stopping ? "Stopping…" : "Stop"}
               onClick={stop}
-              disabled={stopping}
+              disabled={stopping || status?.stopping}
               style={{ color: "var(--accent)" }}
             />
             <div className="flex-1" />

@@ -28,6 +28,8 @@ pub struct LiveStatus {
     /// `recording`, `paused` or `ended` (also: nothing recorded yet).
     pub state: &'static str,
     pub elapsed_ms: u64,
+    /// Stop asked (from the window or the menu), the files not final yet.
+    pub stopping: bool,
     pub duration_ms: Option<u64>,
     pub name: Option<String>,
     pub mode: &'static str,
@@ -119,6 +121,7 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
         },
         mode: if live { "live" } else { "audio" },
         elapsed_ms: if recording { status.elapsed_ms } else { 0 },
+        stopping: recording && status.stopping,
         duration_ms: dir
             .as_deref()
             .filter(|_| !recording)

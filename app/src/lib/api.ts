@@ -403,6 +403,8 @@ export type LiveStatus = {
   voiceError: string | null;
   state: "recording" | "paused" | "ended";
   elapsedMs: number;
+  /** Stop asked (from the window or the menu), the files not final yet. */
+  stopping: boolean;
   /** The meeting folder's name; empty when there is none. */
   folder: string;
   error: string | null;
