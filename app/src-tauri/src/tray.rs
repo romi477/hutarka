@@ -86,6 +86,14 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
+        "dictionary",
+        "Dictionary of misheard words",
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(
+        app,
         "settings",
         "Settings",
         true,
@@ -414,6 +422,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "translate" => crate::lookup::trigger(app),
             "history" => windows::open_history(app),
+            "dictionary" => crate::dictionary::open_from_menu(app),
             "settings" => windows::open_settings(app, None),
             "quit" => app.exit(0),
             id if id.starts_with("meeting") => {

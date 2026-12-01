@@ -111,7 +111,7 @@ The menu also lists the modes with their keys.
 
 ## Personal dictionary
 
-In **Settings › Speech › Dictionary**, click **Open dictionary** to create or open `~/Hutarka/dictionary.txt` in your text editor. Settings shows the number of entries and any errors with line numbers. Invalid lines are skipped.
+In the menu bar, **Dictionary of misheard words** (above Settings), or in **Settings › Speech › Dictionary** the **Open dictionary** button, creates or opens `~/Hutarka/dictionary.txt` in your text editor. Settings shows the number of entries and any errors with line numbers. Invalid lines are skipped.
 
 Write one rule per line in UTF-8. Put recognized variants on the left, separated by commas, and the intended spelling on the right. Use `→` or `->`. Blank lines are ignored, and so is everything from a `#` that starts the line or follows a space (`C#` keeps its `#`). A rule with nothing yet after the arrow is an unfinished draft and is skipped without an error.
 

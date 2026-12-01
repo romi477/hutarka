@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 pub struct DictionaryFile {
     path: PathBuf,
@@ -174,6 +174,20 @@ pub async fn dictionary_open(file: State<'_, Arc<DictionaryFile>>) -> Result<(),
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The menu bar item: the same as the Settings button, with the error in the log.
+pub fn open_from_menu(app: &AppHandle) {
+    let file = app.state::<Arc<DictionaryFile>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let opened = file
+            .create()
+            .map_err(|e| format!("Cannot create {}: {e}", file.path.display()))
+            .and_then(|()| file.open_editor());
+        if let Err(e) = opened {
+            log::error!("dictionary: {e}");
+        }
+    });
 }
 
 #[tauri::command]
