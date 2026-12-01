@@ -464,6 +464,13 @@ impl Meetings {
         if let Some(run) = m.run.as_mut() {
             send(run, if paused { "pause" } else { "resume" });
         }
+        if let Some(live) = &m.live {
+            if paused {
+                live.pause();
+            } else {
+                live.resume();
+            }
+        }
         drop(inner);
         (self.on_change)();
     }

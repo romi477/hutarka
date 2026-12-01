@@ -60,6 +60,8 @@ const HOLD: Duration = Duration::from_millis(2000);
 /// If their lines are still being worked on, or they are mid-sentence, a
 /// held me line waits for them, but not longer than this.
 const EXTRA_WAIT: Duration = Duration::from_millis(6000);
+/// After Pause, the helper's last buffers arrive within this.
+const PAUSE_SETTLE: Duration = Duration::from_millis(500);
 /// Audio waiting for the recognizer, per track. Past this the oldest pieces
 /// are dropped, so a stuck engine can't grow memory without end.
 const MAX_QUEUED_SAMPLES: usize = 3 * 60 * 16_000;
@@ -145,6 +147,10 @@ struct Shared {
     them: Vec<Seg>,
     journal: Journal,
     warned: HashSet<LiveWarning>,
+    /// Paused at: once the helper's last buffers are in, what is held back
+    /// (the mic waiting for their audio, a piece waiting for its pause)
+    /// goes to recognition.
+    paused_at: Option<Instant>,
     /// Stop asked: work off what is queued, then end.
     closing: bool,
     /// Stop gave up waiting: the piece in flight is thrown away.
@@ -169,6 +175,19 @@ impl Shared {
     fn warn(&mut self, w: LiveWarning, out: &mut Out) {
         if self.warned.insert(w) {
             out.warnings.push(w);
+        }
+    }
+
+    /// Everything held back before recognition goes to it: the rest of the
+    /// mic in the echo canceller, then the pieces being collected.
+    fn cut_all(&mut self, max_queued: usize, out: &mut Out) {
+        for (ms, samples) in self.aec.flush() {
+            for chunk in self.cut.push(Track::Me, ms, &samples) {
+                self.queue(chunk, max_queued, out);
+            }
+        }
+        for chunk in self.cut.flush() {
+            self.queue(chunk, max_queued, out);
         }
     }
 
@@ -377,6 +396,7 @@ impl Live {
                 them: Vec::new(),
                 journal: Journal::open(dir)?,
                 warned: HashSet::new(),
+                paused_at: None,
                 closing: false,
                 abandoned: false,
             }),
@@ -442,6 +462,18 @@ impl Live {
         tell(&self.on_line, &self.on_warn, out);
     }
 
+    /// Recording paused: what was said up to now is recognized without
+    /// waiting for Resume, once the helper's last buffers are in.
+    pub fn pause(&self) {
+        let (m, cv) = &*self.shared;
+        lock(m).paused_at = Some(Instant::now());
+        cv.notify_all();
+    }
+
+    pub fn resume(&self) {
+        lock(&self.shared.0).paused_at = None;
+    }
+
     /// The meeting is over: what is being said is cut, the queue is worked
     /// off for at most `wait`, held lines are judged and written now.
     /// Whatever is left after `wait` is dropped with a log line.
@@ -454,14 +486,7 @@ impl Live {
                 return;
             }
             s.closing = true;
-            for (ms, samples) in s.aec.flush() {
-                for chunk in s.cut.push(Track::Me, ms, &samples) {
-                    s.queue(chunk, self.timing.max_queued, &mut out);
-                }
-            }
-            for chunk in s.cut.flush() {
-                s.queue(chunk, self.timing.max_queued, &mut out);
-            }
+            s.cut_all(self.timing.max_queued, &mut out);
         }
         cv.notify_all();
         tell(&self.on_line, &self.on_warn, out);
@@ -509,6 +534,16 @@ impl Worker {
             if s.abandoned {
                 return;
             }
+            if !s.closing
+                && let Some(at) = s.paused_at
+                && at.elapsed() >= PAUSE_SETTLE
+            {
+                s.paused_at = None;
+                s.cut_all(self.timing.max_queued, &mut out);
+                drop(s);
+                tell(&self.on_line, &self.on_warn, out);
+                continue;
+            }
             let Some(chunk) = s.next_chunk() else {
                 let closing = s.closing;
                 if closing {
@@ -518,7 +553,7 @@ impl Worker {
                 }
                 s.release(closing, &self.timing, &mut out);
                 if !closing {
-                    let wait = if s.held.is_empty() {
+                    let wait = if s.held.is_empty() && s.paused_at.is_none() {
                         Duration::from_secs(1)
                     } else {
                         Duration::from_millis(100)
@@ -810,6 +845,24 @@ mod tests {
         assert!(ends_sentence("Wait…"));
         assert!(!ends_sentence("just to test it via"));
         assert!(!ends_sentence("пауза, стоп и"));
+    }
+
+    #[test]
+    fn what_was_said_before_a_pause_comes_out_while_paused() {
+        let r = run(Fake::new(), quick());
+        // Their track is there up to 1.5 s, so the mic after it waits in
+        // the echo canceller, and the pause after its words is too short.
+        for i in 0..15 {
+            r.live.push(Track::Them, i * 100, &[0.0; 1600]);
+        }
+        let audio = [vec![0.0; 500 * 16], tone(1000, 0.05), vec![0.0; 1200 * 16]].concat();
+        for (i, f) in audio.chunks(1600).enumerate() {
+            r.live.push(Track::Me, i as u64 * 100, f);
+        }
+        r.live.pause();
+        wait_for("the mic line", || {
+            r.lines.lock().unwrap().iter().any(|l| l.track == Track::Me)
+        });
     }
 
     #[test]
