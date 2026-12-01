@@ -14,16 +14,17 @@ Hutarka is built for one person and one machine: it is not distributed, has no i
 
 ## Status
 
-Version 0.5.0. What works today is documented in [docs/](docs/README.md): the [app](docs/app.md) and the [`hutarka` command-line tool](docs/cli.md). Everything below the "Planned" heading is not built yet.
+Version 0.7.0. What works today is documented in [docs/](docs/README.md): the [app](docs/app.md) and the [`hutarka` command-line tool](docs/cli.md). Everything below the "Planned" heading is not built yet.
 
 ## Scenarios
 
 - **Look up a word or translate a paragraph.** Select text in a browser, a PDF or a chat, press **⌃⌥T**. The popup opens next to the pointer without taking focus and streams the answer: a plain translation for text, meanings with examples and collocations for a word. **Explain** gives a deeper answer to learn from. **Replace** pastes the translation over the selection. With nothing selected, the popup opens with an empty field to type into. Every answer is saved, so looked-up words can be reviewed later.
 - **Dictate and translate.** Speak Russian and get English text pasted at the cursor; or Russian with recognition errors and punctuation fixed; or Belarusian. Each mode has its own key, speech model and prompt.
+- **Teach it your words.** A plain-text dictionary, `~/Hutarka/dictionary.txt`, maps what the recognizer hears ("шопифай", "межквест") to how you write it ("Shopify", "merge request"). Exact matches are replaced locally in dictation, live transcripts and Transcribe, with no LLM; in dictation, near matches and `?` hints also go to the LLM prompt. **Add to dictionary** in History drafts a rule from a misheard phrase.
 - **Dictate during a call.** While a meeting records, dictation works as usual and does not wait behind meeting recognition.
 - **Follow a call as text.** A live transcript shows both sides as the call goes on, with translation of the other side's lines next to them.
 - **Read a meeting afterwards.** After Stop, the whole audio can be transcribed again more accurately, and the voices on the other side are told apart (`Voice 1`, `Voice 2`, or the names you give them). Copy or export the transcript as Markdown.
-- **From the terminal.** `hutarka --to en "текст"` translates, `hutarka --prompt "..."` runs any prompt, `hutarka transcribe <file>` turns an audio file into timed text locally.
+- **From the terminal.** `hutarka --to en "текст"` translates, `hutarka --prompt "..."` runs any prompt, `hutarka transcribe <file>` turns an audio file into timed text locally, with `--dictionary FILE` to fix your terms.
 
 ## What it is built with
 

@@ -9,9 +9,10 @@ This folder documents what exists and works today. Plans and design notes are no
 | Component | State | Docs |
 |---|---|---|
 | `hutarka` CLI: send text to an LLM with an explicit prompt, or translate it | available | [cli.md](cli.md) |
-| `hutarka transcribe`: speech in an audio file or a meeting folder to timed text, locally | available | [cli.md](cli.md#transcribe) |
+| `hutarka transcribe`: speech in an audio file or a meeting folder to timed text, locally, optionally with a dictionary | available | [cli.md](cli.md#transcribe) |
 | Hutarka app: selection translator (menu bar, popup, editable prompts) | available | [app.md](app.md) |
 | Hutarka app: dictation (double-tap a key, local speech recognition, prompt, paste; history) | available | [app.md](app.md#dictation) |
+| Hutarka app: personal dictionary (replacements after recognition, hints for the dictation LLM, Add to dictionary in History) | available | [app.md](app.md#personal-dictionary) |
 | Hutarka app: meeting recording (microphone and system sound to two files, menu bar, names) | available | [app.md](app.md#meeting-recording) |
 | Hutarka app: meeting window and Transcribe (any meeting's text, local recognition of the whole audio) | available | [app.md](app.md#meeting-window) |
 | Hutarka app: live transcript (text while the call goes on) | available | [app.md](app.md#live-transcript) |

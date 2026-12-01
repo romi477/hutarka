@@ -4,6 +4,7 @@ A menu bar app with three features:
 
 - the **selection translator**: select text in any app, press the hotkey, and a small popup near the mouse shows the translation, streamed as it arrives;
 - **dictation**: double-tap a key, speak, tap it again, and the text is recognized on this Mac, corrected or translated by the mode's prompt, and pasted where the cursor is;
+- a **personal dictionary** (`~/Hutarka/dictionary.txt`) that turns what the recognizer heard into the right spelling of names and terms, locally, in dictation and meetings;
 - **meeting recording**: Record meeting in the menu bar writes your microphone and the computer's sound to two audio files; **Transcribe** in the meeting window turns them into text afterwards, and with **Live transcript** the speech is also written to a text file as it is said. Each meeting can be given a name.
 
 ## Install
@@ -121,7 +122,7 @@ Write one rule per line in UTF-8. Put recognized variants on the left, separated
 зенит → Денис ?
 ```
 
-Matches are case-insensitive and use whole words. A trailing `*` on a variant accepts a Cyrillic ending and needs a Cyrillic word before it. A hyphen or apostrophe between letters (`вай-фай`, `don't`) belongs to the word. Keep the `*` on the right to preserve the ending (`хуторке` → `Хутарке`), or omit it to drop the ending (`пропертями` → `properties`). Longer exact phrases take precedence, and punctuation around the match stays in place. Use `?` for ambiguous corrections that require context.
+Matches are case-insensitive and use whole words. A trailing `*` on a variant accepts a Cyrillic ending and needs a Cyrillic word before it. A hyphen or apostrophe between letters (`вай-фай`, `don't`) belongs to the word. Keep the `*` on the right to preserve the ending (`хуторке` → `Хутарке`), or omit it to drop the ending (`пропертями` → `properties`). Longer exact phrases take precedence, and punctuation around the match stays in place. A rule whose written form ends with `?` is a hint: it is never replaced locally. In a dictation mode with a prompt it is passed to the LLM when its variant is found, and the model decides from the context; in live meetings, **Transcribe** and the CLI it does nothing.
 
 Exact replacements run locally after recognition and speech cleanup in dictation, live meetings and **Transcribe**; in **Transcribe** a phrase may span neighbouring pieces that are less than two seconds apart. Dictation modes with a prompt get the text with exact replacements already made, plus only the near matches and matched `?` hints found in it. Unmatched entries stay local. The next recognition uses your saved edits. To refresh a finished meeting, run **Transcribe** again.
 
@@ -219,7 +220,7 @@ One choice for dictation and meetings: menu bar › **Microphone: <name>**, or S
 
 Menu bar › Settings (⌘,).
 
-- **General**: the **Hotkeys**, each a key combination (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) saved with its own Save: **Translate** (`Ctrl+Alt+T`), **Record audio only** (`Ctrl+Cmd+A`) and **Record live transcript** (`Ctrl+Cmd+L`). Keys already used by another of the three are refused; one another app holds shows as not active. Then the [Microphone](#microphone) for dictation and meetings, the Anthropic API key, and at the bottom the app's version (`Hutarka 0.6.0`), which the menu bar menu also shows above **Quit Hutarka**.
+- **General**: the **Hotkeys**, each a key combination (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) saved with its own Save: **Translate** (`Ctrl+Alt+T`), **Record audio only** (`Ctrl+Cmd+A`) and **Record live transcript** (`Ctrl+Cmd+L`). Keys already used by another of the three are refused; one another app holds shows as not active. Then the [Microphone](#microphone) for dictation and meetings, the Anthropic API key, and at the bottom the app's version (`Hutarka 0.7.0`), which the menu bar menu also shows above **Quit Hutarka**.
 - **Translation** (also the popup's language menu › Edit prompts): the languages you translate into and every prompt the translator sends.
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** makes every lookup start with that language; **Delete** removes a language (not the default one). The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
