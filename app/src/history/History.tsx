@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { history, type DictationRecord } from "@/lib/api";
+import { dictionary, history, type DictationRecord } from "@/lib/api";
 import { IconButton } from "@/lib/icons";
 import { dayLabel, timeLabel } from "./dates";
 import { Meetings } from "./Meetings";
@@ -80,6 +80,21 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 function Entry({ r }: { r: DictationRecord }) {
+  const rawLine = useRef<HTMLDivElement>(null);
+  const [dictionaryError, setDictionaryError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const addToDictionary = () => {
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const excerpt = range && rawLine.current?.contains(range.commonAncestorContainer)
+      ? range.toString().trim()
+      : "";
+    setDictionaryError("");
+    setAdding(true);
+    dictionary.add(excerpt || r.raw)
+      .catch((e) => setDictionaryError(String(e)))
+      .finally(() => setAdding(false));
+  };
   const showRaw = r.raw.trim() !== r.text.trim();
   const facts = [
     time(r.ts),
@@ -92,11 +107,19 @@ function Entry({ r }: { r: DictationRecord }) {
       className="flex flex-col gap-1.5 border-b px-5 py-3 hover:shadow-[inset_0_0_0_1px_var(--accent)]"
       style={{ borderColor: "var(--line)" }}
     >
-      <div className="whitespace-pre-wrap text-[13px] leading-snug" style={{ color: "var(--fg)" }}>
+      <div
+        ref={showRaw ? undefined : rawLine}
+        className="selectable whitespace-pre-wrap text-[13px] leading-snug"
+        style={{ color: "var(--fg)" }}
+      >
         {r.text || <span style={{ color: "var(--muted)" }}>(empty)</span>}
       </div>
       {showRaw && (
-        <div className="whitespace-pre-wrap text-[12px] leading-snug" style={{ color: "var(--muted)" }}>
+        <div
+          ref={rawLine}
+          className="selectable whitespace-pre-wrap text-[12px] leading-snug"
+          style={{ color: "var(--muted)" }}
+        >
           {r.raw}
         </div>
       )}
@@ -105,10 +128,24 @@ function Entry({ r }: { r: DictationRecord }) {
           {r.error}
         </div>
       )}
+      {dictionaryError && (
+        <div role="alert" className="text-[12px]" style={{ color: "var(--warn)" }}>
+          {dictionaryError}
+        </div>
+      )}
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1 truncate text-[11px]" style={{ color: "var(--muted)" }}>
           {facts.join(" · ")}
         </div>
+        <button
+          type="button"
+          className="btn rounded-md px-2 py-0.5 text-[12px]"
+          disabled={adding || !r.raw.trim()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={addToDictionary}
+        >
+          Add to dictionary
+        </button>
         <CopyButton text={r.text} label="Copy" />
       </div>
     </div>

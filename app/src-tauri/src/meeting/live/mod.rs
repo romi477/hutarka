@@ -4,7 +4,7 @@
 //! Follows Yogurt's (MIT) app/src/main/asr/pipeline.ts:
 //! https://github.com/FrigadeHQ/yogurt/blob/26e49a41f7a3d87acb9761ca76d5d27314d963d3/app/src/main/asr/pipeline.ts
 //! Changed in Hutarka: one thread and one piece in flight for both tracks
-//! (one engine); no partials, no Apple speech, no names or respelling; echo
+//! (one engine); no partials or Apple speech; echo
 //! lines are written marked instead of hidden in a store.
 
 pub mod aec;
@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use hutarka_speech::Segment;
 
+use crate::dictionary::DictionaryFile;
 use crate::meeting::protocol::Track;
 use aec::MicCleaner;
 pub use chunker::MaxPiece;
@@ -146,6 +147,7 @@ struct Shared {
     unfinished: [Option<Seg>; 2],
     them: Vec<Seg>,
     journal: Journal,
+    dictionary: Arc<DictionaryFile>,
     warned: HashSet<LiveWarning>,
     /// Paused at: once the helper's last buffers are in, what is held back
     /// (the mic waiting for their audio, a piece waiting for its pause)
@@ -225,9 +227,11 @@ impl Shared {
     }
 
     fn write(&mut self, track: Track, seg: &Seg, echo: bool, out: &mut Out) {
+        // Keep recognition text intact for joining and echo detection.
+        let text = self.dictionary.current().apply(&seg.text);
         match self
             .journal
-            .append(track, seg.start_ms, seg.end_ms, &seg.text, echo)
+            .append(track, seg.start_ms, seg.end_ms, &text, echo)
         {
             Ok(line) => out.lines.push(line),
             Err(e) => {
@@ -367,16 +371,26 @@ impl Live {
     pub fn start(
         dir: &Path,
         transcriber: Arc<dyn Transcriber>,
+        dictionary: Arc<DictionaryFile>,
         max: MaxPiece,
         on_line: Box<dyn Fn(&Line) + Send + Sync>,
         on_warn: Box<dyn Fn(LiveWarning) + Send + Sync>,
     ) -> io::Result<Live> {
-        Self::start_with(dir, transcriber, max, on_line, on_warn, Timing::default())
+        Self::start_with(
+            dir,
+            transcriber,
+            dictionary,
+            max,
+            on_line,
+            on_warn,
+            Timing::default(),
+        )
     }
 
     fn start_with(
         dir: &Path,
         transcriber: Arc<dyn Transcriber>,
+        dictionary: Arc<DictionaryFile>,
         max: MaxPiece,
         on_line: Box<dyn Fn(&Line) + Send + Sync>,
         on_warn: Box<dyn Fn(LiveWarning) + Send + Sync>,
@@ -395,6 +409,7 @@ impl Live {
                 unfinished: [None, None],
                 them: Vec::new(),
                 journal: Journal::open(dir)?,
+                dictionary,
                 warned: HashSet::new(),
                 paused_at: None,
                 closing: false,
@@ -704,6 +719,7 @@ mod tests {
         let live = Live::start_with(
             dir.path(),
             Arc::new(fake),
+            Arc::new(DictionaryFile::new(dir.path().join("dictionary.txt"))),
             MaxPiece::default(),
             Box::new(move |line| l.lock().unwrap().push(line.clone())),
             Box::new(move |warn| w.lock().unwrap().push(warn)),
@@ -754,6 +770,27 @@ mod tests {
         let them = lines.iter().find(|l| l.track == Track::Them).unwrap();
         assert_eq!(them.start_ms, 1000);
         assert!(them.end_ms >= 20_000);
+    }
+
+    #[test]
+    fn dictionary_runs_after_lines_are_joined_across_pieces() {
+        let r = run(
+            Fake {
+                text: Some("and then"),
+                ..Fake::new()
+            },
+            quick(),
+        );
+        std::fs::write(
+            r.dir.path().join("dictionary.txt"),
+            "and then and then → complete phrase",
+        )
+        .unwrap();
+        say(&r.live, Track::Them, 0, 1000, 20_000);
+        r.live.finish(Duration::from_secs(5));
+        let lines = read_lines(r.dir.path()).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "complete phrase");
     }
 
     #[test]

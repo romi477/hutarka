@@ -4,6 +4,7 @@ mod activation;
 mod clipboard_lock;
 mod commands;
 mod dictation;
+mod dictionary;
 mod hotkeys;
 mod journal;
 mod keys;
@@ -61,6 +62,9 @@ pub fn run() {
         .manage(popup::Anchor::default())
         .manage(live_window::Viewing::default())
         .invoke_handler(tauri::generate_handler![
+            dictionary::dictionary_status,
+            dictionary::dictionary_open,
+            dictionary::dictionary_add,
             activation::window_clicked,
             lookup::popup_snapshot,
             lookup::rerun,
@@ -135,11 +139,16 @@ pub fn run() {
             install_menu(handle)?;
             let settings = settings::load(handle);
             app.manage(AppState::new(settings));
+            let dictionary = std::sync::Arc::new(dictionary::DictionaryFile::new(
+                journal::journal_root().join("dictionary.txt"),
+            ));
+            app.manage(dictionary.clone());
             let models_dir = app.path().app_data_dir()?.join("models");
             app.manage(dictation::coordinator::Dictation::new(models_dir.clone()));
             app.manage(transcriptions::Transcriptions::new(
                 handle.clone(),
                 models_dir.clone(),
+                dictionary.clone(),
             ));
             app.manage(translations::Translations::new(handle.clone()));
             let on_change = handle.clone();
@@ -162,6 +171,7 @@ pub fn run() {
                 meeting::live_factory(models_dir, move || {
                     language.state::<AppState>().settings().meeting_language
                 }),
+                dictionary,
                 std::sync::Arc::new(move |line| {
                     let _ = on_line.emit_to(windows::LIVE, "live:line", line);
                 }),

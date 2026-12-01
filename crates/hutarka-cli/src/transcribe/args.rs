@@ -27,6 +27,10 @@ pub struct TranscribeArgs {
     /// One JSON object per line: start_ms, end_ms, track (me/them), text.
     #[arg(long)]
     pub json: bool,
+
+    /// Apply exact replacements from this personal dictionary file.
+    #[arg(long, value_name = "FILE")]
+    pub dictionary: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -105,6 +109,18 @@ mod tests {
         assert_eq!(a.lang.as_deref(), Some("en"));
         assert_eq!(a.model, Some(ModelArg::Parakeet));
         assert!(a.json);
+    }
+
+    #[test]
+    fn dictionary_accepts_a_file_path() {
+        let args = TranscribeArgs::try_parse_from([
+            "hutarka transcribe",
+            "audio.wav",
+            "--dictionary",
+            "d.txt",
+        ])
+        .unwrap();
+        assert_eq!(args.dictionary, Some(PathBuf::from("d.txt")));
     }
 
     #[test]

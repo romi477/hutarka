@@ -621,7 +621,7 @@ fn process(
         log::info!("dictation {id}: late recognition result dropped");
         return;
     }
-    let raw = match recognized {
+    let heard = match recognized {
         Ok(segments) => hutarka_speech::join_text(&segments),
         Err(e) => {
             log::warn!("dictation {id}: recognition failed after {asr_ms} ms: {e}");
@@ -662,10 +662,14 @@ fn process(
     };
     log::info!(
         "dictation {id}: recognized {} chars in {asr_ms} ms (model {}loaded)",
-        raw.chars().count(),
+        heard.chars().count(),
         if model_was_loaded { "" } else { "not " }
     );
 
+    let dictionary = app
+        .state::<Arc<crate::dictionary::DictionaryFile>>()
+        .current();
+    let raw = dictionary.apply(&heard);
     let (llm, llm_ms) = match &mode.prompt {
         None => (Ok(raw.clone()), None),
         Some(prompt) => {
@@ -676,7 +680,8 @@ fn process(
                 },
             );
             let started = Instant::now();
-            let out = run_prompt(app, prompt, &raw);
+            let block = hutarka_speech::prompt_block(&dictionary.found(&heard));
+            let out = run_prompt(app, prompt, &raw, block.as_deref());
             (out, Some(started.elapsed().as_millis() as u64))
         }
     };
@@ -714,7 +719,7 @@ fn process(
         },
         mode: mode.name.clone(),
         language: mode.language,
-        raw: raw.clone(),
+        raw: heard,
         text,
         model: serde_json::to_value(mode.model)
             .ok()
@@ -816,6 +821,7 @@ fn run_prompt(
     app: &AppHandle,
     prompt: &crate::settings::PromptSpec,
     raw: &str,
+    dictionary_block: Option<&str>,
 ) -> Result<String, String> {
     let state = app.state::<AppState>();
     let key = state.settings().api_key.trim().to_string();
@@ -823,11 +829,13 @@ fn run_prompt(
         return Err("No Anthropic API key".into());
     }
     let client = state.client_for(&key).map_err(|e| e.to_string())?;
-    let system = format!(
-        "{}\n\n{}",
-        prompt.system,
-        crate::settings::dictation_output_format()
-    );
+    let mut system = prompt.system.clone();
+    if let Some(block) = dictionary_block {
+        system.push_str("\n\n");
+        system.push_str(block);
+    }
+    system.push_str("\n\n");
+    system.push_str(crate::settings::dictation_output_format());
     let mut req = hutarka_llm::Request::new(&prompt.model, system, raw);
     req.effort = prompt.effort;
     tauri::async_runtime::block_on(client.complete(&req))

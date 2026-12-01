@@ -209,6 +209,18 @@ export const speech = {
   ) => invoke("open_privacy", { kind }),
 };
 
+export interface DictionaryStatus {
+  exists: boolean;
+  entries: number;
+  errors: string[];
+}
+
+export const dictionary = {
+  status: () => invoke<DictionaryStatus>("dictionary_status"),
+  open: () => invoke<void>("dictionary_open"),
+  add: (heard: string) => invoke<void>("dictionary_add", { heard }),
+};
+
 /** A meeting recording, started from the menu bar. */
 export type MeetingStatus = {
   state: "idle" | "recording" | "paused";

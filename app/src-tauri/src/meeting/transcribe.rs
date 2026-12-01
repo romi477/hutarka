@@ -1,6 +1,7 @@
 //! Recognize the finished audio tracks and publish their merged journal.
 use super::{live::journal, protocol::Track};
-use hutarka_speech::{LocalEngine, ModelId, Segment, SpeechError, cancel_echo, decode};
+use crate::dictionary::apply_segments;
+use hutarka_speech::{Dictionary, LocalEngine, ModelId, Segment, SpeechError, cancel_echo, decode};
 use serde::Serialize;
 use std::{
     fs,
@@ -68,6 +69,7 @@ fn without_echo(
 pub fn run(
     dir: &Path,
     recognizer: &dyn Recognize,
+    dictionary: &Dictionary,
     cancelled: &dyn Fn() -> bool,
     on_progress: &dyn Fn(Progress),
 ) -> Result<usize, String> {
@@ -113,7 +115,11 @@ pub fn run(
         })?;
         check()?;
         report(total_ms);
-        rows.extend(segments.into_iter().map(|s| (track, s)));
+        rows.extend(
+            apply_segments(dictionary, segments)
+                .into_iter()
+                .map(|s| (track, s)),
+        );
     }
     rows.sort_by_key(|(track, s)| (s.start_ms, *track == Track::Them));
     let tmp = dir.join("transcript.jsonl.tmp");
@@ -233,12 +239,34 @@ mod tests {
     }
 
     #[test]
+    fn finished_transcript_uses_the_dictionary() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        audio(dir, "them.m4a");
+        let dictionary = hutarka_speech::Dictionary::parse("пропертиз → properties").0;
+        run(
+            dir,
+            &fake(&[&[(0, "пропертиз.")]]),
+            &dictionary,
+            &|| false,
+            &|_| {},
+        )
+        .unwrap();
+        let rows = journal::read_file(dir, FILE).unwrap();
+        assert_eq!(rows[0].text, "properties.");
+        assert_eq!((rows[0].start_ms, rows[0].end_ms), (0, 1000));
+    }
+
+    #[test]
     fn unjoined_parts_are_not_transcribed() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         audio(dir, "me.m4a");
         audio(dir, "me.1.m4a");
-        assert_eq!(run(dir, &fake(&[]), &|| false, &|_| {}).unwrap_err(), PARTS);
+        assert_eq!(
+            run(dir, &fake(&[]), &Dictionary::default(), &|| false, &|_| {}).unwrap_err(),
+            PARTS
+        );
         assert!(!dir.join(FILE).exists());
     }
 
@@ -253,7 +281,14 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("live.ru.jsonl"), "{\"n\":1,\"text\":\"живое\"}\n").unwrap();
-        run(dir, &fake(&[&[(0, "b")]]), &|| false, &|_| {}).unwrap();
+        run(
+            dir,
+            &fake(&[&[(0, "b")]]),
+            &Dictionary::default(),
+            &|| false,
+            &|_| {},
+        )
+        .unwrap();
         assert!(!dir.join("transcript.ru.jsonl").exists());
         assert!(dir.join("live.ru.jsonl").exists());
     }
@@ -269,6 +304,7 @@ mod tests {
             run(
                 dir,
                 &fake(&[&[(0, "a"), (3000, "c")], &[(0, "b")]]),
+                &Dictionary::default(),
                 &|| false,
                 &|p| progress.borrow_mut().push(p)
             )
@@ -302,10 +338,27 @@ mod tests {
         let dir = temp.path();
         audio(dir, "them.m4a");
         assert_eq!(
-            run(dir, &fake(&[&[(0, "hello")]]), &|| false, &|_| {}).unwrap(),
+            run(
+                dir,
+                &fake(&[&[(0, "hello")]]),
+                &Dictionary::default(),
+                &|| false,
+                &|_| {}
+            )
+            .unwrap(),
             1
         );
-        assert_eq!(run(dir, &fake(&[&[]]), &|| false, &|_| {}).unwrap(), 0);
+        assert_eq!(
+            run(
+                dir,
+                &fake(&[&[]]),
+                &Dictionary::default(),
+                &|| false,
+                &|_| {}
+            )
+            .unwrap(),
+            0
+        );
         assert_eq!(fs::read(dir.join(FILE)).unwrap(), b"");
     }
 
@@ -314,15 +367,19 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         assert_eq!(
-            run(dir, &fake(&[]), &|| false, &|_| {}).unwrap_err(),
+            run(dir, &fake(&[]), &Dictionary::default(), &|| false, &|_| {}).unwrap_err(),
             "no audio in this meeting"
         );
         audio(dir, "me.m4a");
         let cancelled = Cell::new(false);
         assert_eq!(
-            run(dir, &fake(&[&[(0, "a")]]), &|| cancelled.get(), &|p| {
-                cancelled.set(p.done_ms > 0)
-            })
+            run(
+                dir,
+                &fake(&[&[(0, "a")]]),
+                &Dictionary::default(),
+                &|| cancelled.get(),
+                &|p| { cancelled.set(p.done_ms > 0) }
+            )
             .unwrap_err(),
             "cancelled"
         );

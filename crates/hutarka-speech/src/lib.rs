@@ -56,3 +56,6 @@ pub fn run_worker_if_asked() {
         std::process::exit(engine_supervisor::run_worker());
     }
 }
+
+mod dictionary;
+pub use dictionary::{Dictionary, EXAMPLE, Found, FoundKind, literal_variant, prompt_block};

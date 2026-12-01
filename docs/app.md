@@ -108,6 +108,25 @@ What happens:
 
 The menu also lists the modes with their keys.
 
+## Personal dictionary
+
+In **Settings › Speech › Dictionary**, click **Open dictionary** to create or open `~/Hutarka/dictionary.txt` in your text editor. Settings shows the number of entries and any errors with line numbers. Invalid lines are skipped.
+
+Write one rule per line in UTF-8. Put recognized variants on the left, separated by commas, and the intended spelling on the right. Use `→` or `->`. Blank lines and comments starting with `#` are ignored.
+
+```text
+интернал статус, интернал статуз → internal_status
+пропертиз, проперт* → properties
+хуторк*, хутарк* → Хутарк*
+зенит → Денис ?
+```
+
+Matches are case-insensitive and use whole words. A trailing `*` on a variant accepts a Cyrillic ending. Keep the `*` on the right to preserve the ending (`хуторке` → `Хутарке`), or omit it to drop the ending (`пропертями` → `properties`). Longer exact phrases take precedence, and punctuation around the match stays in place. Use `?` for ambiguous corrections that require context.
+
+Exact replacements run locally after recognition and speech cleanup in dictation, live meetings and **Transcribe**. Dictation modes with a prompt send only dictionary entries relevant to the recognized text, including near matches and matched `?` hints. Unmatched entries stay local. The next recognition uses your saved edits. To refresh a finished meeting, run **Transcribe** again.
+
+In **History › Dictations**, select the misheard words in the original recognition and click **Add to dictionary**. Without a selection, the entry uses the entire original recognition. The editor opens with a new unfinished rule at the end of the file. Fill in the intended spelling and save. For text with internal punctuation, select a single word or a phrase without punctuation between words. History keeps the original recognition alongside the result.
+
 ## Meeting recording
 
 Nothing joins or announces itself in the call. Recording is always started and stopped by hand.
@@ -206,7 +225,7 @@ Menu bar › Settings (⌘,).
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
   - **Meeting lines** (under Meetings) translates one line of a meeting in the [meeting window](#meeting-window) into the language chosen there (`{to}`); it gets the line inside `<line>` and the two lines before it inside `<context>`, for understanding only, and answers inside `<translation>…</translation>`: only that part is shown, anything the model writes around it is dropped (an edited prompt without the tag shows the whole answer).
   - A prompt is saved when you leave the field; **Reset to default** brings back the shipped text.
-- **Speech**: the permissions dictation needs, the speech models (GigaAM v3 for Russian, 274 MB; GigaAM v3 CTC, the same model with another decoder, 272 MB; Whisper Large v3 Turbo, 886 MB; Parakeet Ultra for English and 24 more European languages, 740 MB; Sortformer (speakers), 139 MB, finds the voices on the other side of a meeting; each with Download with progress and Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted as is. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms). Every shipped mode prompt keeps a word said twice in a row (a slip, or a garbled word and its clear repeat) only once, unless it was repeated for emphasis.
+- **Speech**: the permissions dictation needs, the speech models (GigaAM v3 for Russian, 274 MB; GigaAM v3 CTC, the same model with another decoder, 272 MB; Whisper Large v3 Turbo, 886 MB; Parakeet Ultra for English and 24 more European languages, 740 MB; Sortformer (speakers), 139 MB, finds the voices on the other side of a meeting; each with Download with progress and Delete), and the modes. A mode has a name, a key to double-tap, the spoken language, the speech model, and optionally a prompt with its model and effort; without a prompt the recognized text is pasted after local dictionary replacements. Save is enabled when something changed; a key already used by another mode is refused. **Add mode** creates one; Delete removes it. A new mode, or a mode given a prompt, starts with the shipped clean-dictation prompt (Russian, recognition fixes, anglicisms). Every shipped mode prompt keeps a word said twice in a row (a slip, or a garbled word and its clear repeat) only once, unless it was repeated for emphasis.
 - **Audio capture**: what meeting recording needs: the System audio and Microphone permissions (green when allowed, with a button to System Settings when one is not), the Meeting language of live transcripts (Auto: Parakeet Ultra, or Russian: GigaAM v3 CTC; a warning shows when its model is not downloaded) and the meetings folder (Open). System audio reads "Not checked yet" until a recording has started capturing the computer's sound (or failed to). Recording is started from the menu bar; the microphone is chosen in General.
 
 When a new version ships different default prompts, a prompt you never edited switches to the new text by itself; an edited prompt is kept as it is. To get the new default for an edited prompt, press Reset to default on it.

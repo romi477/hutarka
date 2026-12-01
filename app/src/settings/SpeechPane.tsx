@@ -3,7 +3,9 @@ import {
   LANG_NAMES,
   MODELS,
   TRIGGER_KEYS,
+  dictionary,
   speech,
+  type DictionaryStatus,
   type Effort,
   type Lang,
   type Mode,
@@ -344,6 +346,49 @@ function ModeEditor({
   );
 }
 
+function DictionarySection() {
+  const [status, setStatus] = useState<DictionaryStatus | null>(null);
+  const [error, setError] = useState("");
+  const refresh = useCallback(() => {
+    dictionary.status().then(setStatus).catch((e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [refresh]);
+
+  return (
+    <section className="flex flex-col gap-1">
+      <SectionTitle>Dictionary</SectionTitle>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px]" style={{ color: "var(--muted)" }}>
+          {status && (status.exists
+            ? `${status.entries} ${status.entries === 1 ? "entry" : "entries"}`
+            : status.errors.length ? "Dictionary unavailable" : "No dictionary yet")}
+        </span>
+        <button
+          type="button"
+          className="btn h-[26px] rounded-md px-2.5 text-[12px]"
+          onClick={() => {
+            setError("");
+            dictionary.open().then(refresh).catch((e) => setError(String(e)));
+          }}
+        >
+          Open dictionary
+        </button>
+      </div>
+      {(error || !!status?.errors.length) && (
+        <ul className="m-0 list-none p-0 text-[12px]" style={{ color: "var(--warn)" }}>
+          {error && <li>{error}</li>}
+          {status?.errors.map((message) => <li key={message}>{message}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function SpeechPane({
   view,
   onChange,
@@ -422,6 +467,8 @@ export function SpeechPane({
           </span>
         )}
       </section>
+
+      <DictionarySection />
 
       <section className="flex min-h-[340px] flex-1 flex-col gap-2">
         <SectionTitle>Modes</SectionTitle>

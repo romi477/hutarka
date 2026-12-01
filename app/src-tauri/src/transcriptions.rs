@@ -115,7 +115,11 @@ pub struct Transcriptions {
 }
 
 impl Transcriptions {
-    pub fn new(app: AppHandle, models_dir: PathBuf) -> Self {
+    pub fn new(
+        app: AppHandle,
+        models_dir: PathBuf,
+        dictionary: Arc<crate::dictionary::DictionaryFile>,
+    ) -> Self {
         let models = models_dir.clone();
         Self::with_runner(
             models_dir,
@@ -128,7 +132,7 @@ impl Transcriptions {
                             model,
                             cancelled,
                         };
-                        transcribe::run(dir, &local, cancelled, progress)
+                        transcribe::run(dir, &local, &dictionary.current(), cancelled, progress)
                     }
                     JobKind::Voices => run_voices(dir, cancelled, progress, |pcm| {
                         engine.diarize(pcm, cancelled)

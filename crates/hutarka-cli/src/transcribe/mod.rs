@@ -6,11 +6,12 @@ mod output;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::Parser;
-use hutarka_speech::{LocalEngine, SpeechEngine, SpeechError, catalog};
+use hutarka_speech::{Dictionary, LocalEngine, SpeechEngine, SpeechError, catalog};
 
 use args::{TranscribeArgs, pick_model};
 use output::{Speaker, Track, json_line, merge, text_line, tracks};
@@ -40,7 +41,21 @@ pub fn main(argv: &[OsString]) -> ExitCode {
     }
 }
 
+fn dictionary_from(path: Option<&Path>) -> Result<Dictionary, String> {
+    let Some(path) = path else {
+        return Ok(Dictionary::default());
+    };
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read dictionary {}: {e}", path.display()))?;
+    let (dictionary, errors) = Dictionary::parse(&text);
+    for error in errors {
+        eprintln!("dictionary: {error}");
+    }
+    Ok(dictionary)
+}
+
 fn run(args: &TranscribeArgs) -> Result<(), String> {
+    let dictionary = dictionary_from(args.dictionary.as_deref())?;
     let tracks = tracks(&args.path)?;
     let model = pick_model(args.model, args.lang.as_deref());
     let entry = catalog::entry(model);
@@ -90,7 +105,7 @@ fn run(args: &TranscribeArgs) -> Result<(), String> {
         if progress {
             eprint!("\r\x1b[K");
         }
-        let segments = match result {
+        let mut segments = match result {
             Ok(segments) => segments,
             // A silent meeting track is normal.
             Err(SpeechError::Empty) => Vec::new(),
@@ -103,6 +118,11 @@ fn run(args: &TranscribeArgs) -> Result<(), String> {
             seconds % 60,
             seconds as f64 / took.max(0.001)
         );
+        if !dictionary.is_empty() {
+            for segment in &mut segments {
+                segment.text = dictionary.apply(&segment.text);
+            }
+        }
         recognized.push((track.speaker, segments));
     }
 
@@ -144,6 +164,23 @@ mod tests {
     fn db(s: &[f32]) -> f32 {
         let e = s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32;
         10.0 * (e + 1e-12).log10()
+    }
+
+    #[test]
+    fn the_dictionary_is_explicit_and_unreadable_files_are_errors() {
+        assert!(dictionary_from(None).unwrap().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing-dictionary.txt");
+        assert!(
+            dictionary_from(Some(&path))
+                .unwrap_err()
+                .contains("missing-dictionary.txt")
+        );
+        std::fs::write(&path, "пропертиз → properties\nbad\n").unwrap();
+        assert_eq!(
+            dictionary_from(Some(&path)).unwrap().apply("пропертиз"),
+            "properties"
+        );
     }
 
     #[test]

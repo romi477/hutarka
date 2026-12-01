@@ -16,6 +16,8 @@ use super::live::{Live, LiveWarning, MaxPiece, Transcriber};
 use super::protocol::{Event, Warning, read_events};
 use super::{folders, name};
 
+use crate::dictionary::DictionaryFile;
+
 /// Restarts after a crash, per meeting; the next crash ends the meeting.
 const MAX_RESTARTS: u32 = 5;
 /// Stop waits this long for the live transcript to catch up.
@@ -142,6 +144,12 @@ struct Meeting {
 type OnFinished = Arc<dyn Fn(&Path) + Send + Sync>;
 type OnMoved = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
 
+struct LiveConfig {
+    factory: LiveFactory,
+    dictionary: Arc<DictionaryFile>,
+    on_line: OnLine,
+}
+
 pub struct Meetings {
     helper: PathBuf,
     root: PathBuf,
@@ -152,9 +160,8 @@ pub struct Meetings {
     on_change: Arc<dyn Fn() + Send + Sync>,
     on_finished: Option<OnFinished>,
     on_moved: Option<OnMoved>,
-    live_factory: Option<Arc<LiveFactory>>,
+    live: Option<Arc<LiveConfig>>,
     max_piece: MaxPiece,
-    on_line: OnLine,
     stop_timeout: Duration,
     restart_delay: Duration,
 }
@@ -171,9 +178,8 @@ impl Meetings {
             on_change: Arc::from(on_change),
             on_finished: None,
             on_moved: None,
-            live_factory: None,
+            live: None,
             max_piece: MaxPiece::default(),
-            on_line: Arc::new(|_| {}),
             // Finishing pads a pause up to Stop: about 8 s for an hour.
             stop_timeout: Duration::from_secs(30),
             restart_delay: Duration::from_secs(1),
@@ -200,9 +206,17 @@ impl Meetings {
     }
 
     /// Lets recordings start in [`Mode::Live`].
-    pub fn with_live(mut self, factory: LiveFactory, on_line: OnLine) -> Self {
-        self.live_factory = Some(Arc::new(factory));
-        self.on_line = on_line;
+    pub fn with_live(
+        mut self,
+        factory: LiveFactory,
+        dictionary: Arc<DictionaryFile>,
+        on_line: OnLine,
+    ) -> Self {
+        self.live = Some(Arc::new(LiveConfig {
+            factory,
+            dictionary,
+            on_line,
+        }));
         self
     }
 
@@ -330,16 +344,17 @@ impl Meetings {
 
     /// The live transcript of the meeting `generation` in `dir`.
     fn make_live(&self, dir: &Path, generation: u64) -> Result<Live, String> {
-        let factory = self
-            .live_factory
+        let live = self
+            .live
             .as_ref()
             .ok_or("Live transcript is not available")?;
-        let transcriber = factory(dir)?;
-        let on_line = self.on_line.clone();
+        let transcriber = (live.factory)(dir)?;
+        let on_line = live.on_line.clone();
         let this = self.handle();
         Live::start(
             dir,
             transcriber,
+            live.dictionary.clone(),
             self.max_piece.clone(),
             Box::new(move |line| on_line(line)),
             Box::new(move |w| {
@@ -665,9 +680,8 @@ impl Meetings {
             on_change: self.on_change.clone(),
             on_finished: self.on_finished.clone(),
             on_moved: self.on_moved.clone(),
-            live_factory: self.live_factory.clone(),
+            live: self.live.clone(),
             max_piece: self.max_piece.clone(),
-            on_line: self.on_line.clone(),
             stop_timeout: self.stop_timeout,
             restart_delay: self.restart_delay,
         }
@@ -1079,6 +1093,7 @@ exit 0
                     Ok(Arc::new(Pieces) as Arc<dyn Transcriber>)
                 }
             }),
+            Arc::new(DictionaryFile::new(dir.path().join("dictionary.txt"))),
             Arc::new(move |line: &Line| seen.lock().unwrap().push(line.clone())),
         );
         Fake {

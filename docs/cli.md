@@ -121,7 +121,7 @@ With the defaults (Haiku 5.5, effort `low`) a short translation takes about 0.7�
 ## Transcribe
 
 ```
-hutarka transcribe <PATH> [--lang <CODE>] [--model <gigaam|gigaam-ctc|parakeet|whisper-turbo>] [--json]
+hutarka transcribe <PATH> [--lang <CODE>] [--model <gigaam|gigaam-ctc|parakeet|whisper-turbo>] [--json] [--dictionary <FILE>]
 ```
 
 Recognizes speech locally with the same code and models as dictation in the app. No network, no key. `transcribe` is a subcommand only as the first argument and only without `--to`/`--prompt`: `hutarka transcribe --to ru` still translates the word.
@@ -130,6 +130,7 @@ Recognizes speech locally with the same code and models as dictation in the app.
 - `--lang <CODE>`: the spoken language, passed to the model as a hint. `--lang ru` picks GigaAM.
 - `--model`: overrides the choice. `gigaam`: GigaAM v3 RNN-T, Russian only, fastest (what `--lang ru` picks). `gigaam-ctc`: GigaAM v3 CTC, Russian only, the model of the app's Russian meetings: loses whole phrases less often, but more often a letter inside a word. `parakeet`: Parakeet Ultra, English and 24 more European languages, detects the language itself; the default when `--lang` is not `ru`. `whisper-turbo`: Whisper Large v3 Turbo, many languages, slower.
 - `--json`: one JSON object per line instead of text.
+- `--dictionary <FILE>`: apply exact replacements from a UTF-8 [personal dictionary](app.md#personal-dictionary). The file is read only when you pass this flag. An unreadable file stops the command. Invalid entries are skipped and reported on stderr.
 
 The models are the ones downloaded in **Hutarka › Settings › Speech**, read from `~/Library/Application Support/dev.hutarka.app/models/`. `transcribe` does not download them. `HUTARKA_MODELS_DIR` (optional) points it at another folder; the tests use it.
 
@@ -149,7 +150,8 @@ A single file has no `Me:`/`Them:` label. With `--json`:
 (`track` is left out for a single file.) Save it next to a task with a redirect:
 
 ```bash
-hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync > transcript.md
+hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync \
+  --dictionary ~/Hutarka/dictionary.txt > transcript.md
 ```
 
 With GigaAM the audio is recognized in pieces of 4 to 10 seconds cut at the quietest moment (as in the app's Transcribe), since it loses words on long stretches. With every model the text loses hesitations (э-э, хмм, а-а…), a dash opening a new speaker's words, doubled dots and lines without a letter or digit.
