@@ -526,10 +526,11 @@ export const live = {
   /** How loud each track is (0 to 1), 10 times a second while recording;
    * `at` is the meeting time in milliseconds. */
   onLevel: (
-    f: (level: { me: number; them: number; at: number }) => void,
+    f: (level: { me: number; them: number; at: number; folder: string }) => void,
   ): Promise<UnlistenFn> =>
-    listen<{ me: number; them: number; at: number }>("live:level", (e) =>
-      f(e.payload),
+    listen<{ me: number; them: number; at: number; folder: string }>(
+      "live:level",
+      (e) => f(e.payload),
     ),
   /** How loud each track was in every tenth of a second (0 to 255), read
    * from the saved audio, and the meeting folder's full path. */

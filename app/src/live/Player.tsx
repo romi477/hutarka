@@ -83,6 +83,14 @@ export const Player = forwardRef<
   const props = useRef({ muted, hidden, recording, durationMs, onCursor });
   props.current = { muted, hidden, recording, durationMs, onCursor };
   const playingRef = useRef(false);
+  /** The meeting shown, for results that arrive later. */
+  const folderRef = useRef(folder);
+  folderRef.current = folder;
+  /** Which tracks have sound files; a missing one is neither played nor waited for. */
+  const present = useRef<Record<Track, boolean>>({ me: true, them: true });
+  /** Bumped by every Pause, seek-less restart and new meeting: a Play still waiting for a file to load gives up. */
+  const playToken = useRef(0);
+  const readToken = useRef(0);
 
   /** Length of what is known, in milliseconds. */
   const total = useCallback(() => {
@@ -195,14 +203,12 @@ export const Player = forwardRef<
     return audio.current;
   };
 
-  /** Points both players at the files; a recording's files are read again each time, as they grow. */
-  const load = useCallback((fresh: boolean) => {
-    if (!dir.current) return;
-    if (loaded.current && !fresh) return;
+  /** Points both players at the finished files, once. */
+  const load = useCallback(() => {
+    if (!dir.current || loaded.current) return;
     const a = tracks();
-    const stamp = fresh ? `?t=${Date.now()}` : "";
     for (const key of ["me", "them"] as const) {
-      const src = live.audioUrl(`${dir.current}/${key}.m4a`) + stamp;
+      const src = live.audioUrl(`${dir.current}/${key}.m4a`);
       a[key].src = src;
       a[key].load();
     }
@@ -210,6 +216,7 @@ export const Player = forwardRef<
   }, []);
 
   const pause = useCallback(() => {
+    playToken.current += 1;
     const a = audio.current;
     a?.me.pause();
     a?.them.pause();
@@ -227,16 +234,21 @@ export const Player = forwardRef<
 
   const play = useCallback(
     (from?: number) => {
+      // Nothing plays while the meeting records: its files are still growing.
+      if (props.current.recording) return;
       if (from !== undefined) cursor.current = Math.max(0, from);
       // A cursor at the very end starts over.
-      if (!props.current.recording && cursor.current >= total() - 200) cursor.current = 0;
-      load(props.current.recording);
+      if (cursor.current >= total() - 200) cursor.current = 0;
+      load();
       const a = tracks();
-      const start = cursor.current / 1000;
+      const token = ++playToken.current;
       for (const key of ["me", "them"] as const) {
+        if (!present.current[key]) continue;
         const el = a[key];
         const go = () => {
-          el.currentTime = start;
+          // Paused, or the meeting changed, while the file was loading.
+          if (token !== playToken.current) return;
+          el.currentTime = cursor.current / 1000;
           void el.play().catch(() => {
             /* a track with no file stays silent */
           });
@@ -261,10 +273,32 @@ export const Player = forwardRef<
       const a = audio.current;
       if (a && now - last >= 100) {
         last = now;
-        const ms = a.me.currentTime * 1000;
-        // The two tracks are one recording: pull the second back in line.
-        if (Math.abs(a.them.currentTime - a.me.currentTime) > 0.15) {
-          a.them.currentTime = a.me.currentTime;
+        // The tracks are one recording, clocked by the longest one that
+        // has a file; the others are pulled back in line while they play.
+        const keys = (["me", "them"] as const).filter(
+          (k) => present.current[k] && !a[k].error,
+        );
+        if (keys.length === 0) {
+          pause();
+          return;
+        }
+        const lead = keys.reduce(
+          (best, k) => ((a[k].duration || 0) > (a[best].duration || 0) ? k : best),
+          keys[0],
+        );
+        const leader = a[lead];
+        const ms = leader.currentTime * 1000;
+        for (const k of keys) {
+          const f = a[k];
+          if (
+            k !== lead &&
+            !f.ended &&
+            f.readyState >= 1 &&
+            leader.currentTime < (f.duration || Infinity) &&
+            Math.abs(f.currentTime - leader.currentTime) > 0.15
+          ) {
+            f.currentTime = leader.currentTime;
+          }
         }
         const v = view.current;
         if (ms < v.start || ms > v.start + v.span) {
@@ -273,7 +307,7 @@ export const Player = forwardRef<
           setFollowing(false);
         }
         setCursor(ms);
-        if (a.me.ended && a.them.ended) {
+        if (keys.every((k) => a[k].ended)) {
           pause();
           return;
         }
@@ -284,12 +318,47 @@ export const Player = forwardRef<
     return () => cancelAnimationFrame(frame);
   }, [playing, pause, setCursor]);
 
+  /** Reads the saved files' levels; `fresh` (a recording just ended) lets them replace the live ones. */
+  const readSaved = useCallback(
+    (fresh: boolean) => {
+      const token = ++readToken.current;
+      live
+        .waveform(folderRef.current)
+        .then((w) => {
+          if (token !== readToken.current) return;
+          dir.current = w.dir;
+          for (const key of ["me", "them"] as const) {
+            const data = levels.current[key];
+            // What came in live while this was read stays, unless the
+            // recording has ended and the file is the whole truth.
+            w[key].forEach((level, i) => {
+              if (fresh || data[i] === undefined) data[i] = level;
+            });
+          }
+          if (!props.current.recording) {
+            present.current = { me: w.me.length > 0, them: w.them.length > 0 };
+          }
+          setAvailable(w.me.length > 0 || w.them.length > 0 || props.current.recording);
+          if (!props.current.recording) {
+            view.current = { start: 0, span: Math.max(total(), MIN_SPAN_MS), follow: false };
+            setFollowing(false);
+          }
+          draw();
+        })
+        .catch(() => {
+          if (token === readToken.current) dir.current = "";
+        });
+    },
+    [draw, total],
+  );
+
   // A new meeting: forget the old sound, read the saved files.
   useEffect(() => {
     levels.current = { me: [], them: [] };
     edge.current = 0;
     loaded.current = false;
     dir.current = "";
+    present.current = { me: true, them: true };
     pause();
     cursor.current = 0;
     setTime(0);
@@ -297,43 +366,38 @@ export const Player = forwardRef<
     props.current.onCursor(0, false);
     view.current = { start: 0, span: LIVE_SPAN_MS, follow: true };
     setFollowing(true);
+    readToken.current += 1;
     if (!folder) {
       draw();
       return;
     }
-    let cancelled = false;
-    live
-      .waveform(folder)
-      .then((w) => {
-        if (cancelled) return;
-        dir.current = w.dir;
-        for (const key of ["me", "them"] as const) {
-          const data = levels.current[key];
-          // What came in live while this was read stays.
-          w[key].forEach((level, i) => {
-            if (data[i] === undefined) data[i] = level;
-          });
-        }
-        setAvailable(w.me.length > 0 || w.them.length > 0 || props.current.recording);
-        if (!props.current.recording) {
-          view.current = { start: 0, span: Math.max(total(), MIN_SPAN_MS), follow: false };
-          setFollowing(false);
-        }
-        draw();
-      })
-      .catch(() => {
-        dir.current = "";
-      });
+    readSaved(false);
     return () => {
-      cancelled = true;
+      readToken.current += 1;
     };
     // The folder is the only thing that starts a new meeting.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder]);
 
+  // The recording ended: what was played or drawn so far came from files
+  // that were still growing (and the folder may keep its name), so read them
+  // again whole.
+  const wasRecording = useRef(recording);
+  useEffect(() => {
+    if (wasRecording.current && !recording && folderRef.current) {
+      pause();
+      loaded.current = false;
+      readSaved(true);
+    }
+    wasRecording.current = recording;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording]);
+
   // Live levels.
   useEffect(() => {
-    const off = live.onLevel(({ me, them, at }) => {
+    const off = live.onLevel(({ me, them, at, folder: from }) => {
+      // Only the recording's own sound, and only into the recording's strips.
+      if (!props.current.recording || from !== folderRef.current) return;
       const i = Math.floor(at / STEP_MS);
       for (const [key, value] of [["me", me], ["them", them]] as const) {
         const data = levels.current[key];
@@ -448,8 +512,15 @@ export const Player = forwardRef<
         <button
           type="button"
           className="btn flex h-6 w-7 items-center justify-center rounded-md"
-          title={playing ? "Pause playback (Space)" : "Play from the cursor (Space)"}
+          title={
+            recording
+              ? "Playback is available after the recording stops"
+              : playing
+                ? "Pause playback (Space)"
+                : "Play from the cursor (Space)"
+          }
           aria-label={playing ? "Pause playback" : "Play"}
+          disabled={recording}
           onClick={() => (playing ? pause() : play())}
         >
           <Icon name={playing ? "pause" : "play"} />

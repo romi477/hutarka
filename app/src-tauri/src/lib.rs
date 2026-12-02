@@ -184,8 +184,8 @@ pub fn run() {
                     let _ = on_line.emit_to(windows::LIVE, "live:line", line);
                 }),
             )
-            .with_level(std::sync::Arc::new(move |me, them, at| {
-                live_window::emit_level(&levels, me, them, at);
+            .with_level(std::sync::Arc::new(move |me, them, at, folder| {
+                live_window::emit_level(&levels, me, them, at, folder);
             }))
             .with_finished(std::sync::Arc::new(move |dir| {
                 if let Err(e) = after_stop.find_voices(dir.to_owned()) {

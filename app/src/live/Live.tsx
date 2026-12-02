@@ -165,7 +165,8 @@ function Row({
   line: LiveLine;
   folder: string;
   playing: boolean;
-  onPlay: (ms: number) => void;
+  /** Missing while the meeting records: nothing plays then. */
+  onPlay?: (ms: number) => void;
 }) {
   const me = line.track === "me";
   return (
@@ -173,16 +174,25 @@ function Row({
       className="flex min-w-0 gap-2 px-4 py-1.5 leading-snug"
       style={playing ? { background: "var(--accent-soft)" } : undefined}
     >
-      <button
-        type="button"
-        title="Play from here"
-        aria-label={`Play from ${clock(line.start_ms)}`}
-        onClick={() => onPlay(line.start_ms)}
-        className="w-12 shrink-0 self-start pt-px text-right text-[11px] tabular-nums hover:underline"
-        style={{ color: playing ? "var(--accent)" : "var(--muted)" }}
-      >
-        {clock(line.start_ms)}
-      </button>
+      {onPlay ? (
+        <button
+          type="button"
+          title="Play from here"
+          aria-label={`Play from ${clock(line.start_ms)}`}
+          onClick={() => onPlay(line.start_ms)}
+          className="w-12 shrink-0 self-start pt-px text-right text-[11px] tabular-nums hover:underline"
+          style={{ color: playing ? "var(--accent)" : "var(--muted)" }}
+        >
+          {clock(line.start_ms)}
+        </button>
+      ) : (
+        <span
+          className="w-12 shrink-0 self-start pt-px text-right text-[11px] tabular-nums"
+          style={{ color: "var(--muted)" }}
+        >
+          {clock(line.start_ms)}
+        </span>
+      )}
       <div
         className="w-16 shrink-0 break-words pt-px text-[11px] font-semibold"
         style={{
@@ -679,10 +689,6 @@ export function Live() {
     ? status.elapsedMs +
       (status.state === "recording" ? Math.max(0, now - statusAt.current) : 0)
     : status?.durationMs;
-  const date = status?.folder.replace(
-    /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2}).*$/,
-    "$1 $2:$3",
-  );
   // "+ Sound" brings the strips back; the cross on them folds them.
   const contextOpen =
     contextPref && contextPref.folder === status?.folder
@@ -693,8 +699,8 @@ export function Live() {
   const soundFolded = !(
     soundPref ?? !(liveNow && status?.mode === "live")
   );
+  // The start time is in the window's title already.
   const details = [
-    date,
     duration != null && clock(duration),
     status?.mode === "live" ? "Live transcript" : "Audio only",
     liveNow &&
@@ -718,6 +724,8 @@ export function Live() {
     status?.voiceError,
   ].filter((message, index, all) => message && all.indexOf(message) === index).join("\n");
   const button = "btn h-6 rounded-md px-2 text-[12px]";
+  // Audio only has no controls of its own while it records.
+  const hasControls = !!status?.folder && (!liveNow || status.mode === "live");
 
   return (
     <div
@@ -732,77 +740,80 @@ export function Live() {
         }}
       >
       <div
-        className="flex flex-col gap-0.5 border-b px-4 py-2"
+        className="flex flex-col gap-1 border-b px-4 py-2"
         style={{ borderColor: "var(--line)" }}
       >
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             {status?.folder ? (
-              <div className="flex flex-col gap-0.5">
-                <MeetingName
-                  key={JSON.stringify([status.folder, status.name])}
-                  folder={status.folder}
-                  name={status.name}
-                />
-                {contextOpen && (
-                  <MeetingTopic
-                    key={JSON.stringify([status.folder, status.topic])}
-                    folder={status.folder}
-                    topic={status.topic}
-                    onEmpty={() => setContextOpen(false)}
-                  />
-                )}
-              </div>
+              <MeetingName
+                key={JSON.stringify([status.folder, status.name])}
+                folder={status.folder}
+                name={status.name}
+              />
             ) : (
               <div className="text-[13px] font-semibold">No meeting</div>
             )}
           </div>
           {status?.folder && (
+            <span
+              className="min-w-0 shrink truncate text-right text-[11px] tabular-nums"
+              style={{ color: "var(--muted)" }}
+            >
+              {details}
+            </span>
+          )}
+        </div>
+        {status?.folder && (
+          <div className="-mx-1.5 flex items-center gap-1">
+            <ToggleButton
+              icon="context"
+              label="Context: say what the meeting is about; names and terms help the translation"
+              on={contextOpen}
+              onToggle={() => setContextOpen(!contextOpen)}
+            />
+            <ToggleButton
+              icon="sound"
+              label="Sound: one strip for you and one for the other side, with a player"
+              on={!soundFolded}
+              onToggle={() => toggleSound(soundFolded)}
+            />
+            <ToggleButton
+              icon="timer"
+              label="Auto-stop: stop the recording after 5 minutes without sound from either side. Your microphone counts unless it is muted. This meeting's own choice, over Settings › Audio capture."
+              on={liveNow && status.autostop}
+              disabled={!liveNow}
+              onToggle={() =>
+                live
+                  .setAutostop(!status.autostop)
+                  .catch((err) => setError(String(err)))
+              }
+            />
             <ToggleButton
               icon="translate"
               label="Translate: show a translation next to every line"
               on={translateOn}
               onToggle={() => chooseTranslate({ on: !translateOn })}
             />
-          )}
-          <ToggleButton
-            icon="pin"
-            label="Pin: keep above other windows, on every Space"
-            on={pinned}
-            onToggle={togglePin}
-          />
-        </div>
-        {status?.folder && (
-          <div
-            className="tools-clip pl-[9px] text-[11px]"
-            style={{ color: "var(--muted)" }}
-          >
-            <div className="tools">
-              <span className="tool min-w-0">
-                <span className="truncate">{details}</span>
-              </span>
-              <span className="tool">
-                <ToggleButton
-                  icon="sound"
-                  label="Sound: one strip for you and one for the other side, with a player"
-                  on={!soundFolded}
-                  onToggle={() => toggleSound(soundFolded)}
-                  className="btn-quiet flex h-5 w-6 items-center justify-center rounded"
-                />
-              </span>
-              <span className="tool">
-                <ToggleButton
-                  icon="context"
-                  label="Context: say what the meeting is about; names and terms help the translation"
-                  on={contextOpen}
-                  onToggle={() => setContextOpen(!contextOpen)}
-                  className="btn-quiet flex h-5 w-6 items-center justify-center rounded"
-                />
-              </span>
-            </div>
+            <span className="flex-1" />
+            <ToggleButton
+              icon="pin"
+              label="Pin: keep above other windows, on every Space"
+              on={pinned}
+              onToggle={togglePin}
+            />
           </div>
         )}
+        {status?.folder && contextOpen && (
+          <MeetingTopic
+            key={JSON.stringify([status.folder, status.topic])}
+            folder={status.folder}
+            topic={status.topic}
+            onEmpty={() => setContextOpen(false)}
+          />
+        )}
       </div>
+      {hasControls && (
       <div
         className="border-b px-4 py-1.5"
         style={{ borderColor: "var(--line)" }}
@@ -895,20 +906,6 @@ export function Live() {
               </select>
             </label>
           )}
-        {liveNow && (
-          <label
-            className="tool text-[12px]"
-            title="Stop the recording after 5 minutes without sound from either side. Your microphone counts unless it is muted. This meeting's own choice, over Settings › Audio capture."
-          >
-            <input
-              type="checkbox"
-              checked={status.autostop}
-              onChange={(e) => live.setAutostop(e.target.checked).catch((err) => setError(String(err)))}
-              className="m-0 h-3.5 w-3.5"
-            />
-            Auto-stop
-          </label>
-        )}
         {!liveNow &&
           status?.folder &&
           (busy ? (
@@ -967,6 +964,7 @@ export function Live() {
       </div>
       </div>
       </div>
+      )}
       {!busy && status?.voices === "parts" && (
         <div className="border-b px-4 py-1.5 text-[12px]" style={{ color: "var(--muted)", borderColor: "var(--line)" }}>
           Voices are unavailable while recording parts remain unjoined
@@ -1125,7 +1123,7 @@ export function Live() {
                   line={l}
                   folder={status?.folder ?? ""}
                   playing={l.n === playingLine}
-                  onPlay={playLine}
+                  onPlay={liveNow ? undefined : playLine}
                 />
                 <div
                   className="border-l"
@@ -1143,7 +1141,7 @@ export function Live() {
                 line={l}
                 folder={status?.folder ?? ""}
                 playing={l.n === playingLine}
-                onPlay={playLine}
+                onPlay={liveNow ? undefined : playLine}
               />
             ),
           )}

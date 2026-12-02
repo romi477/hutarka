@@ -43,7 +43,7 @@ One user, one machine: the author's Apple Silicon MacBook. Hutarka is **not dist
 
 Do not build these, even as options:
 
-- Automatic meeting detection and recording prompts when a call app starts. Recording is always started by hand. It stops by hand too, or after five minutes without sound from either side when the meeting's Auto-stop is on (off unless Settings or the meeting window turns it on; a muted microphone does not count as sound). No other automatic stop.
+- Automatic meeting detection and recording prompts when a call app starts. Recording is always started by hand. It stops by hand too, or after five minutes without sound from either side when the meeting's Auto-stop is on (off unless Settings or the meeting window turns it on; a muted microphone does not count as sound, and a side that cannot be captured is not silence). No other automatic stop.
 - Calendar integration (titles, attendees).
 - Automatic meeting summaries. Summaries are done on demand, by asking an AI client over MCP.
 - Anything visible to other call participants: no bot, no announcement. Muting the mic in the call app while dictating is the author's job, not Hutarka's.

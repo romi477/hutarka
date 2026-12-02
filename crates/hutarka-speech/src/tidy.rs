@@ -5,9 +5,17 @@
 /// nothing with a letter or digit is left.
 pub fn tidy(text: &str) -> Option<String> {
     let text = text.trim();
+    // "-5 градусов": the minus of a number is not a dash.
+    let signed = text
+        .strip_prefix('-')
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
     // "-а" is what is left of "а-а" cut at its hyphen.
-    let tail_of_hesitation = text.starts_with('-');
-    let text = text.trim_start_matches(['—', '–', '-', ' ']);
+    let tail_of_hesitation = text.starts_with('-') && !signed;
+    let text = if signed {
+        text
+    } else {
+        text.trim_start_matches(['—', '–', '-', ' '])
+    };
     let text = if tail_of_hesitation {
         without_lone_a(text)
     } else {
@@ -87,13 +95,15 @@ fn without_lone_a(text: &str) -> String {
     }
 }
 
-/// A line that is one letter ("Х.", "У") is noise heard in a pause or in the
-/// other side's sound, not a phrase. "я", "а", "и", "о" can stand alone.
+/// A line that is one Russian letter ("Х.", "У") is noise heard in a pause
+/// or in the other side's sound, not a phrase. "я", "а", "и", "о" can stand
+/// alone; so can a Latin letter ("B", the answer to "A or B?").
 fn is_stray_letter(text: &str) -> bool {
     let mut letters = text.chars().filter(|c| c.is_alphanumeric());
     match (letters.next(), letters.next()) {
         (Some(c), None) => {
-            c.is_alphabetic() && !matches!(c.to_lowercase().next(), Some('я' | 'а' | 'и' | 'о'))
+            matches!(c.to_lowercase().next(), Some('а'..='я' | 'ё'))
+                && !matches!(c.to_lowercase().next(), Some('я' | 'а' | 'и' | 'о'))
         }
         _ => false,
     }
@@ -237,12 +247,20 @@ mod tests {
         for s in ["Х.", "У", "г.", "Д.", "Ч", "к."] {
             assert_eq!(t(s), None, "{s}");
         }
-        // Words that can stand alone, and one digit, stay.
-        for s in ["А.", "Я.", "И.", "О!", "5."] {
+        // Words that can stand alone, one digit and one Latin letter stay.
+        for s in ["А.", "Я.", "И.", "О!", "5.", "B", "C."] {
             assert_eq!(t(s), Some(s.into()), "{s}");
         }
         // Only a line of one letter goes, not one letter inside a phrase.
         assert_eq!(t("Ну, у меня всё."), Some("Ну, у меня всё.".into()));
+    }
+
+    #[test]
+    fn the_minus_of_a_number_stays() {
+        assert_eq!(t("-5 градусов"), Some("-5 градусов".into()));
+        assert_eq!(t("-0,5."), Some("-0,5.".into()));
+        // A hyphen before a word is still a cut hesitation or a dash.
+        assert_eq!(t("-а Да."), Some("Да.".into()));
     }
 
     #[test]

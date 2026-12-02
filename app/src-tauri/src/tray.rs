@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use tauri::image::Image;
 
-use tauri::menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 
@@ -28,6 +28,9 @@ static DICTATING: Mutex<Option<String>> = Mutex::new(None);
 
 /// Dictations in the Recent submenu.
 const RECENT: usize = 5;
+/// How far back a click is looked up, for a menu left open while newer
+/// items arrived.
+const CLICKABLE: usize = 50;
 
 pub const TRAY_ICON: &[u8] = include_bytes!("../icons/tray.png");
 
@@ -98,10 +101,12 @@ fn append_dictation(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     }
     let recent = app.state::<Dictation>().recent();
     let submenu = Submenu::with_id(app, "recent", "Recent dictations", !recent.is_empty())?;
-    for (i, record) in recent.iter().take(RECENT).enumerate() {
+    for record in recent.iter().take(RECENT) {
+        // Named by the record, not its place: a dictation that finishes while
+        // the menu is open moves every place down.
         submenu.append(&MenuItem::with_id(
             app,
-            format!("recent-{i}"),
+            format!("recent-{}", record.ts),
             recent_label(&record.text),
             true,
             None::<&str>,
@@ -127,10 +132,10 @@ fn append_translator(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         "Recent translations",
         !recent.is_empty(),
     )?;
-    for (i, entry) in recent.iter().enumerate() {
+    for entry in &recent {
         submenu.append(&MenuItem::with_id(
             app,
-            format!("translation-{i}"),
+            format!("translation-{}", entry.ts),
             lookup_label(entry),
             true,
             None::<&str>,
@@ -195,11 +200,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 const PLAY: &str = "\u{25B6}\u{FE0E}";
 const PAUSE: &str = "\u{23F8}\u{FE0E}";
 const STOP: &str = "\u{25A0}";
-/// The microphone icons of the Mute item: the same flat ones as the meeting
-/// window (Lucide, ISC), grey and orange (crossed out) since a menu icon
-/// cannot follow the text colour.
-const MIC_ICON: &[u8] = include_bytes!("../icons/menu-mic.png");
-const MIC_OFF_ICON: &[u8] = include_bytes!("../icons/menu-mic-off.png");
+/// A flat microphone (the text form of U+1F3A4 draws in Apple Symbols, not as
+/// the colour emoji), and the same with a prohibition sign for a muted one.
+const MIC: &str = "\u{1F3A4}\u{FE0E}";
+const MIC_OFF: &str = "\u{1F3A4}\u{FE0E}\u{20E0}";
 
 fn action(glyph: &str, label: &str) -> String {
     format!("{glyph} {label}")
@@ -258,6 +262,13 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         )?)?;
         menu.append(&record)?;
     } else {
+        menu.append(&MenuItem::with_id(
+            app,
+            "meeting-show",
+            "Show meeting",
+            true,
+            None::<&str>,
+        )?)?;
         let line = MenuItem::new(app, time_line(&status), false, None::<&str>)?;
         menu.append(&line)?;
         time_item = Some(line);
@@ -273,17 +284,16 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
             !status.stopping,
             None::<&str>,
         )?)?;
-        let (mute_id, mute_label, mute_icon) = if status.muted {
-            ("meeting-unmute", "Unmute microphone", MIC_OFF_ICON)
+        let (mute_id, mute_label) = if status.muted {
+            ("meeting-unmute", action(MIC_OFF, "Unmute microphone"))
         } else {
-            ("meeting-mute", "Mute microphone", MIC_ICON)
+            ("meeting-mute", action(MIC, "Mute microphone"))
         };
-        menu.append(&IconMenuItem::with_id(
+        menu.append(&MenuItem::with_id(
             app,
             mute_id,
             mute_label,
             !status.stopping,
-            Some(Image::from_bytes(mute_icon)?),
             None::<&str>,
         )?)?;
         menu.append(&MenuItem::with_id(
@@ -291,13 +301,6 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
             "meeting-stop",
             action(STOP, "Stop recording"),
             !status.stopping,
-            None::<&str>,
-        )?)?;
-        menu.append(&MenuItem::with_id(
-            app,
-            "meeting-show",
-            "Show meeting",
-            true,
             None::<&str>,
         )?)?;
     }
@@ -585,19 +588,18 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             }
             id if id.starts_with("mic-") => mic_action(app, id),
             id => {
-                if let Some(i) = id
-                    .strip_prefix("recent-")
-                    .and_then(|i| i.parse::<usize>().ok())
-                    && let Some(r) = app.state::<Dictation>().recent().get(i)
-                {
-                    paste_later(app, r.text.clone());
-                } else if let Some(i) = id
-                    .strip_prefix("translation-")
-                    .and_then(|i| i.parse::<usize>().ok())
-                {
-                    let recent =
-                        crate::journal::recent_lookups(&crate::journal::journal_root(), 0, RECENT);
-                    if let Some(entry) = recent.get(i) {
+                if let Some(ts) = id.strip_prefix("recent-") {
+                    let recent = app.state::<Dictation>().recent();
+                    if let Some(r) = recent.iter().find(|r| r.ts == ts) {
+                        paste_later(app, r.text.clone());
+                    }
+                } else if let Some(ts) = id.strip_prefix("translation-") {
+                    let recent = crate::journal::recent_lookups(
+                        &crate::journal::journal_root(),
+                        0,
+                        CLICKABLE,
+                    );
+                    if let Some(entry) = recent.iter().find(|e| e.ts == ts) {
                         paste_later(app, entry.result.clone());
                     }
                 } else if id == "dictate-stop" {

@@ -1,19 +1,20 @@
 // Copied from Yogurt (MIT), app/native/yogurt-audio/main.swift:
 // https://github.com/FrigadeHQ/yogurt/blob/26e49a41f7a3d87acb9761ca76d5d27314d963d3/app/native/yogurt-audio/main.swift
-// Changed in Hutarka: the error and system-audio lines below; Stop pads both files to the meeting's time (a Stop
-// while paused kept the pause out); join skips an empty first part too; mute and unmute.
+// Changed in Hutarka: the error and system-audio lines below; Stop pads both files to the meeting's time; join skips an
+// empty first part too; mute and unmute; a pause cuts the meeting's time (nothing is written, the clock stands still).
 //
 // Yogurt's recorder: the microphone (AVAudioEngine, shared with the call app: no voice processing, which silenced
 // Zoom's mic) and the computer's sound (a Core Audio process tap on every process except Yogurt,
 // macOS 14.2+; the audio-capture permission needs 14.4). Yogurt never joins the call.
-//   yogurt-audio record --dir DIR [--part N --start-ms X] [--mic UID]
+//   yogurt-audio record --dir DIR [--part N --start-ms X] [--mic UID] [--muted] [--paused]
 //   yogurt-audio join --dir DIR
 // A restart after a crash is part N (N >= 1) and carries on at meeting time X: it writes DIR/me.N.m4a and DIR/them.N.m4a,
 // whose file time starts at X, and its pcm ms continue from X. Existing parts are never deleted.
 // join stitches me.m4a, me.1.m4a, ... (and them) into one me.m4a and one them.m4a on meeting time (silence in the gaps),
 // and removes the part files only after the export worked.
 // Writes DIR/me.m4a and DIR/them.m4a (HE-AAC 16 kb/s mono, 48 kHz or 32 kHz), in 5 s movie fragments so a crash keeps what was recorded.
-// File time is meeting time on both: gaps (startup, pause, device switches) are written as silence.
+// File time is meeting time on both: gaps (startup, device switches) are written as silence. A pause is not a gap: the
+// meeting clock stops while paused (pause, resume, --paused), so what is said after it follows what was said before it.
 // stdout: JSON lines; a pcm line is followed by n float32 little-endian samples (16 kHz mono).
 //   {"t":"pcm","track":"me"|"them","ms":<startMs>,"n":<samples>}
 //   {"t":"level","me":0..1,"them":0..1}        10 times a second
@@ -48,11 +49,32 @@ let args = CommandLine.arguments
 /// this run's part of the meeting's files (0: the first) and the meeting time it starts at
 let part = Int(args.firstIndex(of: "--part").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "0") ?? 0
 let startOffsetMs = Double(args.firstIndex(of: "--start-ms").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "0") ?? 0
-func nowMs() -> Double { Date().timeIntervalSince(started) * 1000 }
+/// The meeting clock stands still while paused: `pausedTotalMs` is the pauses over, `pauseBeganMs` the one running (both on
+/// the raw clock). Audio threads read it, commands change it.
+let clockLock = NSLock()
+var pausedTotalMs = 0.0
+var pauseBeganMs: Double? = nil
+func rawNowMs() -> Double { Date().timeIntervalSince(started) * 1000 }
+func beginPause() {
+  clockLock.lock(); defer { clockLock.unlock() }
+  if pauseBeganMs == nil { pauseBeganMs = rawNowMs() }
+}
+func endPause() {
+  clockLock.lock(); defer { clockLock.unlock() }
+  if let began = pauseBeganMs { pausedTotalMs += rawNowMs() - began; pauseBeganMs = nil }
+}
+func nowMs() -> Double {
+  clockLock.lock(); defer { clockLock.unlock() }
+  let raw = rawNowMs()
+  return raw - pausedTotalMs - (pauseBeganMs.map { raw - $0 } ?? 0)
+}
 /// a Core Audio host time on the same clock as nowMs
 let startedHost = mach_absolute_time()
 let hostMsPerTick: Double = { var tb = mach_timebase_info_data_t(); mach_timebase_info(&tb); return Double(tb.numer) / Double(tb.denom) / 1e6 }()
-func hostMs(_ host: UInt64) -> Double { (Double(host) - Double(startedHost)) * hostMsPerTick }
+func hostMs(_ host: UInt64) -> Double {
+  clockLock.lock(); defer { clockLock.unlock() }
+  return (Double(host) - Double(startedHost)) * hostMsPerTick - pausedTotalMs
+}
 
 func writeAll(_ d: Data) -> Bool {
   d.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> Bool in
@@ -190,7 +212,8 @@ final class Track {
     if baseMs == nil {
       let ms = max(0, heardMs ?? (nowMs() - Double(buf.frameLength) / buf.format.sampleRate * 1000))
       baseMs = ms; sentSince = 0
-      // file time is meeting time: startup, pauses and device rebuilds become silence, so both files line up with pcm ms
+      // file time is meeting time: startup and device rebuilds become silence (a pause does not: the clock stops), so both
+      // files line up with pcm ms
       padTo(Int64(ms * 48))
     }
     if let c = conv48, let b = convert(c, buf) { write(b) }
@@ -702,7 +725,8 @@ let testing = ProcessInfo.processInfo.environment["YOGURT_AUDIO_TEST"] == "1"
 final class Recorder {
   let me: Track, them: Track
   var mic: Mic!, sys: SystemAudio!
-  var paused = false, muted = false, finishing = false, sysAllowed = true
+  /// --paused / --muted: a restarted recorder is born in the state the meeting is in, so the first buffers are never recorded
+  var paused = args.contains("--paused"), muted = args.contains("--muted"), finishing = false, sysAllowed = true
   var timer: DispatchSourceTimer?
   var micRebuild: DispatchWorkItem?, sysRebuild: DispatchWorkItem?
   /// mic starts that failed in a row (retryMic)
@@ -713,6 +737,7 @@ final class Recorder {
   var speech: [String: Any] = [:]
 
   init(dir: URL) {
+    if args.contains("--paused") { beginPause() }
     me = Track("me", dir: dir); them = Track("them", dir: dir)
     mic = Mic { [unowned self] b in if !self.paused && !self.muted && !self.finishing { self.me.append(b) } }
     sys = SystemAudio { [unowned self] b, heard in if !self.paused && !self.finishing { self.them.append(b, heardMs: heard) } }
@@ -876,8 +901,8 @@ final class Recorder {
 
   func command(_ c: String) {
     switch c {
-    case "pause": paused = true; me.flushPending(); them.flushPending()
-    case "resume": paused = false; me.resync(); them.resync()
+    case "pause": paused = true; beginPause(); me.flushPending(); them.flushPending()
+    case "resume": paused = false; endPause(); me.resync(); them.resync()
     case "mute": if !muted { muted = true; me.flushPending() }
     case "unmute": if muted { muted = false; me.resync() }
     case "stop": finish()
@@ -896,8 +921,8 @@ final class Recorder {
     timer?.cancel()
     mic.stop(); sys.stop()
     me.flushPending(); them.flushPending()
-    // both files end together, so they stay the same length, and at the meeting's time: a Stop while paused keeps the
-    // pause as silence (file time 0 is this run's start)
+    // both files end together, so they stay the same length, and at the meeting's time (file time 0 is this run's start;
+    // a Stop while paused ends at the moment of the pause)
     let end = max(me.pts, them.pts, Int64(nowMs() * 48))
     me.padTo(end); them.padTo(end)
     let g = DispatchGroup()

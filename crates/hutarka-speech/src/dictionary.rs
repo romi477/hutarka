@@ -149,11 +149,14 @@ impl Dictionary {
 
     /// Replace in timed segments. A phrase may span neighbouring segments of
     /// one pause-free run: the replacement goes into the first, the matched
-    /// rest is removed from the others. Times stay as they are.
-    pub fn apply_segments(&self, segments: &mut [Segment]) {
+    /// rest is removed from the others. Times stay as they are. A segment
+    /// that the replacement swallowed whole is dropped, and the punctuation
+    /// it ended with moves to the segment before it.
+    pub fn apply_segments(&self, segments: &mut Vec<Segment>) {
         if self.is_empty() {
             return;
         }
+        let mut dropped = vec![false; segments.len()];
         let mut from = 0;
         while from < segments.len() {
             let mut to = from + 1;
@@ -165,9 +168,32 @@ impl Dictionary {
             {
                 to += 1;
             }
+            let had_words: Vec<bool> = segments[from..to]
+                .iter()
+                .map(|s| s.text.chars().any(char::is_alphanumeric))
+                .collect();
             self.apply_run(&mut segments[from..to]);
+            for i in from + 1..to {
+                if !had_words[i - from] || segments[i].text.chars().any(char::is_alphanumeric) {
+                    continue;
+                }
+                let stops = segments[i].text.trim().to_owned();
+                dropped[i] = true;
+                let prev = (from..i).rev().find(|&j| !dropped[j]);
+                if let Some(prev) = prev {
+                    let text = &mut segments[prev].text;
+                    if !stops.is_empty() && !text.ends_with(['.', '?', '!', '…']) {
+                        text.push_str(&stops);
+                    }
+                }
+            }
             from = to;
         }
+        let mut index = 0;
+        segments.retain(|_| {
+            index += 1;
+            !dropped[index - 1]
+        });
     }
 
     fn apply_run(&self, run: &mut [Segment]) {
@@ -261,7 +287,7 @@ impl Dictionary {
                         .iter()
                         .filter(|v| !self.entries[v.entry].hint)
                         .find_map(|v| {
-                            v.near(rest, &mut spelling)
+                            v.near(text, rest, &mut spelling)
                                 .map(|ending| (v, FoundKind::Near, ending))
                         })
                 });
@@ -397,23 +423,11 @@ impl Variant {
         {
             return None;
         }
-        let original = &text[last.range.clone()];
-        let ending = if suffix.is_empty() {
-            original.len()
-        } else {
-            // Recover the original byte range even when NFC combined an accent.
-            original
-                .char_indices()
-                .rev()
-                .filter(|&(_, c)| !is_combining_mark(c))
-                .nth(suffix.chars().count() - 1)?
-                .0
-        };
-        Some(&original[ending..])
+        original_ending(&text[last.range.clone()], ending_len)
     }
 
     /// The word's ending after the matched stem when it is a near match.
-    fn near(&self, words: &[Word], spelling: &mut Vec<char>) -> Option<String> {
+    fn near(&self, text: &str, words: &[Word], spelling: &mut Vec<char>) -> Option<String> {
         let limit = match self.letters {
             0..=5 => return None,
             6..=9 => 1,
@@ -443,9 +457,28 @@ impl Variant {
                 spelling.push(' ');
             }
             spelling.extend_from_slice(&tail[..end]);
-            within_distance(&self.spelling, spelling, limit).then(|| tail[end..].iter().collect())
+            if !within_distance(&self.spelling, spelling, limit) {
+                return None;
+            }
+            // The ending as written, not as folded for comparing.
+            original_ending(&text[last.range.clone()], tail.len() - end).map(str::to_owned)
         })
     }
+}
+
+/// The last `count` letters of `original` as written, even when NFC combined
+/// an accent into the letter before it.
+fn original_ending(original: &str, count: usize) -> Option<&str> {
+    if count == 0 {
+        return Some("");
+    }
+    let start = original
+        .char_indices()
+        .rev()
+        .filter(|&(_, c)| !is_combining_mark(c))
+        .nth(count - 1)?
+        .0;
+    Some(&original[start..])
 }
 
 /// `#` starts a comment at the line start or after whitespace, so a written
@@ -821,6 +854,18 @@ broken line
     }
 
     #[test]
+    fn a_near_match_keeps_the_ending_as_written() {
+        let d = Dictionary::parse("tiktok* → TikTok*").0;
+        // One letter off in the stem, a Cyrillic ending that looks Latin
+        // once folded ("ом" is "om"): the hint keeps the Cyrillic one.
+        let found = d.found("Tiktakом");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].written, "TikTokом");
+        let found = d.found("Tiktakах");
+        assert_eq!(found[0].written, "TikTokах");
+    }
+
+    #[test]
     fn a_mixed_word_is_a_near_match_too() {
         let d = Dictionary::parse("github → GitHub").0;
         // One letter off after folding (`гиtлаub` is `gitlaub`).
@@ -892,6 +937,25 @@ broken line
         assert_eq!(segments[1].text, "пустое.");
         assert_eq!(segments[2].text, "статус");
         assert_eq!((segments[1].start_ms, segments[1].end_ms), (1200, 2000));
+    }
+
+    #[test]
+    fn a_segment_the_phrase_swallowed_is_dropped_and_its_stop_kept() {
+        let mut segments = vec![
+            seg(0, 1000, "Поле интернал"),
+            seg(1200, 2000, "статус."),
+            seg(2100, 3000, "Дальше."),
+        ];
+        dict().apply_segments(&mut segments);
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].text, "Поле internal_status.");
+        assert_eq!(segments[1].text, "Дальше.");
+        assert_eq!((segments[1].start_ms, segments[1].end_ms), (2100, 3000));
+        // Nothing to carry: just gone.
+        let mut bare = vec![seg(0, 1000, "интернал"), seg(1200, 2000, "статус")];
+        dict().apply_segments(&mut bare);
+        assert_eq!(bare.len(), 1);
+        assert_eq!(bare[0].text, "internal_status");
     }
 
     #[test]

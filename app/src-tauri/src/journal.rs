@@ -86,7 +86,10 @@ pub fn append_dictation(
 }
 
 /// One lookup as the journal has it (what the History window shows).
+/// Early lines have `"direction": "en-ru"` where later ones have
+/// `"to": "ru"`; both read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "LookupWire")]
 pub struct LookupEntry {
     /// RFC 3339, local time.
     pub ts: String,
@@ -97,6 +100,44 @@ pub struct LookupEntry {
     pub result: String,
     pub model: String,
     pub ms: u64,
+}
+
+#[derive(Deserialize)]
+struct LookupWire {
+    ts: String,
+    mode: Kind,
+    to: Option<Lang>,
+    /// The first journal format: `source-target`, such as `en-ru`.
+    direction: Option<String>,
+    text: String,
+    result: String,
+    model: String,
+    ms: u64,
+}
+
+impl TryFrom<LookupWire> for LookupEntry {
+    type Error = String;
+
+    fn try_from(w: LookupWire) -> Result<Self, String> {
+        let to = match (w.to, &w.direction) {
+            (Some(to), _) => to,
+            (None, Some(direction)) => direction
+                .rsplit('-')
+                .next()
+                .and_then(|code| serde_json::from_value(serde_json::Value::from(code)).ok())
+                .ok_or_else(|| format!("unknown direction {direction:?}"))?,
+            (None, None) => return Err("a lookup with no target language".into()),
+        };
+        Ok(LookupEntry {
+            ts: w.ts,
+            mode: w.mode,
+            to,
+            text: w.text,
+            result: w.result,
+            model: w.model,
+            ms: w.ms,
+        })
+    }
 }
 
 /// Lookups newest first, from every day file: `skip` newest left out, then
@@ -206,6 +247,25 @@ mod tests {
         assert_eq!(texts(0, 10), ["second", "first", "old"]);
         assert_eq!(texts(1, 1), ["first"]);
         assert!(recent_lookups(&root.path().join("none"), 0, 5).is_empty());
+    }
+
+    #[test]
+    fn lookups_of_the_first_journal_format_still_read() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("lookups");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"ts":"2026-11-27T21:33:29+01:00","kind":"lookup","mode":"word","direction":"en-pl","text":"connect","result":"łączyć","model":"m","ms":5}"#;
+        let new = r#"{"ts":"2026-11-27T21:40:00+01:00","kind":"lookup","mode":"text","to":"ru","text":"hi","result":"привет","model":"m","ms":7}"#;
+        let junk = r#"{"ts":"x","mode":"word","direction":"zz-qq","text":"a","result":"b","model":"m","ms":1}"#;
+        std::fs::write(
+            dir.join("2026-11-27.jsonl"),
+            format!("{old}\n{junk}\n{new}\n"),
+        )
+        .unwrap();
+        let got = recent_lookups(root.path(), 0, 10);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].text.as_str(), got[0].to), ("hi", Lang::Ru));
+        assert_eq!((got[1].text.as_str(), got[1].to), ("connect", Lang::Pl));
     }
 
     #[test]

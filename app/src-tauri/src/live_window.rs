@@ -198,13 +198,13 @@ fn source_file(dir: &Path, source: Option<&str>) -> Result<(&'static str, &'stat
 
 /// How loud each track is now, for the window's level strips; sent 10 times
 /// a second, and only while the window is open. `at` is the meeting time in
-/// milliseconds.
-pub fn emit_level(app: &AppHandle, me: f32, them: f32, at: u64) {
+/// milliseconds; `folder` names the meeting the sound belongs to.
+pub fn emit_level(app: &AppHandle, me: f32, them: f32, at: u64, folder: &str) {
     if app.get_webview_window(LIVE).is_some() {
         let _ = app.emit_to(
             LIVE,
             "live:level",
-            serde_json::json!({ "me": me, "them": them, "at": at }),
+            serde_json::json!({ "me": me, "them": them, "at": at, "folder": folder }),
         );
     }
 }
