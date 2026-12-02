@@ -270,48 +270,53 @@ function ModeEditor({
           ))}
         </select>
       </div>
-      <div className="flex items-center gap-2.5">
-        <label className="flex items-center gap-1.5 whitespace-nowrap text-[13px]">
-          <input
-            type="checkbox"
-            checked={draft.prompt !== null}
-            onChange={(e) => set({ prompt: e.target.checked ? lastPrompt : null })}
-          />
-          Run a prompt
-        </label>
-        <span className="flex-1" />
-        {draft.prompt && (
-          <>
-            <label htmlFor="mode-llm" className="text-[12px]" style={{ color: "var(--muted)" }}>
-              Model
-            </label>
-            <select
-              id="mode-llm"
-              value={draft.prompt.model}
-              onChange={(e) => setPrompt({ model: e.target.value })}
-              className="h-[26px] rounded-md border px-1.5 text-[12px]"
-              style={selectStyle}
-            >
-              {[...new Set([draft.prompt.model, ...MODELS])].map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-            <label htmlFor="mode-effort" className="text-[12px]" style={{ color: "var(--muted)" }}>
-              Effort
-            </label>
-            <select
-              id="mode-effort"
-              value={draft.prompt.effort}
-              onChange={(e) => setPrompt({ effort: e.target.value as Effort })}
-              className="h-[26px] rounded-md border px-1.5 text-[12px]"
-              style={selectStyle}
-            >
-              <option>low</option>
-              <option>medium</option>
-              <option>high</option>
-            </select>
-          </>
-        )}
+      <div className="tools-clip">
+        <div className="tools">
+          <label className="tool whitespace-nowrap text-[13px]">
+            <input
+              type="checkbox"
+              checked={draft.prompt !== null}
+              onChange={(e) => set({ prompt: e.target.checked ? lastPrompt : null })}
+            />
+            Run a prompt
+          </label>
+          {draft.prompt && (
+            <>
+              <div className="tool">
+                <label htmlFor="mode-llm" className="text-[12px]" style={{ color: "var(--muted)" }}>
+                  Model
+                </label>
+                <select
+                  id="mode-llm"
+                  value={draft.prompt.model}
+                  onChange={(e) => setPrompt({ model: e.target.value })}
+                  className="h-[26px] rounded-md border px-1.5 text-[12px]"
+                  style={selectStyle}
+                >
+                  {[...new Set([draft.prompt.model, ...MODELS])].map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="tool">
+                <label htmlFor="mode-effort" className="text-[12px]" style={{ color: "var(--muted)" }}>
+                  Effort
+                </label>
+                <select
+                  id="mode-effort"
+                  value={draft.prompt.effort}
+                  onChange={(e) => setPrompt({ effort: e.target.value as Effort })}
+                  className="h-[26px] rounded-md border px-1.5 text-[12px]"
+                  style={selectStyle}
+                >
+                  <option>low</option>
+                  <option>medium</option>
+                  <option>high</option>
+                </select>
+              </div>
+            </>
+          )}
+        </div>
       </div>
       {draft.prompt ? (
         <textarea

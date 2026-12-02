@@ -214,8 +214,7 @@ function MeetingName({
         aria-label="Meeting name"
         placeholder="Name this meeting"
         value={draft}
-        className="w-full rounded border px-2 py-1 text-[13px] font-semibold"
-        style={{ background: "var(--field)", borderColor: "var(--border)" }}
+        className="inline-field w-full rounded px-2 py-1 text-[13px] font-semibold"
         onChange={(e) => {
           setDraft(e.target.value);
           setError("");
@@ -242,32 +241,39 @@ function MeetingName({
 function MeetingTopic({
   folder,
   topic,
+  onEmpty,
 }: {
   folder: string;
   topic: string | null;
+  /** The field was left with nothing in it: the window folds it away again. */
+  onEmpty: () => void;
 }) {
   const [draft, setDraft] = useState(topic ?? "");
   const [error, setError] = useState("");
   const save = () => {
     if (draft.trim() === (topic ?? "")) {
       setDraft(topic ?? "");
+      if (!draft.trim()) onEmpty();
       return;
     }
     live
       .setTopic(folder, draft)
-      .then(() => setDraft(draft.trim()))
+      .then(() => {
+        setDraft(draft.trim());
+        if (!draft.trim()) onEmpty();
+      })
       .catch((e) => setError(String(e)));
   };
   return (
     <>
       <input
-        aria-label="Meeting topic"
+        aria-label="Meeting context"
         placeholder="What is it about? Helps translation with names and terms"
         title="Sent with each line to the translation; lines already translated stay as they are"
         maxLength={300}
         value={draft}
-        className="w-full rounded border px-2 py-1 text-[12px]"
-        style={{ background: "var(--field)", borderColor: "var(--border)" }}
+        autoFocus={!topic}
+        className="inline-field w-full rounded px-2 py-1 text-[12px]"
         onChange={(e) => {
           setDraft(e.target.value);
           setError("");
@@ -307,6 +313,7 @@ export function Live() {
   const [atEnd, setAtEnd] = useState(true);
   const [language, setLanguage] = useState<MeetingLanguage | null>(null);
   const [cut, setCut] = useState<number | null>(null);
+  const [contextOpen, setContextOpen] = useState(false);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [stopping, setStopping] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -659,23 +666,26 @@ export function Live() {
         }}
       >
       <div
-        className="flex flex-col gap-1 border-b px-4 py-2"
+        className="flex flex-col gap-0.5 border-b px-4 py-2"
         style={{ borderColor: "var(--line)" }}
       >
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             {status?.folder ? (
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-0.5">
                 <MeetingName
                   key={JSON.stringify([status.folder, status.name])}
                   folder={status.folder}
                   name={status.name}
                 />
-                <MeetingTopic
-                  key={JSON.stringify([status.folder, status.topic])}
-                  folder={status.folder}
-                  topic={status.topic}
-                />
+                {(status.topic || contextOpen) && (
+                  <MeetingTopic
+                    key={JSON.stringify([status.folder, status.topic, contextOpen])}
+                    folder={status.folder}
+                    topic={status.topic}
+                    onEmpty={() => setContextOpen(false)}
+                  />
+                )}
               </div>
             ) : (
               <div className="text-[13px] font-semibold">No meeting</div>
@@ -696,20 +706,38 @@ export function Live() {
         </div>
         {status?.folder && (
           <div
-            className="truncate text-[11px]"
+            className="tools-clip pl-[9px] text-[11px]"
             style={{ color: "var(--muted)" }}
           >
-            {details}
+            <div className="tools">
+              <span className="tool min-w-0">
+                <span className="truncate">{details}</span>
+              </span>
+              {!status.topic && !contextOpen && (
+                <span className="tool">
+                  <button
+                    type="button"
+                    className="btn-quiet h-5 rounded px-1.5 text-[11px]"
+                    title="Say what the meeting is about: names and terms help the translation"
+                    onClick={() => setContextOpen(true)}
+                  >
+                    + Context
+                  </button>
+                </span>
+              )}
+            </div>
           </div>
         )}
       </div>
       <div
-        className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5"
+        className="border-b px-4 py-1.5"
         style={{ borderColor: "var(--line)" }}
       >
+      <div className="tools-clip">
+      <div className="tools">
         {!liveNow && status?.sources.length === 2 && (
           <label
-            className="mr-2 flex items-center gap-1.5 text-[12px]"
+            className="tool text-[12px]"
             title="Which text to show. Live: recognized piece by piece during the call. Transcribed: recognized from the whole recording by Transcribe, usually better."
           >
             Text
@@ -732,7 +760,7 @@ export function Live() {
         )}
         {liveNow && status.mode === "live" && cut != null && (
           <label
-            className="flex items-center gap-1.5 text-[12px]"
+            className="tool text-[12px]"
             title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
           >
             Chunk every
@@ -761,10 +789,10 @@ export function Live() {
           (!liveNow || status.mode === "live") &&
           !busy && (
             <label
-              className="flex items-center gap-1.5 text-[12px]"
+              className="tool text-[12px]"
               title="Speech recognition model for both tracks"
             >
-              {liveNow ? "Language" : "Model"}
+              Meeting language
               <select
                 value={chosen}
                 onChange={(e) => {
@@ -796,7 +824,7 @@ export function Live() {
         {!liveNow &&
           status?.folder &&
           (busy ? (
-            <>
+            <div className="tool">
               <span className="text-[12px]" role="status">
                 {job.state === "waiting"
                   ? job.kind === "voices" ? "Waiting to find voices" : "Waiting for the other transcription"
@@ -815,52 +843,55 @@ export function Live() {
               >
                 Cancel
               </button>
-            </>
+            </div>
           ) : (
-            <button
-              className={button}
-              disabled={
-                !LANGUAGES.some((l) => l.value === chosen && ready(l.model))
-              }
-              onClick={() => {
-                setError("");
-                if (chosen)
-                  transcribe
-                    .start(status.folder, chosen)
-                    .catch((e) => setError(String(e)));
-              }}
-            >
-              Transcribe
-            </button>
+            <div className="tool">
+              <button
+                className={button}
+                disabled={
+                  !LANGUAGES.some((l) => l.value === chosen && ready(l.model))
+                }
+                onClick={() => {
+                  setError("");
+                  if (chosen)
+                    transcribe
+                      .start(status.folder, chosen)
+                      .catch((e) => setError(String(e)));
+                }}
+              >
+                Transcribe
+              </button>
+            </div>
           ))}
         {!liveNow && !busy && status?.voices === "none" && (
-          <button
-            className={button}
-            onClick={() => {
-              setError("");
-              transcribe.findVoices(status.folder).catch((e) => setError(String(e)));
-            }}
-          >
-            Find voices
-          </button>
-        )}
-        <div className="flex-1" />
-        {status?.folder && (
-          <>
-            <label
-              className="flex h-6 items-center gap-1.5 text-[12px]"
-              title="Show a translation next to every line"
+          <div className="tool">
+            <button
+              className={button}
+              onClick={() => {
+                setError("");
+                transcribe.findVoices(status.folder).catch((e) => setError(String(e)));
+              }}
             >
-              <input
-                type="checkbox"
-                checked={translateOn}
-                onChange={(e) => chooseTranslate({ on: e.target.checked })}
-                className="m-0 h-3.5 w-3.5"
-              />
-              Translate
-            </label>
-          </>
+              Find voices
+            </button>
+          </div>
         )}
+        {status?.folder && (
+          <label
+            className="tool text-[12px]"
+            title="Show a translation next to every line"
+          >
+            <input
+              type="checkbox"
+              checked={translateOn}
+              onChange={(e) => chooseTranslate({ on: e.target.checked })}
+              className="m-0 h-3.5 w-3.5"
+            />
+            Translate
+          </label>
+        )}
+      </div>
+      </div>
       </div>
       {!busy && status?.voices === "parts" && (
         <div className="border-b px-4 py-1.5 text-[12px]" style={{ color: "var(--muted)", borderColor: "var(--line)" }}>
@@ -887,11 +918,21 @@ export function Live() {
         >
           <div className="px-4 py-1">Original</div>
           <div
-            className="flex items-center gap-2 border-l px-4 py-1"
+            className="border-l px-4 py-1"
             style={{ borderColor: "var(--line)" }}
           >
+            <div className="tools-clip">
+            <div className="tools">
+            <div className="tool">
+            <label
+              htmlFor="translate-to"
+              className="text-[12px]"
+              style={{ color: "var(--fg)" }}
+            >
+              Translate to
+            </label>
             <select
-              aria-label="Translate into"
+              id="translate-to"
               value={choice.to}
               onChange={(e) => chooseTranslate({ to: e.target.value as Lang })}
               className="h-6 rounded-md border px-1.5 text-[12px]"
@@ -907,7 +948,8 @@ export function Live() {
                 </option>
               ))}
             </select>
-            <div className="flex-1" />
+            </div>
+            <div className="tool">
             <label
               className="flex items-center gap-1.5 text-[12px]"
               style={{ color: "var(--fg)" }}
@@ -942,6 +984,9 @@ export function Live() {
               <option value="essential">Essential</option>
               <option value="full">Full</option>
             </select>
+            </div>
+            </div>
+            </div>
           </div>
         </div>
       )}

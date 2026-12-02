@@ -288,8 +288,9 @@ export function Popup() {
                   />
                 )}
               </div>
+              <span className="pipe" aria-hidden="true" />
               <label
-                className="flex h-6 items-center gap-1.5 px-1 text-[12px]"
+                className="flex h-6 items-center gap-1.5 text-[12px]"
                 title="Explain (⌘E)"
               >
                 <input
@@ -302,8 +303,9 @@ export function Popup() {
                 />
                 Explain
               </label>
+              <span className="pipe" aria-hidden="true" />
               <label
-                className="flex h-6 items-center gap-1.5 px-1 text-[12px]"
+                className="flex h-6 items-center gap-1.5 text-[12px]"
                 title="Keep open when it loses focus, on every Space (⌘P)"
               >
                 <input

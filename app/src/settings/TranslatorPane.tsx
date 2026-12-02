@@ -207,35 +207,41 @@ export function TranslatorPane({
               )}
             </div>
           )}
-          <div className="flex items-center gap-2.5">
-            <label htmlFor="model" className="text-[12px]" style={{ color: "var(--muted)" }}>
-              Model
-            </label>
-            <select
-              id="model"
-              value={spec.model}
-              onChange={(e) => save({ ...spec, model: e.target.value })}
-              className="h-[26px] rounded-md border px-1.5 text-[12px]"
-              style={{ background: "var(--field)", borderColor: "var(--border)" }}
-            >
-              {[...new Set([spec.model, ...MODELS])].map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-            <label htmlFor="effort" className="text-[12px]" style={{ color: "var(--muted)" }}>
-              Effort
-            </label>
-            <select
-              id="effort"
-              value={spec.effort}
-              onChange={(e) => save({ ...spec, effort: e.target.value as Effort })}
-              className="h-[26px] rounded-md border px-1.5 text-[12px]"
-              style={{ background: "var(--field)", borderColor: "var(--border)" }}
-            >
-              <option>low</option>
-              <option>medium</option>
-              <option>high</option>
-            </select>
+          <div className="tools-clip">
+            <div className="tools">
+              <div className="tool">
+                <label htmlFor="model" className="text-[12px]" style={{ color: "var(--muted)" }}>
+                  Model
+                </label>
+                <select
+                  id="model"
+                  value={spec.model}
+                  onChange={(e) => save({ ...spec, model: e.target.value })}
+                  className="h-[26px] rounded-md border px-1.5 text-[12px]"
+                  style={{ background: "var(--field)", borderColor: "var(--border)" }}
+                >
+                  {[...new Set([spec.model, ...MODELS])].map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="tool">
+                <label htmlFor="effort" className="text-[12px]" style={{ color: "var(--muted)" }}>
+                  Effort
+                </label>
+                <select
+                  id="effort"
+                  value={spec.effort}
+                  onChange={(e) => save({ ...spec, effort: e.target.value as Effort })}
+                  className="h-[26px] rounded-md border px-1.5 text-[12px]"
+                  style={{ background: "var(--field)", borderColor: "var(--border)" }}
+                >
+                  <option>low</option>
+                  <option>medium</option>
+                  <option>high</option>
+                </select>
+              </div>
+            </div>
           </div>
           <label htmlFor="prompt" className="text-[12px]" style={{ color: "var(--muted)" }}>
             System prompt

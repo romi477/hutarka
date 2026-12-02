@@ -104,6 +104,63 @@
   border-color: var(--accent);
 }
 
+/* A title or note that looks like plain text until hovered or edited. */
+.inline-field {
+  background: transparent;
+  border: 1px solid transparent;
+  outline: none;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+.inline-field:hover {
+  border-color: var(--border);
+}
+.inline-field:focus {
+  background: var(--field);
+  border-color: var(--accent);
+}
+
+/* A row of properties and buttons, each set off from the one before by a thin
+   vertical rule with space on both sides. The rule is the left edge of every
+   .tool; the row is shifted left by one gap and clipped, so the rule of the
+   first item on a line (the row's, or a wrapped one's) is never seen. */
+.tools-clip {
+  overflow-x: clip;
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+  margin-left: -12px;
+}
+.tool {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding-left: 12px;
+  margin-right: 12px;
+}
+.tool::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--border);
+}
+
+/* The same rule between two controls of a row that never wraps. */
+.pipe {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+}
+
 input[type="checkbox"] {
   accent-color: var(--accent);
 }
