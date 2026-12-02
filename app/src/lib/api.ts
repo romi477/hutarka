@@ -124,6 +124,8 @@ export interface SettingsView {
   meeting_translate_to: Lang;
   /** Which of the other side's lines Auto translates. */
   meeting_translate_selection: Selection;
+  /** A dictated text is pasted without the full stop that ends it. */
+  drop_final_period: boolean;
 }
 
 /** Essential: their lines of four words or more; Full: all their lines. */
@@ -271,6 +273,7 @@ export const settings = {
     invoke("set_prompt", { id, spec }),
   resetPrompt: (id: PromptId) => invoke<PromptSpec>("reset_prompt", { id }),
   setApiKey: (key: string) => invoke("set_api_key", { key }),
+  setDropFinalPeriod: (on: boolean) => invoke("set_drop_final_period", { on }),
   addTarget: (lang: Lang) => invoke("add_target", { lang }),
   removeTarget: (lang: Lang) => invoke("remove_target", { lang }),
   setDefaultTarget: (lang: Lang) => invoke("set_default_target", { lang }),

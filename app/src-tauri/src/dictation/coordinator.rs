@@ -208,9 +208,20 @@ pub(crate) fn should_paste(start: Option<&Target>, now: Option<&Target>) -> bool
 
 /// The text to paste, the text for History, and the error, from the raw
 /// recognition and the prompt's outcome (`Ok(raw)` when there is no prompt).
-fn finish(raw: &str, llm: Result<String, String>) -> (Option<String>, String, Option<String>) {
+fn finish(
+    raw: &str,
+    llm: Result<String, String>,
+    drop_final_period: bool,
+) -> (Option<String>, String, Option<String>) {
     match llm {
-        Ok(text) => (Some(text.clone()), text, None),
+        Ok(text) => {
+            let text = if drop_final_period {
+                hutarka_speech::without_final_period(&text)
+            } else {
+                text
+            };
+            (Some(text.clone()), text, None)
+        }
         Err(e) => (None, raw.to_string(), Some(e)),
     }
 }
@@ -694,7 +705,8 @@ fn process(
         log::info!("dictation {id}: late prompt result dropped");
         return;
     }
-    let (paste, text, error) = finish(&raw, llm);
+    let drop_final_period = app.state::<AppState>().settings().drop_final_period;
+    let (paste, text, error) = finish(&raw, llm, drop_final_period);
     let mut pasted = false;
     let mut deliver_error = None;
     if let Some(final_text) = &paste {
@@ -965,15 +977,19 @@ mod tests {
 
     #[test]
     fn prompt_failure_keeps_raw_for_history() {
-        let (paste, text, error) = finish("привет мир", Err("timeout".into()));
+        let (paste, text, error) = finish("привет мир", Err("timeout".into()), true);
         assert_eq!(paste, None);
         assert_eq!(text, "привет мир");
         assert_eq!(error.as_deref(), Some("timeout"));
 
-        let (paste, text, error) = finish("привет мир", Ok("Привет, мир.".into()));
+        let (paste, text, error) = finish("привет мир", Ok("Привет, мир.".into()), false);
         assert_eq!(paste.as_deref(), Some("Привет, мир."));
         assert_eq!(text, "Привет, мир.");
         assert_eq!(error, None);
+
+        let (paste, text, _) = finish("привет мир", Ok("Привет, мир.".into()), true);
+        assert_eq!(paste.as_deref(), Some("Привет, мир"));
+        assert_eq!(text, "Привет, мир");
     }
 
     #[test]

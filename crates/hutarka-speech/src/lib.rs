@@ -9,6 +9,7 @@ mod engine;
 #[allow(dead_code)] // Handy's streaming API and device listing, kept unused
 pub mod engine_supervisor;
 mod tidy;
+pub use tidy::without_final_period;
 mod voices;
 
 pub use aec::{AEC_FRAME, EchoCanceller, cancel_echo};

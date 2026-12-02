@@ -4,12 +4,21 @@
 /// `text` without hesitations, a leading dash and doubled dots; `None` when
 /// nothing with a letter or digit is left.
 pub fn tidy(text: &str) -> Option<String> {
-    let text = text.trim().trim_start_matches(['—', '–', ' ']);
+    let text = text.trim();
+    // "-а" is what is left of "а-а" cut at its hyphen.
+    let tail_of_hesitation = text.starts_with('-');
+    let text = text.trim_start_matches(['—', '–', '-', ' ']);
+    let text = if tail_of_hesitation {
+        without_lone_a(text)
+    } else {
+        text.to_string()
+    };
+    let text = text.as_str();
     let text = no_space_before_marks(&single_dots(&no_dialogue_dashes(text)));
     let mut kept: Vec<String> = Vec::new();
     let mut capital = false;
     for word in text.split_whitespace() {
-        let core = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+        let core = word.trim_matches(|c: char| !c.is_alphanumeric());
         if !is_hesitation(core) || is_unit_or_initial(word, kept.last()) {
             let mut word = word.to_string();
             if std::mem::take(&mut capital) {
@@ -35,7 +44,59 @@ pub fn tidy(text: &str) -> Option<String> {
         }
     }
     let out = kept.join(" ");
-    out.chars().any(char::is_alphanumeric).then_some(out)
+    (out.chars().any(char::is_alphanumeric) && !is_stray_letter(&out)).then_some(out)
+}
+
+/// `text` without the full stop that ends it, the way a chat message is
+/// written: "Да." is "Да", "Я пришёл. Всё готово." is "Я пришёл. Всё готово".
+/// A question mark, an exclamation mark, an ellipsis and the dot of an
+/// abbreviation ("и т.д.", "и др.") stay.
+pub fn without_final_period(text: &str) -> String {
+    let trimmed = text.trim_end();
+    let Some(body) = trimmed.strip_suffix('.') else {
+        return text.to_string();
+    };
+    if body.ends_with('.') || body.is_empty() {
+        return text.to_string();
+    }
+    let last = body.rsplit(char::is_whitespace).next().unwrap_or(body);
+    let segments: Vec<&str> = last.split('.').collect();
+    let initials = segments.len() >= 2 && segments.iter().all(|s| s.chars().count() <= 1);
+    let abbreviation = matches!(
+        last.to_lowercase().as_str(),
+        "др" | "пр" | "руб" | "тыс" | "etc" | "т.д" | "т.п" | "т.е"
+    );
+    if initials || abbreviation {
+        return text.to_string();
+    }
+    format!("{body}{}", &text[trimmed.len()..])
+}
+
+/// The "а" a line starts with, with its comma or dot; the next word gets
+/// the capital.
+fn without_lone_a(text: &str) -> String {
+    let (first, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    if first
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+        == "а"
+    {
+        capitalized(rest.trim_start())
+    } else {
+        text.to_string()
+    }
+}
+
+/// A line that is one letter ("Х.", "У") is noise heard in a pause or in the
+/// other side's sound, not a phrase. "я", "а", "и", "о" can stand alone.
+fn is_stray_letter(text: &str) -> bool {
+    let mut letters = text.chars().filter(|c| c.is_alphanumeric());
+    match (letters.next(), letters.next()) {
+        (Some(c), None) => {
+            c.is_alphabetic() && !matches!(c.to_lowercase().next(), Some('я' | 'а' | 'и' | 'о'))
+        }
+        _ => false,
+    }
 }
 
 /// "э-э", "ээ", "хмм", "м", "эм", "а-а"; a lone "а" is a word ("А чего?").
@@ -143,6 +204,59 @@ mod tests {
         assert_eq!(t("—."), None);
         assert_eq!(t("  "), None);
         assert_eq!(t("5."), Some("5.".into()));
+    }
+
+    #[test]
+    fn the_final_period_goes() {
+        assert_eq!(without_final_period("Да."), "Да");
+        assert_eq!(
+            without_final_period("Я пришёл. Всё готово."),
+            "Я пришёл. Всё готово"
+        );
+        assert_eq!(without_final_period("Готово.\n"), "Готово\n");
+        assert_eq!(
+            without_final_period("Смотри AGENTS.md."),
+            "Смотри AGENTS.md"
+        );
+        for s in [
+            "Да?",
+            "Да!",
+            "Ну…",
+            "Ну...",
+            "Да",
+            "И так далее и т.д.",
+            "Это и др.",
+            ".",
+        ] {
+            assert_eq!(without_final_period(s), s, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_one_letter_is_noise() {
+        for s in ["Х.", "У", "г.", "Д.", "Ч", "к."] {
+            assert_eq!(t(s), None, "{s}");
+        }
+        // Words that can stand alone, and one digit, stay.
+        for s in ["А.", "Я.", "И.", "О!", "5."] {
+            assert_eq!(t(s), Some(s.into()), "{s}");
+        }
+        // Only a line of one letter goes, not one letter inside a phrase.
+        assert_eq!(t("Ну, у меня всё."), Some("Ну, у меня всё.".into()));
+    }
+
+    #[test]
+    fn a_hyphen_before_a_hesitation_goes() {
+        assert_eq!(
+            t("-а И просто созвонимся."),
+            Some("И просто созвонимся.".into())
+        );
+        assert_eq!(
+            t("-а-а И просто созвонимся."),
+            Some("И просто созвонимся.".into())
+        );
+        assert_eq!(t("Да, -э-э, хорошо."), Some("Да, хорошо.".into()));
+        assert_eq!(t("-"), None);
     }
 
     #[test]

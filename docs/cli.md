@@ -154,7 +154,7 @@ hutarka transcribe ~/Hutarka/meetings/2026-11-21_1430_sync \
   --dictionary ~/Hutarka/dictionary.txt > transcript.md
 ```
 
-With GigaAM the audio is recognized in pieces of 4 to 10 seconds cut at the quietest moment (as in the app's Transcribe), since it loses words on long stretches. With every model the text loses hesitations (э-э, хмм, а-а…), a dash opening a new speaker's words, doubled dots and lines without a letter or digit.
+With GigaAM the audio is recognized in pieces of 4 to 10 seconds cut at the quietest moment (as in the app's Transcribe), since it loses words on long stretches. With every model the text loses hesitations (э-э, хмм, а-а…), a dash or hyphen opening a new speaker's words, doubled dots, lines without a letter or digit and lines of one letter that is not a word («Х.», «У»).
 
 For a meeting folder with both tracks, the speakers' sound (`them.*`) is subtracted from the microphone (`me.*`) before recognition, as in the app: without headphones the mic hears the call, and its words would show twice. The files are not changed.
 

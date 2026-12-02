@@ -84,6 +84,14 @@ pub struct Settings {
     /// Which of the other side's lines Auto translates.
     #[serde(default)]
     pub meeting_translate_selection: Selection,
+    /// A dictated text is pasted without the full stop that ends it
+    /// (Settings › Speech).
+    #[serde(default = "default_true")]
+    pub drop_final_period: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_translate_to() -> Lang {
@@ -198,6 +206,7 @@ fn shipped() -> &'static Shipped {
                 meeting_translate_auto: false,
                 meeting_translate_to: Lang::Ru,
                 meeting_translate_selection: Selection::Essential,
+                drop_final_period: true,
             },
             template,
             previous_templates: f.previous_translate_templates,
@@ -440,6 +449,7 @@ pub struct SettingsView {
     pub meeting_translate_auto: bool,
     pub meeting_translate_to: Lang,
     pub meeting_translate_selection: Selection,
+    pub drop_final_period: bool,
 }
 
 /// Last six characters of a key of at least 20 (real keys are ~100).
@@ -470,6 +480,7 @@ impl From<&Settings> for SettingsView {
             live_cut_s: s.live_cut_s,
             meeting_translate: s.meeting_translate,
             meeting_translate_auto: s.meeting_translate_auto,
+            drop_final_period: s.drop_final_period,
             meeting_translate_to: s.meeting_translate_to,
             meeting_translate_selection: s.meeting_translate_selection,
         }
@@ -616,6 +627,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         obj.get("meeting_translate_auto"),
         "meeting_translate_auto",
         &mut s.meeting_translate_auto,
+        &mut bad,
+    );
+    take(
+        obj.get("drop_final_period"),
+        "drop_final_period",
+        &mut s.drop_final_period,
         &mut bad,
     );
     take(
@@ -774,6 +791,12 @@ mod tests {
 
     #[test]
     fn live_cut_is_kept_within_four_to_fifteen_seconds() {
+        assert!(from_stored(json!({})).0.drop_final_period);
+        assert!(
+            !from_stored(json!({"drop_final_period": false}))
+                .0
+                .drop_final_period
+        );
         assert_eq!(from_stored(json!({})).0.live_cut_s, 6);
         assert_eq!(from_stored(json!({"live_cut_s": 6})).0.live_cut_s, 6);
         assert_eq!(from_stored(json!({"live_cut_s": 99})).0.live_cut_s, 15);

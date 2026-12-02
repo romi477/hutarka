@@ -4,6 +4,7 @@ import {
   MODELS,
   TRIGGER_KEYS,
   dictionary,
+  settings,
   speech,
   type DictionaryStatus,
   type Effort,
@@ -469,6 +470,24 @@ export function SpeechPane({
       </section>
 
       <DictionarySection />
+
+      <section className="flex flex-col gap-1">
+        <SectionTitle>Dictated text</SectionTitle>
+        <label className="flex items-center gap-1.5 text-[13px]">
+          <input
+            type="checkbox"
+            checked={view.drop_final_period}
+            onChange={(e) => {
+              setError("");
+              settings.setDropFinalPeriod(e.target.checked).then(onChange).catch((err) => setError(String(err)));
+            }}
+          />
+          Drop the final period
+        </label>
+        <span className="text-[12px]" style={{ color: "var(--muted)" }}>
+          “Да.” is pasted as “Да”. Question marks, exclamation marks and “…” stay.
+        </span>
+      </section>
 
       <section className="flex min-h-[340px] flex-1 flex-col gap-2">
         <SectionTitle>Modes</SectionTitle>

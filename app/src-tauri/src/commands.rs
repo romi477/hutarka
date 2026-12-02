@@ -317,6 +317,15 @@ pub fn set_live_cut(app: AppHandle, seconds: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Settings › Speech: dictated text is pasted without its final full stop.
+#[tauri::command]
+pub fn set_drop_final_period(app: AppHandle, on: bool) -> Result<(), String> {
+    save_settings(&app, |s| {
+        s.drop_final_period = on;
+        Ok(())
+    })
+}
+
 #[tauri::command]
 pub fn set_microphone(app: AppHandle, uid: Option<String>) -> Result<(), String> {
     crate::microphone::choose(&app, uid)

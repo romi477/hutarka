@@ -109,6 +109,7 @@ pub fn run() {
             commands::open_meetings_folder,
             commands::microphones,
             commands::set_microphone,
+            commands::set_drop_final_period,
             commands::set_meeting_language,
             commands::set_live_cut,
             live_window::live_snapshot,
