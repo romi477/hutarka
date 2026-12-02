@@ -43,6 +43,13 @@ pub struct LiveStatus {
     pub folder: String,
     /// Why the live transcript is not written, or what went wrong in it.
     pub error: Option<String>,
+    /// While recording: the microphone is muted.
+    pub muted: bool,
+    /// While recording: the meeting stops by itself after five minutes of
+    /// silence.
+    pub autostop: bool,
+    /// Auto-stop is in its last minute: milliseconds left.
+    pub stops_in_ms: Option<u64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -143,6 +150,9 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
             status.live_error,
             status.live_warning,
         ),
+        muted: recording && status.muted,
+        autostop: recording && status.autostop,
+        stops_in_ms: status.stops_in_ms.filter(|_| recording),
     };
     (dir, view)
 }
@@ -186,6 +196,19 @@ fn source_file(dir: &Path, source: Option<&str>) -> Result<(&'static str, &'stat
     }
 }
 
+/// How loud each track is now, for the window's level strips; sent 10 times
+/// a second, and only while the window is open. `at` is the meeting time in
+/// milliseconds.
+pub fn emit_level(app: &AppHandle, me: f32, them: f32, at: u64) {
+    if app.get_webview_window(LIVE).is_some() {
+        let _ = app.emit_to(
+            LIVE,
+            "live:level",
+            serde_json::json!({ "me": me, "them": them, "at": at }),
+        );
+    }
+}
+
 /// Tells an open Live window the meeting's state (on every status change).
 pub fn emit_status(app: &AppHandle) {
     if app.get_webview_window(LIVE).is_none() {
@@ -203,6 +226,18 @@ pub fn emit_status(app: &AppHandle) {
 pub fn open(app: &AppHandle) {
     app.state::<Viewing>().set(None);
     show(app);
+}
+
+/// Narrowest the meeting window goes: a third of the screen's width, never
+/// below `NARROW`.
+fn min_width(app: &AppHandle) -> f64 {
+    let third = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.size().width as f64 / m.scale_factor() / 3.0)
+        .unwrap_or(NARROW);
+    third.round().max(NARROW)
 }
 
 /// Shows the Live window on `dir`, a meeting opened from History.
@@ -231,11 +266,11 @@ fn show(app: &AppHandle) {
             if app.state::<AppState>().settings().meeting_translate {
                 WIDE
             } else {
-                NARROW
+                min_width(app)
             },
             520.0,
         )
-        .min_inner_size(300.0, 240.0)
+        .min_inner_size(min_width(app), 240.0)
         .build();
     match built {
         Ok(window) => {
@@ -315,6 +350,19 @@ pub fn live_pause(app: AppHandle, paused: bool) {
     } else {
         meetings.resume();
     }
+}
+
+/// Mute or unmute the microphone from the window, as in the menu.
+#[tauri::command]
+pub fn live_set_muted(app: AppHandle, muted: bool) {
+    app.state::<Meetings>().set_muted(muted);
+}
+
+/// The window's Auto-stop checkbox: this meeting's own choice, over
+/// Settings.
+#[tauri::command]
+pub fn live_set_autostop(app: AppHandle, on: bool) {
+    app.state::<Meetings>().set_autostop(on);
 }
 
 /// Stop from the window: the files are finished in the background, and the
@@ -549,7 +597,7 @@ pub fn live_set_translate(
             .inner_size()
             .map_err(|e| e.to_string())?
             .to_logical::<f64>(scale);
-        let width = if on { WIDE } else { NARROW };
+        let width = if on { WIDE } else { min_width(&app) };
         window
             .set_size(tauri::LogicalSize::new(width, size.height))
             .map_err(|e| e.to_string())?;

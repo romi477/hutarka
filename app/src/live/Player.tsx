@@ -1,0 +1,559 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { live } from "@/lib/api";
+import { Icon } from "@/lib/icons";
+
+/** `1:05`, or `1:02:05` past an hour. */
+function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  const sec = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+const RULER = 14;
+const ROW = 20;
+const HEIGHT = RULER + ROW * 2;
+/** A bar is this wide, then this much space, in pixels. */
+const BAR = 2;
+const GAP = 1;
+/** One level is a tenth of a second. */
+const STEP_MS = 100;
+const MIN_SPAN_MS = 5_000;
+const LIVE_SPAN_MS = 60_000;
+/** Seconds between ruler labels: the first with room for a label. */
+const TICKS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+
+export type PlayerHandle = {
+  /** Moves the cursor to `ms` and plays from there. */
+  playFrom: (ms: number) => void;
+};
+
+type Track = "me" | "them";
+
+/**
+ * What a meeting sounds like: a strip for each track (you, then the other
+ * side), a bar for every tenth of a second, a time ruler above, and a player.
+ * Click or drag to put the cursor somewhere, the wheel or two fingers to
+ * scroll, pinch (or the + and − buttons) to zoom; Space plays and pauses.
+ *
+ * While recording the newest sound comes in live (the recorder's levels) and
+ * the strip follows it; what was recorded before the window opened is read
+ * from the saved files. Playing reads the saved files too, so it reaches as
+ * far as they have been written (a few seconds behind the live edge).
+ */
+export const Player = forwardRef<
+  PlayerHandle,
+  {
+    folder: string;
+    recording: boolean;
+    muted: boolean;
+    /** Length of a finished meeting, when known. */
+    durationMs: number | null;
+    /** Folded: levels are still kept, nothing is drawn and no controls show. */
+    hidden: boolean;
+    onClose?: () => void;
+    /** Called as the cursor moves (about ten times a second while playing). */
+    onCursor: (ms: number, playing: boolean) => void;
+  }
+>(function Player(
+  { folder, recording, muted, durationMs, hidden, onClose, onCursor },
+  ref,
+) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const levels = useRef<Record<Track, number[]>>({ me: [], them: [] });
+  /** Meeting time of the newest live level. */
+  const edge = useRef(0);
+  const view = useRef({ start: 0, span: LIVE_SPAN_MS, follow: true });
+  const cursor = useRef(0);
+  const audio = useRef<Record<Track, HTMLAudioElement> | null>(null);
+  const dir = useRef("");
+  const loaded = useRef(false);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [following, setFollowing] = useState(true);
+  const [available, setAvailable] = useState(false);
+  const props = useRef({ muted, hidden, recording, durationMs, onCursor });
+  props.current = { muted, hidden, recording, durationMs, onCursor };
+  const playingRef = useRef(false);
+
+  /** Length of what is known, in milliseconds. */
+  const total = useCallback(() => {
+    const l = levels.current;
+    const known = Math.max(l.me.length, l.them.length) * STEP_MS;
+    return Math.max(known, props.current.durationMs ?? 0, edge.current);
+  }, []);
+
+  const clampView = useCallback(() => {
+    const v = view.current;
+    const all = Math.max(total(), MIN_SPAN_MS);
+    v.span = Math.min(Math.max(v.span, MIN_SPAN_MS), all);
+    v.start = Math.min(Math.max(v.start, 0), Math.max(0, all - v.span));
+  }, [total]);
+
+  const draw = useCallback(() => {
+    const c = canvas.current;
+    const ctx = c?.getContext("2d");
+    if (!c || !ctx || props.current.hidden) return;
+    const ratio = window.devicePixelRatio || 1;
+    const w = c.clientWidth;
+    if (w === 0) return;
+    if (c.width !== Math.round(w * ratio) || c.height !== Math.round(HEIGHT * ratio)) {
+      c.width = Math.round(w * ratio);
+      c.height = Math.round(HEIGHT * ratio);
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, w, HEIGHT);
+    clampView();
+    const v = view.current;
+    const css = getComputedStyle(document.documentElement);
+    const color = (name: string) => css.getPropertyValue(name).trim();
+    const x_of = (ms: number) => ((ms - v.start) / v.span) * w;
+
+    // Ruler.
+    const tick = TICKS_S.find((s) => (s * 1000 * w) / v.span >= 64) ?? 3600;
+    ctx.font = "10px -apple-system, system-ui, sans-serif";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = color("--muted");
+    ctx.strokeStyle = color("--border");
+    ctx.lineWidth = 1;
+    for (let s = Math.ceil(v.start / 1000 / tick) * tick; s * 1000 <= v.start + v.span; s += tick) {
+      const x = Math.round(x_of(s * 1000)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x, RULER - 4);
+      ctx.lineTo(x, HEIGHT);
+      ctx.stroke();
+      ctx.fillText(clock(s * 1000), x + 3, 1);
+    }
+
+    // Strips.
+    const cols = Math.max(1, Math.floor(w / (BAR + GAP)));
+    const tracks: { key: Track; color: string; dim: boolean }[] = [
+      { key: "me", color: color("--accent"), dim: props.current.muted && props.current.recording },
+      { key: "them", color: color("--fg-2"), dim: false },
+    ];
+    tracks.forEach(({ key, color: fill, dim }, row) => {
+      const mid = RULER + row * ROW + ROW / 2;
+      const data = levels.current[key];
+      ctx.fillStyle = color("--border");
+      ctx.fillRect(0, mid - 0.5, w, 1);
+      ctx.fillStyle = fill;
+      ctx.globalAlpha = dim ? 0.3 : 1;
+      for (let k = 0; k < cols; k++) {
+        const t0 = v.start + (k / cols) * v.span;
+        const t1 = v.start + ((k + 1) / cols) * v.span;
+        const from = Math.floor(t0 / STEP_MS);
+        const to = Math.max(from + 1, Math.ceil(t1 / STEP_MS));
+        let peak = 0;
+        for (let i = from; i < to && i < data.length; i++) {
+          const level = data[i];
+          if (level > peak) peak = level;
+        }
+        if (from >= data.length) continue;
+        // Speech sits around the middle of the 0 to 1 scale: stretch it.
+        const bar = Math.max(1, Math.min(1, (peak / 255) * 1.5) * (ROW - 2));
+        ctx.fillRect(k * (BAR + GAP), mid - bar / 2, BAR, bar);
+      }
+      ctx.globalAlpha = 1;
+    });
+
+    // Cursor.
+    const x = x_of(cursor.current);
+    if (x >= 0 && x <= w) {
+      ctx.fillStyle = color("--warn");
+      ctx.fillRect(Math.round(x) - 1, 0, 2, HEIGHT);
+    }
+  }, [clampView]);
+
+  const setCursor = useCallback(
+    (ms: number) => {
+      cursor.current = Math.max(0, ms);
+      setTime(cursor.current);
+      props.current.onCursor(cursor.current, playingRef.current);
+      draw();
+    },
+    [draw],
+  );
+
+  /** The two files, made on first use. */
+  const tracks = () => {
+    if (!audio.current) {
+      const make = () => {
+        const a = new Audio();
+        a.preload = "auto";
+        return a;
+      };
+      audio.current = { me: make(), them: make() };
+    }
+    return audio.current;
+  };
+
+  /** Points both players at the files; a recording's files are read again each time, as they grow. */
+  const load = useCallback((fresh: boolean) => {
+    if (!dir.current) return;
+    if (loaded.current && !fresh) return;
+    const a = tracks();
+    const stamp = fresh ? `?t=${Date.now()}` : "";
+    for (const key of ["me", "them"] as const) {
+      const src = live.audioUrl(`${dir.current}/${key}.m4a`) + stamp;
+      a[key].src = src;
+      a[key].load();
+    }
+    loaded.current = true;
+  }, []);
+
+  const pause = useCallback(() => {
+    const a = audio.current;
+    a?.me.pause();
+    a?.them.pause();
+    playingRef.current = false;
+    setPlaying(false);
+    props.current.onCursor(cursor.current, false);
+  }, []);
+
+  const seekAudio = useCallback((ms: number) => {
+    const a = audio.current;
+    if (!a || !loaded.current) return;
+    a.me.currentTime = ms / 1000;
+    a.them.currentTime = ms / 1000;
+  }, []);
+
+  const play = useCallback(
+    (from?: number) => {
+      if (from !== undefined) cursor.current = Math.max(0, from);
+      // A cursor at the very end starts over.
+      if (!props.current.recording && cursor.current >= total() - 200) cursor.current = 0;
+      load(props.current.recording);
+      const a = tracks();
+      const start = cursor.current / 1000;
+      for (const key of ["me", "them"] as const) {
+        const el = a[key];
+        const go = () => {
+          el.currentTime = start;
+          void el.play().catch(() => {
+            /* a track with no file stays silent */
+          });
+        };
+        if (el.readyState >= 1) go();
+        else el.addEventListener("loadedmetadata", go, { once: true });
+      }
+      playingRef.current = true;
+      setPlaying(true);
+    },
+    [load, total],
+  );
+
+  useImperativeHandle(ref, () => ({ playFrom: (ms) => play(ms) }), [play]);
+
+  // While playing: the cursor follows the audio, the strip follows the cursor.
+  useEffect(() => {
+    if (!playing) return;
+    let last = 0;
+    let frame = 0;
+    const tick = (now: number) => {
+      const a = audio.current;
+      if (a && now - last >= 100) {
+        last = now;
+        const ms = a.me.currentTime * 1000;
+        // The two tracks are one recording: pull the second back in line.
+        if (Math.abs(a.them.currentTime - a.me.currentTime) > 0.15) {
+          a.them.currentTime = a.me.currentTime;
+        }
+        const v = view.current;
+        if (ms < v.start || ms > v.start + v.span) {
+          v.start = Math.max(0, ms - v.span * 0.1);
+          v.follow = false;
+          setFollowing(false);
+        }
+        setCursor(ms);
+        if (a.me.ended && a.them.ended) {
+          pause();
+          return;
+        }
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, pause, setCursor]);
+
+  // A new meeting: forget the old sound, read the saved files.
+  useEffect(() => {
+    levels.current = { me: [], them: [] };
+    edge.current = 0;
+    loaded.current = false;
+    dir.current = "";
+    pause();
+    cursor.current = 0;
+    setTime(0);
+    setAvailable(false);
+    props.current.onCursor(0, false);
+    view.current = { start: 0, span: LIVE_SPAN_MS, follow: true };
+    setFollowing(true);
+    if (!folder) {
+      draw();
+      return;
+    }
+    let cancelled = false;
+    live
+      .waveform(folder)
+      .then((w) => {
+        if (cancelled) return;
+        dir.current = w.dir;
+        for (const key of ["me", "them"] as const) {
+          const data = levels.current[key];
+          // What came in live while this was read stays.
+          w[key].forEach((level, i) => {
+            if (data[i] === undefined) data[i] = level;
+          });
+        }
+        setAvailable(w.me.length > 0 || w.them.length > 0 || props.current.recording);
+        if (!props.current.recording) {
+          view.current = { start: 0, span: Math.max(total(), MIN_SPAN_MS), follow: false };
+          setFollowing(false);
+        }
+        draw();
+      })
+      .catch(() => {
+        dir.current = "";
+      });
+    return () => {
+      cancelled = true;
+    };
+    // The folder is the only thing that starts a new meeting.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folder]);
+
+  // Live levels.
+  useEffect(() => {
+    const off = live.onLevel(({ me, them, at }) => {
+      const i = Math.floor(at / STEP_MS);
+      for (const [key, value] of [["me", me], ["them", them]] as const) {
+        const data = levels.current[key];
+        // A gap stays empty: the saved file may fill it in.
+        data[i] = Math.round(value * 255);
+      }
+      edge.current = at;
+      setAvailable(true);
+      const v = view.current;
+      if (v.follow) v.start = Math.max(0, at - v.span);
+      draw();
+    });
+    return () => {
+      off.then((f) => f());
+    };
+  }, [draw]);
+
+  // Size and look changes.
+  useEffect(() => {
+    const observer = new ResizeObserver(draw);
+    if (canvas.current) observer.observe(canvas.current);
+    const colors = window.matchMedia("(prefers-color-scheme: dark)");
+    colors.addEventListener("change", draw);
+    return () => {
+      observer.disconnect();
+      colors.removeEventListener("change", draw);
+    };
+  }, [draw]);
+  useEffect(draw, [muted, hidden, durationMs, draw]);
+  useEffect(
+    () => () => {
+      const a = audio.current;
+      for (const el of a ? [a.me, a.them] : []) {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      }
+    },
+    [],
+  );
+
+  const timeAt = (clientX: number) => {
+    const c = canvas.current;
+    if (!c) return 0;
+    const rect = c.getBoundingClientRect();
+    const v = view.current;
+    return v.start + ((clientX - rect.left) / rect.width) * v.span;
+  };
+
+  const seek = (ms: number) => {
+    const to = Math.min(Math.max(ms, 0), Math.max(0, total()));
+    seekAudio(to);
+    setCursor(to);
+  };
+
+  const zoom = useCallback(
+    (factor: number, anchorMs?: number) => {
+      const v = view.current;
+      const anchor = anchorMs ?? v.start + v.span / 2;
+      const ratio = (anchor - v.start) / v.span;
+      v.span /= factor;
+      clampView();
+      v.start = anchor - ratio * v.span;
+      clampView();
+      v.follow = false;
+      setFollowing(false);
+      draw();
+    },
+    [clampView, draw],
+  );
+
+  // Wheel: scroll, or zoom with a pinch (ctrl) — it needs to be non-passive.
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const v = view.current;
+      if (e.ctrlKey) {
+        zoom(Math.exp(-e.deltaY * 0.01), timeAt(e.clientX));
+        return;
+      }
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      v.start += (delta / c.clientWidth) * v.span;
+      clampView();
+      const atEdge = props.current.recording && v.start + v.span >= total() - 1000;
+      v.follow = atEdge;
+      setFollowing(atEdge);
+      draw();
+    };
+    c.addEventListener("wheel", onWheel, { passive: false });
+    return () => c.removeEventListener("wheel", onWheel);
+  });
+
+  const dragging = useRef(false);
+
+  const visible = !hidden && available;
+  const end = total();
+
+  return (
+    <div
+      className="shrink-0 px-4 py-1.5"
+      style={{
+        background: "var(--chrome)",
+        borderTop: "1px solid var(--chrome-line)",
+        borderBottom: "1px solid var(--chrome-line)",
+        display: visible ? undefined : "none",
+      }}
+      aria-label="Sound of the meeting"
+    >
+      <div className="mb-1 flex items-center gap-2 text-[11px]" style={{ color: "var(--muted)" }}>
+        <button
+          type="button"
+          className="btn flex h-6 w-7 items-center justify-center rounded-md"
+          title={playing ? "Pause playback (Space)" : "Play from the cursor (Space)"}
+          aria-label={playing ? "Pause playback" : "Play"}
+          onClick={() => (playing ? pause() : play())}
+        >
+          <Icon name={playing ? "pause" : "play"} />
+        </button>
+        <span className="tabular-nums" style={{ color: "var(--fg-2)" }}>
+          {clock(time)} / {clock(end)}
+        </span>
+        <span className="flex-1" />
+        {recording && !following && (
+          <button
+            type="button"
+            className="btn-quiet h-5 rounded px-1.5"
+            title="Follow the sound being recorded"
+            onClick={() => {
+              const v = view.current;
+              v.follow = true;
+              v.start = Math.max(0, edge.current - v.span);
+              setFollowing(true);
+              draw();
+            }}
+          >
+            Live
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn-quiet h-5 w-5 rounded"
+          title="Zoom out"
+          aria-label="Zoom out"
+          onClick={() => zoom(0.5)}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="btn-quiet h-5 w-5 rounded"
+          title="Zoom in"
+          aria-label="Zoom in"
+          onClick={() => zoom(2)}
+        >
+          +
+        </button>
+        {onClose && (
+          <button
+            type="button"
+            className="btn-quiet h-5 w-5 rounded"
+            title="Hide the sound"
+            aria-label="Hide the sound"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        )}
+      </div>
+      <div className="flex items-stretch gap-2">
+        <div
+          className="flex shrink-0 flex-col text-[11px]"
+          style={{ color: "var(--muted)", height: HEIGHT, paddingTop: RULER }}
+        >
+          <span className="flex items-center" style={{ height: ROW }}>
+            {muted && recording ? "Me · muted" : "Me"}
+          </span>
+          <span className="flex items-center" style={{ height: ROW }}>
+            Them
+          </span>
+        </div>
+        <canvas
+          ref={canvas}
+          tabIndex={0}
+          role="slider"
+          aria-label="Position in the meeting"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(end / 1000)}
+          aria-valuenow={Math.round(time / 1000)}
+          aria-valuetext={clock(time)}
+          className="min-w-0 flex-1 cursor-pointer outline-none"
+          style={{ height: HEIGHT, touchAction: "none" }}
+          onPointerDown={(e) => {
+            dragging.current = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            e.currentTarget.focus();
+            seek(timeAt(e.clientX));
+          }}
+          onPointerMove={(e) => {
+            if (dragging.current) seek(timeAt(e.clientX));
+          }}
+          onPointerUp={() => {
+            dragging.current = false;
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+          }}
+          onKeyDown={(e) => {
+            if (e.key === " ") {
+              e.preventDefault();
+              if (playing) pause();
+              else play();
+            } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+              e.preventDefault();
+              seek(cursor.current + (e.key === "ArrowRight" ? 5000 : -5000));
+            }
+          }}
+        />
+      </div>
+    </div>
+  );
+});

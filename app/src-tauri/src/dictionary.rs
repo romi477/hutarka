@@ -118,25 +118,6 @@ impl DictionaryFile {
         self.ensure_file()
     }
 
-    fn add(&self, heard: &str) -> io::Result<()> {
-        let heard = hutarka_speech::literal_variant(heard).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Select a word or phrase without internal punctuation",
-            )
-        })?;
-        let _cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        self.ensure_file()?;
-        // One click on an already listed phrase just opens the file.
-        if hutarka_speech::mentions(&fs::read_to_string(&self.path)?, &heard) {
-            return Ok(());
-        }
-        OpenOptions::new()
-            .append(true)
-            .open(&self.path)?
-            .write_all(format!("\n{heard} → \n").as_bytes())
-    }
-
     fn open_editor(&self) -> Result<(), String> {
         if !self.path.is_file() {
             return Err(format!("{} is not a file", self.path.display()));
@@ -190,21 +171,6 @@ pub fn open_from_menu(app: &AppHandle) {
     });
 }
 
-#[tauri::command]
-pub async fn dictionary_add(
-    file: State<'_, Arc<DictionaryFile>>,
-    heard: String,
-) -> Result<(), String> {
-    let file = file.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        file.add(&heard)
-            .map_err(|e| format!("Cannot add to {}: {e}", file.path.display()))?;
-        file.open_editor()
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,23 +222,5 @@ mod tests {
                 text: "properties.".into()
             }]
         );
-    }
-
-    #[test]
-    fn history_drafts_one_valid_variant() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("data/dictionary.txt");
-        let file = DictionaryFile::new(path.clone());
-        file.add("  «интернал\n статус».  ").unwrap();
-        let contents = fs::read_to_string(&path).unwrap();
-        assert!(contents.starts_with(EXAMPLE));
-        assert!(contents.ends_with("\nинтернал статус → \n"));
-        let (dict, errors) = Dictionary::parse(&contents.replace("→ \n", "→ internal_status\n"));
-        assert!(errors.is_empty());
-        assert_eq!(dict.apply("интернал статус"), "internal_status");
-        assert!(file.add("да, пропертиз").is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
-        file.add("Интернал статус").unwrap();
-        assert_eq!(fs::read_to_string(path).unwrap(), contents);
     }
 }

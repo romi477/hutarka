@@ -27,6 +27,7 @@ mod transcriptions;
 mod translations;
 mod translator;
 mod tray;
+mod waveform;
 mod windows;
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -64,7 +65,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             dictionary::dictionary_status,
             dictionary::dictionary_open,
-            dictionary::dictionary_add,
             activation::window_clicked,
             lookup::popup_snapshot,
             lookup::rerun,
@@ -95,6 +95,7 @@ pub fn run() {
             commands::download_model,
             commands::delete_model,
             commands::history_list,
+            commands::history_lookups,
             commands::speech_permissions,
             commands::open_privacy,
             commands::history_copy,
@@ -110,6 +111,7 @@ pub fn run() {
             commands::microphones,
             commands::set_microphone,
             commands::set_drop_final_period,
+            commands::set_stop_on_silence,
             commands::set_meeting_language,
             commands::set_live_cut,
             live_window::live_snapshot,
@@ -128,6 +130,9 @@ pub fn run() {
             live_window::live_export,
             live_window::live_pause,
             live_window::live_stop,
+            live_window::live_set_muted,
+            waveform::meeting_waveform,
+            live_window::live_set_autostop,
             live_window::meeting_delete,
             meeting_history::meeting_list,
             meeting_history::meeting_copy,
@@ -157,6 +162,7 @@ pub fn run() {
             let on_line = handle.clone();
             let language = handle.clone();
             let moved = handle.clone();
+            let levels = handle.clone();
             let after_stop = app
                 .state::<transcriptions::Transcriptions>()
                 .inner()
@@ -178,6 +184,9 @@ pub fn run() {
                     let _ = on_line.emit_to(windows::LIVE, "live:line", line);
                 }),
             )
+            .with_level(std::sync::Arc::new(move |me, them, at| {
+                live_window::emit_level(&levels, me, them, at);
+            }))
             .with_finished(std::sync::Arc::new(move |dir| {
                 if let Err(e) = after_stop.find_voices(dir.to_owned()) {
                     log::info!("meeting voices skipped in {}: {e}", dir.display());
@@ -188,6 +197,7 @@ pub fn run() {
             }));
             meetings.set_mic(app.state::<AppState>().settings().microphone);
             meetings.set_max_piece_ms(app.state::<AppState>().settings().live_cut_s * 1000);
+            meetings.set_autostop_default(app.state::<AppState>().settings().stop_on_silence);
             app.manage(meetings);
             microphone::watch(handle);
             popup::create(handle)?;

@@ -21,7 +21,8 @@ import {
   type MeetingLanguage,
   type ModelInfo,
 } from "@/lib/api";
-import { Icon, IconButton } from "@/lib/icons";
+import { Icon, IconButton, ToggleButton } from "@/lib/icons";
+import { Player, type PlayerHandle } from "./Player";
 
 /** Meeting language choices and their models (Rust `meeting::live_model`). */
 /** "Chunk every": the longest piece of nonstop speech read at once. */
@@ -155,16 +156,33 @@ function VoiceLabel({
   );
 }
 
-function Row({ line, folder }: { line: LiveLine; folder: string }) {
+function Row({
+  line,
+  folder,
+  playing,
+  onPlay,
+}: {
+  line: LiveLine;
+  folder: string;
+  playing: boolean;
+  onPlay: (ms: number) => void;
+}) {
   const me = line.track === "me";
   return (
-    <div className="flex min-w-0 gap-2 px-4 py-1.5 leading-snug">
-      <div
-        className="w-12 shrink-0 pt-px text-right text-[11px] tabular-nums"
-        style={{ color: "var(--muted)" }}
+    <div
+      className="flex min-w-0 gap-2 px-4 py-1.5 leading-snug"
+      style={playing ? { background: "var(--accent-soft)" } : undefined}
+    >
+      <button
+        type="button"
+        title="Play from here"
+        aria-label={`Play from ${clock(line.start_ms)}`}
+        onClick={() => onPlay(line.start_ms)}
+        className="w-12 shrink-0 self-start pt-px text-right text-[11px] tabular-nums hover:underline"
+        style={{ color: playing ? "var(--accent)" : "var(--muted)" }}
       >
         {clock(line.start_ms)}
-      </div>
+      </button>
       <div
         className="w-16 shrink-0 break-words pt-px text-[11px] font-semibold"
         style={{
@@ -313,7 +331,43 @@ export function Live() {
   const [atEnd, setAtEnd] = useState(true);
   const [language, setLanguage] = useState<MeetingLanguage | null>(null);
   const [cut, setCut] = useState<number | null>(null);
-  const [contextOpen, setContextOpen] = useState(false);
+  // The meeting's context field: shown while its button is pressed. Without
+  // a choice for this meeting it shows when the meeting has a context.
+  const [contextPref, setContextPref] = useState<{
+    folder: string;
+    shown: boolean;
+  } | null>(null);
+  const player = useRef<PlayerHandle>(null);
+  // The line being played, when playing.
+  const [playingLine, setPlayingLine] = useState<number | null>(null);
+  const shownLines = useRef<LiveLine[]>([]);
+  const onCursor = useCallback((ms: number, playing: boolean) => {
+    let n: number | null = null;
+    if (playing) {
+      for (const l of shownLines.current) {
+        if (l.start_ms <= ms) n = l.n;
+      }
+    }
+    setPlayingLine(n);
+  }, []);
+  // Whether the sound strips show. Unless the user chose, they are folded
+  // while a live transcript records and shown everywhere else.
+  const [soundPref, setSoundPref] = useState<boolean | null>(() => {
+    try {
+      const v = localStorage.getItem("live-sound");
+      return v === "1" ? true : v === "0" ? false : null;
+    } catch {
+      return null;
+    }
+  });
+  const toggleSound = (next: boolean) => {
+    setSoundPref(next);
+    try {
+      localStorage.setItem("live-sound", next ? "1" : "0");
+    } catch {
+      /* the choice just is not remembered */
+    }
+  };
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [stopping, setStopping] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -502,6 +556,8 @@ export function Live() {
   const shown = lines
     .filter((l) => !l.echo)
     .sort((a, b) => a.start_ms - b.start_ms || a.n - b.n);
+  shownLines.current = shown;
+  const playLine = (ms: number) => player.current?.playFrom(ms);
 
   // Auto: Rust picks the lines; asked again as lines come (debounced).
   const meetingFolder = status?.folder;
@@ -627,6 +683,16 @@ export function Live() {
     /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2}).*$/,
     "$1 $2:$3",
   );
+  // "+ Sound" brings the strips back; the cross on them folds them.
+  const contextOpen =
+    contextPref && contextPref.folder === status?.folder
+      ? contextPref.shown
+      : !!status?.topic;
+  const setContextOpen = (shown: boolean) =>
+    setContextPref(status ? { folder: status.folder, shown } : null);
+  const soundFolded = !(
+    soundPref ?? !(liveNow && status?.mode === "live")
+  );
   const details = [
     date,
     duration != null && clock(duration),
@@ -678,9 +744,9 @@ export function Live() {
                   folder={status.folder}
                   name={status.name}
                 />
-                {(status.topic || contextOpen) && (
+                {contextOpen && (
                   <MeetingTopic
-                    key={JSON.stringify([status.folder, status.topic, contextOpen])}
+                    key={JSON.stringify([status.folder, status.topic])}
                     folder={status.folder}
                     topic={status.topic}
                     onEmpty={() => setContextOpen(false)}
@@ -691,18 +757,20 @@ export function Live() {
               <div className="text-[13px] font-semibold">No meeting</div>
             )}
           </div>
-          <label
-            className="flex h-6 items-center gap-1.5 text-[12px]"
-            title="Keep above other windows, on every Space"
-          >
-            <input
-              type="checkbox"
-              checked={pinned}
-              onChange={togglePin}
-              className="m-0 h-3.5 w-3.5"
+          {status?.folder && (
+            <ToggleButton
+              icon="translate"
+              label="Translate: show a translation next to every line"
+              on={translateOn}
+              onToggle={() => chooseTranslate({ on: !translateOn })}
             />
-            Pin
-          </label>
+          )}
+          <ToggleButton
+            icon="pin"
+            label="Pin: keep above other windows, on every Space"
+            on={pinned}
+            onToggle={togglePin}
+          />
         </div>
         {status?.folder && (
           <div
@@ -713,18 +781,24 @@ export function Live() {
               <span className="tool min-w-0">
                 <span className="truncate">{details}</span>
               </span>
-              {!status.topic && !contextOpen && (
-                <span className="tool">
-                  <button
-                    type="button"
-                    className="btn-quiet h-5 rounded px-1.5 text-[11px]"
-                    title="Say what the meeting is about: names and terms help the translation"
-                    onClick={() => setContextOpen(true)}
-                  >
-                    + Context
-                  </button>
-                </span>
-              )}
+              <span className="tool">
+                <ToggleButton
+                  icon="sound"
+                  label="Sound: one strip for you and one for the other side, with a player"
+                  on={!soundFolded}
+                  onToggle={() => toggleSound(soundFolded)}
+                  className="btn-quiet flex h-5 w-6 items-center justify-center rounded"
+                />
+              </span>
+              <span className="tool">
+                <ToggleButton
+                  icon="context"
+                  label="Context: say what the meeting is about; names and terms help the translation"
+                  on={contextOpen}
+                  onToggle={() => setContextOpen(!contextOpen)}
+                  className="btn-quiet flex h-5 w-6 items-center justify-center rounded"
+                />
+              </span>
             </div>
           </div>
         )}
@@ -821,6 +895,20 @@ export function Live() {
               </select>
             </label>
           )}
+        {liveNow && (
+          <label
+            className="tool text-[12px]"
+            title="Stop the recording after 5 minutes without sound from either side. Your microphone counts unless it is muted. This meeting's own choice, over Settings › Audio capture."
+          >
+            <input
+              type="checkbox"
+              checked={status.autostop}
+              onChange={(e) => live.setAutostop(e.target.checked).catch((err) => setError(String(err)))}
+              className="m-0 h-3.5 w-3.5"
+            />
+            Auto-stop
+          </label>
+        )}
         {!liveNow &&
           status?.folder &&
           (busy ? (
@@ -875,20 +963,6 @@ export function Live() {
               Find voices
             </button>
           </div>
-        )}
-        {status?.folder && (
-          <label
-            className="tool text-[12px]"
-            title="Show a translation next to every line"
-          >
-            <input
-              type="checkbox"
-              checked={translateOn}
-              onChange={(e) => chooseTranslate({ on: e.target.checked })}
-              className="m-0 h-3.5 w-3.5"
-            />
-            Translate
-          </label>
         )}
       </div>
       </div>
@@ -991,7 +1065,36 @@ export function Live() {
         </div>
       )}
       </header>
+      {status?.folder && (
+        <Player
+          ref={player}
+          folder={status.folder}
+          recording={liveNow}
+          muted={!!status.muted}
+          durationMs={status.durationMs}
+          hidden={soundFolded}
+          onClose={() => toggleSound(false)}
+          onCursor={onCursor}
+        />
+      )}
       <div className="relative min-h-0 flex-1">
+        {liveNow && status.stopsInMs != null && (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-1 z-10 flex justify-center"
+            role="status"
+          >
+            <span
+              className="rounded-full border px-2.5 py-0.5 text-[11px]"
+              style={{
+                background: "var(--bg-solid)",
+                borderColor: "var(--warn)",
+                color: "var(--warn)",
+              }}
+            >
+              No sound: stops in {clock(status.stopsInMs)}
+            </span>
+          </div>
+        )}
         <div
           ref={scroller}
           onScroll={onScroll}
@@ -1004,7 +1107,7 @@ export function Live() {
             >
               {liveNow
                 ? status.mode === "audio"
-                  ? "Audio only: text after Stop, with Transcribe"
+                  ? "Recording audio only: the strips above show the sound being saved. Text comes after Stop, with Transcribe."
                   : "Waiting for speech…"
                 : status?.folder
                   ? "No text yet: Transcribe reads the audio"
@@ -1018,7 +1121,12 @@ export function Live() {
                 className="grid grid-cols-2 border-b"
                 style={{ borderColor: "var(--line)" }}
               >
-                <Row line={l} folder={status?.folder ?? ""} />
+                <Row
+                  line={l}
+                  folder={status?.folder ?? ""}
+                  playing={l.n === playingLine}
+                  onPlay={playLine}
+                />
                 <div
                   className="border-l"
                   style={{ borderColor: "var(--line)" }}
@@ -1030,7 +1138,13 @@ export function Live() {
                 </div>
               </div>
             ) : (
-              <Row key={l.n} line={l} folder={status?.folder ?? ""} />
+              <Row
+                key={l.n}
+                line={l}
+                folder={status?.folder ?? ""}
+                playing={l.n === playingLine}
+                onPlay={playLine}
+              />
             ),
           )}
         </div>
@@ -1077,6 +1191,27 @@ export function Live() {
         <div className="flex-1" />
         {liveNow && (
           <>
+            <IconButton
+              icon={status?.muted ? "micOff" : "mic"}
+              label={
+                status?.muted
+                  ? "Unmute your microphone (it records nothing now; the other side is still recorded)"
+                  : "Mute your microphone: nothing of it is recorded; the other side still is"
+              }
+              warn={status?.muted}
+              aria-pressed={status?.muted}
+              style={
+                status?.muted
+                  ? {
+                      borderColor: "var(--warn)",
+                      background: "color-mix(in srgb, var(--warn) 16%, transparent)",
+                    }
+                  : undefined
+              }
+              onClick={() =>
+                live.setMuted(!status?.muted).catch((e) => setError(String(e)))
+              }
+            />
             <IconButton
               icon={status?.state === "paused" ? "play" : "pause"}
               label={status?.state === "paused" ? "Resume" : "Pause"}

@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use tauri::image::Image;
 
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 
@@ -21,6 +21,10 @@ static TIME_LINE: Mutex<Option<MenuItem<Wry>>> = Mutex::new(None);
 static MICS: Mutex<Vec<microphone::Microphone>> = Mutex::new(Vec::new());
 /// Whether the menu was built with the muted-microphone line.
 static MUTED: Mutex<bool> = Mutex::new(false);
+
+/// The mode being dictated right now (its recording is on), for the menu's
+/// Stop item.
+static DICTATING: Mutex<Option<String>> = Mutex::new(None);
 
 /// Dictations in the Recent submenu.
 const RECENT: usize = 5;
@@ -42,20 +46,57 @@ fn recent_label(text: &str) -> String {
     }
 }
 
-fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+/// `text` as one short line for a menu item: its first line, cut at `max`
+/// characters.
+fn short(text: &str, max: usize) -> String {
+    let first = text.trim().lines().next().unwrap_or_default();
+    let cut: String = first.chars().take(max).collect();
+    if cut.chars().count() < first.chars().count() {
+        format!("{}…", cut.trim_end())
+    } else {
+        cut
+    }
+}
+
+/// Menu label for a lookup: `source → translation`.
+fn lookup_label(entry: &crate::journal::LookupEntry) -> String {
+    format!("{} → {}", short(&entry.text, 24), short(&entry.result, 24))
+}
+
+/// Dictate: the modes, one click starts that mode as its key's double-tap
+/// does; then the recent dictations.
+fn append_dictation(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
+    let running = DICTATING.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(mode) = running {
+        // Recording: the line says so and Stop ends it, as the key's tap does.
+        menu.append(&MenuItem::new(
+            app,
+            format!("Dictating · {mode}"),
+            false,
+            None::<&str>,
+        )?)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            "dictate-stop",
+            action(STOP, "Stop dictation"),
+            true,
+            None::<&str>,
+        )?)?;
+    } else {
+        let modes = app.state::<AppState>().settings().modes;
+        let dictate = Submenu::with_id(app, "dictate", "Dictate", !modes.is_empty())?;
+        for mode in &modes {
+            dictate.append(&MenuItem::with_id(
+                app,
+                format!("dictate-{}", mode.key.key_code()),
+                action(PLAY, &mode.name),
+                true,
+                None::<&str>,
+            )?)?;
+        }
+        menu.append(&dictate)?;
+    }
     let recent = app.state::<Dictation>().recent();
-    let modes = app.state::<AppState>().settings().modes;
-    let menu = Menu::new(app)?;
-    append_meeting(app, &menu)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "translate",
-        "Translate",
-        true,
-        None::<&str>,
-    )?)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
     let submenu = Submenu::with_id(app, "recent", "Recent dictations", !recent.is_empty())?;
     for (i, record) in recent.iter().take(RECENT).enumerate() {
         submenu.append(&MenuItem::with_id(
@@ -67,6 +108,49 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         )?)?;
     }
     menu.append(&submenu)?;
+    Ok(())
+}
+
+/// Translate, then the recent lookups (a click pastes the translation).
+fn append_translator(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
+    menu.append(&MenuItem::with_id(
+        app,
+        "translate",
+        "Translate",
+        true,
+        None::<&str>,
+    )?)?;
+    let recent = crate::journal::recent_lookups(&crate::journal::journal_root(), 0, RECENT);
+    let submenu = Submenu::with_id(
+        app,
+        "translations",
+        "Recent translations",
+        !recent.is_empty(),
+    )?;
+    for (i, entry) in recent.iter().enumerate() {
+        submenu.append(&MenuItem::with_id(
+            app,
+            format!("translation-{i}"),
+            lookup_label(entry),
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    menu.append(&submenu)?;
+    Ok(())
+}
+
+/// The menu: the three actions (meeting, dictation, translation), each with
+/// its recent items and a rule after it; History with the Dictionary; the
+/// Microphone; Settings; the version and Quit.
+fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::new(app)?;
+    append_meeting(app, &menu)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    append_dictation(app, &menu)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    append_translator(app, &menu)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
         "history",
@@ -74,16 +158,6 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         None::<&str>,
     )?)?;
-    if !modes.is_empty() {
-        menu.append(&PredefinedMenuItem::separator(app)?)?;
-        for mode in &modes {
-            let label = format!("{} — double-tap {}", mode.name, mode.key.label());
-            menu.append(&MenuItem::new(app, label, false, None::<&str>)?)?;
-        }
-    }
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    append_mics(app, &menu)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
         "dictionary",
@@ -91,6 +165,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         None::<&str>,
     )?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    append_mics(app, &menu)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
@@ -119,6 +195,11 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 const PLAY: &str = "\u{25B6}\u{FE0E}";
 const PAUSE: &str = "\u{23F8}\u{FE0E}";
 const STOP: &str = "\u{25A0}";
+/// The microphone icons of the Mute item: the same flat ones as the meeting
+/// window (Lucide, ISC), grey and orange (crossed out) since a menu icon
+/// cannot follow the text colour.
+const MIC_ICON: &[u8] = include_bytes!("../icons/menu-mic.png");
+const MIC_OFF_ICON: &[u8] = include_bytes!("../icons/menu-mic-off.png");
 
 fn action(glyph: &str, label: &str) -> String {
     format!("{glyph} {label}")
@@ -135,10 +216,20 @@ fn time_line(status: &meeting::Status) -> String {
         "Recording"
     };
     let elapsed = meeting::elapsed_label(status.elapsed_ms);
-    match &status.name {
+    let mut line = match &status.name {
         Some(name) => format!("{what} · {name} · {elapsed}"),
         None => format!("{what} · {elapsed}"),
+    };
+    if status.muted {
+        line.push_str(" · microphone muted");
     }
+    if let Some(ms) = status.stops_in_ms {
+        line.push_str(&format!(
+            " · stops in {} without sound",
+            meeting::elapsed_label(ms)
+        ));
+    }
+    line
 }
 
 /// The meeting items: Record, or the recording's time with Pause/Resume and
@@ -180,6 +271,19 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
             id,
             label,
             !status.stopping,
+            None::<&str>,
+        )?)?;
+        let (mute_id, mute_label, mute_icon) = if status.muted {
+            ("meeting-unmute", "Unmute microphone", MIC_OFF_ICON)
+        } else {
+            ("meeting-mute", "Mute microphone", MIC_ICON)
+        };
+        menu.append(&IconMenuItem::with_id(
+            app,
+            mute_id,
+            mute_label,
+            !status.stopping,
+            Some(Image::from_bytes(mute_icon)?),
             None::<&str>,
         )?)?;
         menu.append(&MenuItem::with_id(
@@ -333,6 +437,10 @@ pub fn start_clock(app: &AppHandle) {
             if let Some(line) = line {
                 let _ = line.set_text(time_line(&status));
             }
+            // The window counts the last minute of Auto-stop down.
+            if status.stops_in_ms.is_some() {
+                crate::live_window::emit_status(&app);
+            }
         }
     });
 }
@@ -355,6 +463,8 @@ fn meeting_action(app: &AppHandle, id: &str) -> bool {
         "meeting-resume" => {
             app.state::<Meetings>().resume();
         }
+        "meeting-mute" => app.state::<Meetings>().set_muted(true),
+        "meeting-unmute" => app.state::<Meetings>().set_muted(false),
         "meeting-stop" => {
             std::thread::spawn(move || handle.state::<Meetings>().stop());
         }
@@ -382,8 +492,38 @@ pub fn refresh(app: &AppHandle) {
     let _ = app.run_on_main_thread(move || rebuild(&handle));
 }
 
+/// Rebuilds the menu only, leaving the icon alone: a dictation is drawing it.
+fn refresh_menu(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || rebuild_menu(&handle));
+}
+
+/// Tells the menu which mode is recording a dictation (`None`: none is);
+/// the menu changes only when that did.
+pub fn dictating(app: &AppHandle, mode: Option<String>) {
+    {
+        let mut now = DICTATING.lock().unwrap_or_else(|p| p.into_inner());
+        if *now == mode {
+            return;
+        }
+        *now = mode;
+    }
+    refresh_menu(app);
+}
+
 fn rebuild(app: &AppHandle) {
-    crate::dictation::feedback::show_rest_icon(app);
+    // A dictation's own icon (recording, recognizing) stays.
+    if DICTATING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_none()
+    {
+        crate::dictation::feedback::show_rest_icon(app);
+    }
+    rebuild_menu(app);
+}
+
+fn rebuild_menu(app: &AppHandle) {
     let built = menu(app);
     match (app.tray_by_id("main"), built) {
         (Some(tray), Ok(menu)) => {
@@ -397,7 +537,7 @@ fn rebuild(app: &AppHandle) {
 /// Time for the menu to close and the app under it to have its field back.
 const PASTE_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Recent dictations: into the app in front once the menu has closed.
+/// Recent dictations and translations: into the app in front once the menu has closed.
 fn paste_later(app: &AppHandle, text: String) {
     if !crate::selection::accessibility_trusted() {
         log::warn!("paste last dictation: no Accessibility permission");
@@ -409,6 +549,21 @@ fn paste_later(app: &AppHandle, text: String) {
         if let Err(e) = crate::paste::paste(&handle, &text) {
             log::error!("paste last dictation: {e}");
         }
+    });
+}
+
+/// Starts the mode on `key` once the menu has closed, so the dictation
+/// takes the app in front as its target.
+fn dictate_later(app: &AppHandle, key: u16) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PASTE_AFTER);
+        crate::dictation::coordinator::send(
+            &handle,
+            crate::dictation::coordinator::Command::Key(crate::dictation::trigger::Action::Start(
+                key,
+            )),
+        );
     });
 }
 
@@ -436,6 +591,27 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                     && let Some(r) = app.state::<Dictation>().recent().get(i)
                 {
                     paste_later(app, r.text.clone());
+                } else if let Some(i) = id
+                    .strip_prefix("translation-")
+                    .and_then(|i| i.parse::<usize>().ok())
+                {
+                    let recent =
+                        crate::journal::recent_lookups(&crate::journal::journal_root(), 0, RECENT);
+                    if let Some(entry) = recent.get(i) {
+                        paste_later(app, entry.result.clone());
+                    }
+                } else if id == "dictate-stop" {
+                    crate::dictation::coordinator::send(
+                        app,
+                        crate::dictation::coordinator::Command::Key(
+                            crate::dictation::trigger::Action::Stop,
+                        ),
+                    );
+                } else if let Some(key) = id
+                    .strip_prefix("dictate-")
+                    .and_then(|k| k.parse::<u16>().ok())
+                {
+                    dictate_later(app, key);
                 }
             }
         })
@@ -471,5 +647,26 @@ mod tests {
         let long = "а".repeat(50);
         assert_eq!(recent_label(&long), format!("{}…", "а".repeat(40)));
         assert_eq!(recent_label("  "), "(empty)");
+    }
+
+    #[test]
+    fn a_lookup_label_shows_the_source_and_the_translation() {
+        use crate::translator::{Kind, Lang};
+        let entry = |text: &str, result: &str| crate::journal::LookupEntry {
+            ts: "2026-12-02T10:00:00+01:00".into(),
+            mode: Kind::Text,
+            to: Lang::Ru,
+            text: text.into(),
+            result: result.into(),
+            model: "m".into(),
+            ms: 1,
+        };
+        assert_eq!(lookup_label(&entry("hello", "привет")), "hello → привет");
+        assert_eq!(lookup_label(&entry("one\ntwo", "один\nдва")), "one → один");
+        let long = "а".repeat(40);
+        assert_eq!(
+            lookup_label(&entry(&long, &long)),
+            format!("{0}… → {0}…", "а".repeat(24))
+        );
     }
 }

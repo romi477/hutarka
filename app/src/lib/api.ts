@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Kind = "text" | "word" | "explain";
@@ -126,6 +126,8 @@ export interface SettingsView {
   meeting_translate_selection: Selection;
   /** A dictated text is pasted without the full stop that ends it. */
   drop_final_period: boolean;
+  /** New meeting recordings start with Auto-stop on. */
+  stop_on_silence: boolean;
 }
 
 /** Essential: their lines of four words or more; Full: all their lines. */
@@ -220,7 +222,6 @@ export interface DictionaryStatus {
 export const dictionary = {
   status: () => invoke<DictionaryStatus>("dictionary_status"),
   open: () => invoke<void>("dictionary_open"),
-  add: (heard: string) => invoke<void>("dictionary_add", { heard }),
 };
 
 /** A meeting recording, started from the menu bar. */
@@ -274,6 +275,7 @@ export const settings = {
   resetPrompt: (id: PromptId) => invoke<PromptSpec>("reset_prompt", { id }),
   setApiKey: (key: string) => invoke("set_api_key", { key }),
   setDropFinalPeriod: (on: boolean) => invoke("set_drop_final_period", { on }),
+  setStopOnSilence: (on: boolean) => invoke("set_stop_on_silence", { on }),
   addTarget: (lang: Lang) => invoke("add_target", { lang }),
   removeTarget: (lang: Lang) => invoke("remove_target", { lang }),
   setDefaultTarget: (lang: Lang) => invoke("set_default_target", { lang }),
@@ -333,10 +335,24 @@ export interface DictationRecord {
   error: string | null;
 }
 
+/** One line of ~/Hutarka/lookups (Rust `LookupEntry`). */
+export interface LookupEntry {
+  ts: string;
+  mode: "text" | "word" | "explain";
+  to: Lang;
+  text: string;
+  result: string;
+  model: string;
+  ms: number;
+}
+
 export const history = {
   /** Newest first: `skip` newest left out, then up to `limit`. */
   list: (skip: number, limit: number) =>
     invoke<DictationRecord[]>("history_list", { skip, limit }),
+  /** Translator lookups, newest first. */
+  lookups: (skip: number, limit: number) =>
+    invoke<LookupEntry[]>("history_lookups", { skip, limit }),
   copy: (text: string) => invoke("history_copy", { text }),
   onReload: (cb: () => void): Promise<UnlistenFn> =>
     listen("history:reload", () => cb()),
@@ -425,6 +441,12 @@ export type LiveStatus = {
   /** The meeting folder's name; empty when there is none. */
   folder: string;
   error: string | null;
+  /** While recording: the microphone is muted. */
+  muted: boolean;
+  /** While recording: the meeting stops by itself after five minutes of silence. */
+  autostop: boolean;
+  /** Auto-stop is in its last minute: milliseconds left. */
+  stopsInMs: number | null;
 };
 
 export type LiveSnapshot = {
@@ -493,10 +515,30 @@ export const live = {
     invoke<boolean>("live_export", { folder, source }),
   /** Pause or Resume the meeting, as in the menu. */
   pause: (paused: boolean) => invoke("live_pause", { paused }),
+  /** Mute or unmute the microphone alone. */
+  setMuted: (muted: boolean) => invoke("live_set_muted", { muted }),
+  /** This meeting's Auto-stop, over the one in Settings. */
+  setAutostop: (on: boolean) => invoke("live_set_autostop", { on }),
   /** Stop the meeting; the window hears `ended` once its files are done. */
   stop: () => invoke("live_stop"),
   onLine: (f: (line: LiveLine) => void): Promise<UnlistenFn> =>
     listen<LiveLine>("live:line", (e) => f(e.payload)),
+  /** How loud each track is (0 to 1), 10 times a second while recording;
+   * `at` is the meeting time in milliseconds. */
+  onLevel: (
+    f: (level: { me: number; them: number; at: number }) => void,
+  ): Promise<UnlistenFn> =>
+    listen<{ me: number; them: number; at: number }>("live:level", (e) =>
+      f(e.payload),
+    ),
+  /** How loud each track was in every tenth of a second (0 to 255), read
+   * from the saved audio, and the meeting folder's full path. */
+  waveform: (folder: string) =>
+    invoke<{ me: number[]; them: number[]; dir: string }>("meeting_waveform", {
+      folder,
+    }),
+  /** The address the window can play a file of a meeting from. */
+  audioUrl: (path: string) => convertFileSrc(path),
   onStatus: (f: (status: LiveStatus) => void): Promise<UnlistenFn> =>
     listen<LiveStatus>("live:status", (e) => f(e.payload)),
   onReload: (f: (folder: string | null) => void): Promise<UnlistenFn> =>

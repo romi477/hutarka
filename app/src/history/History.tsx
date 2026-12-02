@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dictionary, history, type DictationRecord } from "@/lib/api";
-import { IconButton } from "@/lib/icons";
-import { dayLabel, timeLabel } from "./dates";
+import { history, type DictationRecord } from "@/lib/api";
 import { Meetings } from "./Meetings";
+import { CopyButton, day, seconds, time } from "./shared";
+import { Translations } from "./Translations";
 
-type Tab = "dictations" | "meetings";
+type Tab = "meetings" | "dictations" | "translations";
 const TAB_KEY = "history.tab";
 
 function savedTab(): Tab {
   try {
-    return localStorage.getItem(TAB_KEY) === "meetings" ? "meetings" : "dictations";
+    const saved = localStorage.getItem(TAB_KEY);
+    return saved === "meetings" || saved === "translations" ? saved : "dictations";
   } catch {
     return "dictations";
   }
@@ -26,8 +27,9 @@ export function History() {
     }
   };
   const tabs: { id: Tab; label: string }[] = [
-    { id: "dictations", label: "Dictations" },
     { id: "meetings", label: "Meetings" },
+    { id: "dictations", label: "Dictations" },
+    { id: "translations", label: "Translations" },
   ];
   return (
     <div className="flex h-screen flex-col" style={{ background: "var(--bg-solid)", color: "var(--fg)" }}>
@@ -48,7 +50,13 @@ export function History() {
           </button>
         ))}
       </div>
-      {tab === "dictations" ? <Dictations /> : <Meetings />}
+      {tab === "dictations" ? (
+        <Dictations />
+      ) : tab === "translations" ? (
+        <Translations />
+      ) : (
+        <Meetings />
+      )}
     </div>
   );
 }
@@ -56,60 +64,7 @@ export function History() {
 /** Dictations per page. */
 const PAGE = 200;
 
-const day = (ts: string) => dayLabel(new Date(ts));
-const time = (ts: string) => timeLabel(new Date(ts));
-
-function seconds(ms: number): string {
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <IconButton
-      icon={done ? "check" : "copy"}
-      label={done ? "Copied" : label}
-      onClick={() => {
-        history.copy(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        });
-      }}
-    />
-  );
-}
-
 function Entry({ r }: { r: DictationRecord }) {
-  const rawLine = useRef<HTMLDivElement>(null);
-  const [dictionaryError, setDictionaryError] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [excerpt, setExcerpt] = useState("");
-  useEffect(() => {
-    const update = () => {
-      const selection = window.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-      setExcerpt(
-        range && rawLine.current?.contains(range.commonAncestorContainer)
-          ? range.toString().trim()
-          : "",
-      );
-    };
-    document.addEventListener("selectionchange", update);
-    return () => document.removeEventListener("selectionchange", update);
-  }, []);
-  // Without a selection the whole recognition is the rule, which the file
-  // accepts only as plain words (the app checks it again).
-  const wholeIsPhrase = /^[\p{L}\p{N}_]+(?:[\p{M}\s'’-]+[\p{L}\p{N}_]+)*$/u.test(
-    r.raw.trim().replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_\p{M}]+$/gu, ""),
-  );
-  const canAdd = !adding && (!!excerpt || wholeIsPhrase);
-  const addToDictionary = () => {
-    setDictionaryError("");
-    setAdding(true);
-    dictionary.add(excerpt || r.raw)
-      .catch((e) => setDictionaryError(String(e)))
-      .finally(() => setAdding(false));
-  };
   const showRaw = r.raw.trim() !== r.text.trim();
   const facts = [
     time(r.ts),
@@ -123,7 +78,6 @@ function Entry({ r }: { r: DictationRecord }) {
       style={{ borderColor: "var(--line)" }}
     >
       <div
-        ref={showRaw ? undefined : rawLine}
         className="selectable whitespace-pre-wrap text-[13px] leading-snug"
         style={{ color: "var(--fg)" }}
       >
@@ -131,7 +85,6 @@ function Entry({ r }: { r: DictationRecord }) {
       </div>
       {showRaw && (
         <div
-          ref={rawLine}
           className="selectable whitespace-pre-wrap text-[12px] leading-snug"
           style={{ color: "var(--muted)" }}
         >
@@ -143,25 +96,10 @@ function Entry({ r }: { r: DictationRecord }) {
           {r.error}
         </div>
       )}
-      {dictionaryError && (
-        <div role="alert" className="text-[12px]" style={{ color: "var(--warn)" }}>
-          {dictionaryError}
-        </div>
-      )}
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1 truncate text-[11px]" style={{ color: "var(--muted)" }}>
           {facts.join(" · ")}
         </div>
-        <button
-          type="button"
-          className="btn rounded-md px-2 py-0.5 text-[12px]"
-          disabled={!canAdd}
-          title={canAdd ? undefined : "Select the misheard words in the original text"}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={addToDictionary}
-        >
-          Add to dictionary
-        </button>
         <CopyButton text={r.text} label="Copy" />
       </div>
     </div>

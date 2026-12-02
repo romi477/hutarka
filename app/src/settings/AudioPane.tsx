@@ -27,6 +27,7 @@ export function AudioPane() {
   const [language, setLanguage] = useState<MeetingLanguage | null>(null);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [languageError, setLanguageError] = useState<string | null>(null);
+  const [stopOnSilence, setStopOnSilence] = useState<boolean | null>(null);
 
   useEffect(() => {
     const load = () => {
@@ -34,7 +35,10 @@ export function AudioPane() {
       speech.permissions().then(setPerms);
       speech.models().then(setModels);
     };
-    settings.get().then((s) => setLanguage(s.meeting_language));
+    settings.get().then((s) => {
+      setLanguage(s.meeting_language);
+      setStopOnSilence(s.stop_on_silence);
+    });
     load();
     // Back from System Settings: show what changed.
     window.addEventListener("focus", load);
@@ -112,6 +116,33 @@ export function AudioPane() {
             The model for live transcripts, both sides. Auto finds the language of each piece (English, Polish and
             more), and now and then mistakes a short Russian phrase for another language. Russian writes Russian
             only: English speech comes out garbled. Also in the Live window; a change applies from the next phrase.
+          </p>
+        </section>
+      )}
+
+      {stopOnSilence !== null && (
+        <section className="flex flex-col gap-1.5">
+          <SectionTitle>Auto-stop</SectionTitle>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={stopOnSilence}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setStopOnSilence(on);
+                setError(null);
+                settings.setStopOnSilence(on).catch((err) => {
+                  setStopOnSilence(!on);
+                  setError(String(err));
+                });
+              }}
+            />
+            Stop a recording after 5 minutes without sound
+          </label>
+          <p className="m-0 text-[12px]" style={muted}>
+            The starting value for each new meeting; the Auto-stop checkbox in the meeting window decides for that
+            meeting. Sound from either side keeps the recording going, yours too, unless the microphone is muted
+            there or in the menu. A last-minute countdown shows in the menu and the window; Pause is not silence.
           </p>
         </section>
       )}

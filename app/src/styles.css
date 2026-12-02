@@ -88,6 +88,14 @@
 .btn-quiet:is(:hover, :focus-visible):not(:disabled) {
   color: var(--fg);
 }
+/* A toggle that is on: tinted, its outline never lit. */
+.btn-quiet[aria-pressed="true"],
+.btn-quiet[aria-pressed="true"]:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+  box-shadow: none;
+}
 :is(.btn, .btn-primary, .btn-quiet):disabled {
   opacity: 0.45;
 }

@@ -66,7 +66,11 @@ pub enum Event {
         track: String,
         message: String,
     },
-    Level,
+    /// How loud each track is, 0 to 1 (-60 dB to 0 dB), 10 times a second.
+    Level {
+        me: f32,
+        them: f32,
+    },
     /// 16 kHz mono samples of one track, the first at meeting time `ms`.
     Pcm {
         track: Track,
@@ -127,7 +131,10 @@ pub fn read_events(mut r: impl BufRead, mut on: impl FnMut(Event)) -> io::Result
             Some("mic") => Event::Mic {
                 name: value["name"].as_str().map(str::to_string),
             },
-            Some("level") => Event::Level,
+            Some("level") => Event::Level {
+                me: value["me"].as_f64().unwrap_or(0.0) as f32,
+                them: value["them"].as_f64().unwrap_or(0.0) as f32,
+            },
             Some("system-audio") => Event::SystemAudio,
             Some("error") => Event::TrackError {
                 track: value["track"].as_str().unwrap_or_default().to_string(),
@@ -186,7 +193,10 @@ mod tests {
     fn pcm_of_an_unknown_track_is_skipped() {
         let mut b = pcm_on("other", 0, &[0.1, 0.2]);
         b.extend_from_slice(b"{\"t\":\"level\",\"me\":0.1,\"them\":0}\n");
-        assert_eq!(events(&b).unwrap(), [Event::Other, Event::Level]);
+        assert_eq!(
+            events(&b).unwrap(),
+            [Event::Other, Event::Level { me: 0.1, them: 0.0 }]
+        );
     }
 
     #[test]
@@ -196,7 +206,7 @@ mod tests {
         b.extend_from_slice(b"{\"t\":\"level\",\"me\":0.1,\"them\":0}\n");
         let got = events(&b).unwrap();
         assert!(matches!(&got[0], Event::Pcm { samples, .. } if samples.len() == 2));
-        assert_eq!(got[1], Event::Level);
+        assert_eq!(got[1], Event::Level { me: 0.1, them: 0.0 });
     }
 
     #[test]

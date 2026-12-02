@@ -340,6 +340,7 @@ pub fn start(app: &AppHandle, text: String, to: Lang, kind: Kind, from_selection
                             format!("Not saved to history: {e}")
                         })
                         .unwrap_or_default();
+                crate::tray::refresh(&handle);
                 state.update(&handle, id, |s| {
                     s.status = Status::Done;
                     s.result = result;

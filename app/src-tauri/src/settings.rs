@@ -88,6 +88,10 @@ pub struct Settings {
     /// (Settings › Speech).
     #[serde(default = "default_true")]
     pub drop_final_period: bool,
+    /// A meeting recording starts with Auto-stop on: it stops after five
+    /// minutes without sound.
+    #[serde(default)]
+    pub stop_on_silence: bool,
 }
 
 fn default_true() -> bool {
@@ -207,6 +211,7 @@ fn shipped() -> &'static Shipped {
                 meeting_translate_to: Lang::Ru,
                 meeting_translate_selection: Selection::Essential,
                 drop_final_period: true,
+                stop_on_silence: false,
             },
             template,
             previous_templates: f.previous_translate_templates,
@@ -450,6 +455,7 @@ pub struct SettingsView {
     pub meeting_translate_to: Lang,
     pub meeting_translate_selection: Selection,
     pub drop_final_period: bool,
+    pub stop_on_silence: bool,
 }
 
 /// Last six characters of a key of at least 20 (real keys are ~100).
@@ -481,6 +487,7 @@ impl From<&Settings> for SettingsView {
             meeting_translate: s.meeting_translate,
             meeting_translate_auto: s.meeting_translate_auto,
             drop_final_period: s.drop_final_period,
+            stop_on_silence: s.stop_on_silence,
             meeting_translate_to: s.meeting_translate_to,
             meeting_translate_selection: s.meeting_translate_selection,
         }
@@ -627,6 +634,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         obj.get("meeting_translate_auto"),
         "meeting_translate_auto",
         &mut s.meeting_translate_auto,
+        &mut bad,
+    );
+    take(
+        obj.get("stop_on_silence"),
+        "stop_on_silence",
+        &mut s.stop_on_silence,
         &mut bad,
     );
     take(
@@ -791,6 +804,12 @@ mod tests {
 
     #[test]
     fn live_cut_is_kept_within_four_to_fifteen_seconds() {
+        assert!(!from_stored(json!({})).0.stop_on_silence);
+        assert!(
+            from_stored(json!({"stop_on_silence": true}))
+                .0
+                .stop_on_silence
+        );
         assert!(from_stored(json!({})).0.drop_final_period);
         assert!(
             !from_stored(json!({"drop_final_period": false}))

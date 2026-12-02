@@ -85,10 +85,35 @@ pub fn append_dictation(
     append_line(&root.join("dictations"), rec, date)
 }
 
+/// One lookup as the journal has it (what the History window shows).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LookupEntry {
+    /// RFC 3339, local time.
+    pub ts: String,
+    pub mode: Kind,
+    /// The target language.
+    pub to: Lang,
+    pub text: String,
+    pub result: String,
+    pub model: String,
+    pub ms: u64,
+}
+
+/// Lookups newest first, from every day file: `skip` newest left out, then
+/// up to `limit`.
+pub fn recent_lookups(root: &Path, skip: usize, limit: usize) -> Vec<LookupEntry> {
+    recent_records(&root.join("lookups"), skip, limit)
+}
+
 /// Dictations newest first, from every day file: `skip` newest left out,
 /// then up to `limit`. Lines that do not parse are skipped.
 pub fn recent_dictations(root: &Path, skip: usize, limit: usize) -> Vec<DictationRecord> {
-    let Ok(entries) = std::fs::read_dir(root.join("dictations")) else {
+    recent_records(&root.join("dictations"), skip, limit)
+}
+
+/// The records of the day files in `dir`, newest first.
+fn recent_records<T: serde::de::DeserializeOwned>(dir: &Path, skip: usize, limit: usize) -> Vec<T> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     // Day files are named YYYY-MM-DD.jsonl: by name is by date.
@@ -114,7 +139,7 @@ pub fn recent_dictations(root: &Path, skip: usize, limit: usize) -> Vec<Dictatio
         for record in content
             .lines()
             .rev()
-            .filter_map(|line| serde_json::from_str::<DictationRecord>(line).ok())
+            .filter_map(|line| serde_json::from_str::<T>(line).ok())
         {
             if skipped < skip {
                 skipped += 1;
@@ -163,6 +188,24 @@ mod tests {
 
     fn date() -> chrono::NaiveDate {
         chrono::NaiveDate::from_ymd_opt(2026, 11, 27).unwrap()
+    }
+
+    #[test]
+    fn recent_lookups_come_newest_first_across_days() {
+        let root = tempfile::tempdir().unwrap();
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
+        append_lookup(root.path(), &record("old"), day(26)).unwrap();
+        append_lookup(root.path(), &record("first"), day(27)).unwrap();
+        append_lookup(root.path(), &record("second"), day(27)).unwrap();
+        let texts = |skip, limit| -> Vec<String> {
+            recent_lookups(root.path(), skip, limit)
+                .into_iter()
+                .map(|e| e.text)
+                .collect()
+        };
+        assert_eq!(texts(0, 10), ["second", "first", "old"]);
+        assert_eq!(texts(1, 1), ["first"]);
+        assert!(recent_lookups(&root.path().join("none"), 0, 5).is_empty());
     }
 
     #[test]

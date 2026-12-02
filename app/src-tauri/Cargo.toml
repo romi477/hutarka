@@ -18,7 +18,7 @@ tauri-build = { version = "2", features = [] }
 libc = "0.2"
 hutarka-llm = { path = "../../crates/hutarka-llm" }
 hutarka-speech = { path = "../../crates/hutarka-speech" }
-tauri = { version = "2.11.5", features = ["macos-private-api", "tray-icon", "image-png"] }
+tauri = { version = "2.11.5", features = ["macos-private-api", "tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-clipboard-manager = "2.3.2"
 tauri-plugin-global-shortcut = "2.3.1"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }

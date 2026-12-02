@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,15 @@ use crate::dictionary::DictionaryFile;
 
 /// Restarts after a crash, per meeting; the next crash ends the meeting.
 const MAX_RESTARTS: u32 = 5;
+/// Auto-stop: how long both sides stay silent before the recording stops.
+const SILENCE_STOP: Duration = Duration::from_secs(5 * 60);
+/// The last stretch of that wait, announced in the status.
+const SILENCE_WARNING: Duration = Duration::from_secs(60);
+/// Levels (0 to 1, -60 dB to 0 dB) from which a track counts as sound. The
+/// computer's sound is digital silence when nobody speaks; the microphone
+/// always has some noise, so it needs a higher bar.
+const SOUND_THEM: f32 = 0.05;
+const SOUND_ME: f32 = 0.3;
 /// Stop waits this long for the live transcript to catch up.
 const LIVE_WAIT: Duration = Duration::from_secs(20);
 /// After the helper exits, Stop waits this long for its last output to be
@@ -77,6 +87,13 @@ pub struct Status {
     pub last_dir: Option<PathBuf>,
     pub last_live: bool,
     pub name: Option<String>,
+    /// The microphone is muted: nothing of it is recorded.
+    pub muted: bool,
+    /// The recording stops by itself after five minutes of silence.
+    pub autostop: bool,
+    /// Auto-stop is near: milliseconds left of the silence wait. `None`
+    /// until its last minute.
+    pub stops_in_ms: Option<u64>,
 }
 
 fn warning_label<S: serde::Serializer>(w: &Option<Warning>, s: S) -> Result<S::Ok, S::Error> {
@@ -139,9 +156,21 @@ struct Meeting {
     /// The live transcript, shared with the runs' readers.
     live: Option<Arc<Live>>,
     live_warning: Option<LiveWarning>,
+    /// The microphone is muted (the helper records none of it).
+    muted: bool,
+    /// Stops after `silence_stop` without sound.
+    autostop: bool,
+    /// The last moment either side was heard (or the meeting began, or the
+    /// person came back to it).
+    last_sound: Instant,
+    /// Auto-stop has begun stopping the meeting.
+    autostopping: bool,
 }
 
 type OnFinished = Arc<dyn Fn(&Path) + Send + Sync>;
+/// Called with the two levels (0 to 1) of every recorder report and the
+/// meeting time (ms) it was made at.
+type OnLevel = Arc<dyn Fn(f32, f32, u64) + Send + Sync>;
 type OnMoved = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
 
 struct LiveConfig {
@@ -160,8 +189,12 @@ pub struct Meetings {
     on_change: Arc<dyn Fn() + Send + Sync>,
     on_finished: Option<OnFinished>,
     on_moved: Option<OnMoved>,
+    on_level: Option<OnLevel>,
     live: Option<Arc<LiveConfig>>,
     max_piece: MaxPiece,
+    /// A new recording starts with Auto-stop on (Settings).
+    autostop_default: Arc<AtomicBool>,
+    silence_stop: Duration,
     stop_timeout: Duration,
     restart_delay: Duration,
 }
@@ -178,8 +211,11 @@ impl Meetings {
             on_change: Arc::from(on_change),
             on_finished: None,
             on_moved: None,
+            on_level: None,
             live: None,
             max_piece: MaxPiece::default(),
+            autostop_default: Arc::default(),
+            silence_stop: SILENCE_STOP,
             // Finishing pads a pause up to Stop: about 8 s for an hour.
             stop_timeout: Duration::from_secs(30),
             restart_delay: Duration::from_secs(1),
@@ -198,6 +234,13 @@ impl Meetings {
         {
             moved(from, to);
         }
+    }
+
+    /// Called with the two levels of every recorder report (10 a second) and
+    /// the meeting time they belong to.
+    pub fn with_level(mut self, on_level: OnLevel) -> Self {
+        self.on_level = Some(on_level);
+        self
     }
 
     pub fn with_finished(mut self, on_finished: OnFinished) -> Self {
@@ -233,6 +276,11 @@ impl Meetings {
         self.max_piece.set_ms(ms);
     }
 
+    /// Whether a new recording starts with Auto-stop on.
+    pub fn set_autostop_default(&self, on: bool) {
+        self.autostop_default.store(on, Ordering::Relaxed);
+    }
+
     /// Where meeting folders go.
     pub fn root(&self) -> &Path {
         &self.root
@@ -259,6 +307,9 @@ impl Meetings {
             last_dir: inner.last_dir.clone(),
             last_live: inner.last_live,
             name: None,
+            muted: false,
+            autostop: false,
+            stops_in_ms: None,
         };
         if let Some(m) = &inner.state {
             status.state = if m.paused {
@@ -274,6 +325,14 @@ impl Meetings {
             status.mic_name = m.mic_name.clone();
             status.live = m.live.is_some();
             status.live_warning = m.live_warning;
+            status.muted = m.muted;
+            status.autostop = m.autostop;
+            if m.autostop && !m.paused && !m.stopping {
+                let left = self.silence_stop.saturating_sub(m.last_sound.elapsed());
+                if left <= SILENCE_WARNING.min(self.silence_stop) {
+                    status.stops_in_ms = Some(left.as_millis() as u64);
+                }
+            }
         }
         status
     }
@@ -428,6 +487,10 @@ impl Meetings {
                     mic_name: None,
                     live,
                     live_warning: None,
+                    muted: false,
+                    autostop: self.autostop_default.load(Ordering::Relaxed),
+                    last_sound: Instant::now(),
+                    autostopping: false,
                 });
                 Ok(())
             }
@@ -482,6 +545,9 @@ impl Meetings {
             return;
         }
         m.paused = paused;
+        if !paused {
+            m.last_sound = Instant::now();
+        }
         if let Some(run) = m.run.as_mut() {
             send(run, if paused { "pause" } else { "resume" });
         }
@@ -494,6 +560,78 @@ impl Meetings {
         }
         drop(inner);
         (self.on_change)();
+    }
+
+    /// Mutes or unmutes the microphone alone: while muted nothing of it is
+    /// recorded (its time is silence in `me.m4a`), the computer's sound goes
+    /// on, and only the other side counts for Auto-stop.
+    pub fn set_muted(&self, muted: bool) {
+        let mut inner = self.lock();
+        let Some(m) = inner.state.as_mut() else {
+            return;
+        };
+        if m.stopping || m.muted == muted {
+            return;
+        }
+        m.muted = muted;
+        m.last_sound = Instant::now();
+        if let Some(run) = m.run.as_mut() {
+            send(run, if muted { "mute" } else { "unmute" });
+        }
+        drop(inner);
+        (self.on_change)();
+    }
+
+    /// Turns Auto-stop on or off for the meeting recording now; on, the
+    /// wait starts over.
+    pub fn set_autostop(&self, on: bool) {
+        let mut inner = self.lock();
+        let Some(m) = inner.state.as_mut() else {
+            return;
+        };
+        if m.stopping || m.autostop == on {
+            return;
+        }
+        m.autostop = on;
+        m.last_sound = Instant::now();
+        drop(inner);
+        (self.on_change)();
+    }
+
+    /// A level from the helper: sound keeps the meeting going; the wait for
+    /// silence runs out in a Stop of its own thread (the reader must go on
+    /// reading while the helper finishes).
+    fn heard(&self, generation: u64, me: f32, them: f32) {
+        let stop = {
+            let mut inner = self.lock();
+            if inner.generation != generation {
+                return;
+            }
+            let Some(m) = inner.state.as_mut() else {
+                return;
+            };
+            if m.paused || m.stopping {
+                return;
+            }
+            if them >= SOUND_THEM || (!m.muted && me >= SOUND_ME) {
+                m.last_sound = Instant::now();
+                return;
+            }
+            let quiet =
+                m.autostop && !m.autostopping && m.last_sound.elapsed() >= self.silence_stop;
+            if quiet {
+                m.autostopping = true;
+            }
+            quiet
+        };
+        if stop {
+            log::info!(
+                "meeting recording stopped by itself: {} s without sound",
+                self.silence_stop.as_secs()
+            );
+            let this = self.handle();
+            std::thread::spawn(move || this.stop());
+        }
     }
 
     /// Stops the recording and returns once its files are final: the helper
@@ -686,8 +824,11 @@ impl Meetings {
             on_change: self.on_change.clone(),
             on_finished: self.on_finished.clone(),
             on_moved: self.on_moved.clone(),
+            on_level: self.on_level.clone(),
             live: self.live.clone(),
             max_piece: self.max_piece.clone(),
+            autostop_default: self.autostop_default.clone(),
+            silence_stop: self.silence_stop,
             stop_timeout: self.stop_timeout,
             restart_delay: self.restart_delay,
         }
@@ -707,6 +848,20 @@ impl Meetings {
             if let Event::Pcm { track, ms, samples } = &event {
                 if let Some(live) = &live {
                     live.push(*track, *ms, samples);
+                }
+                return;
+            }
+            if let Event::Level { me, them } = &event {
+                self.heard(generation, *me, *them);
+                if let Some(on_level) = &self.on_level {
+                    let at = self
+                        .lock()
+                        .state
+                        .as_ref()
+                        .map(|m| m.started.elapsed().as_millis() as u64);
+                    if let Some(at) = at {
+                        on_level(*me, *them, at);
+                    }
                 }
                 return;
             }
@@ -834,11 +989,12 @@ impl Meetings {
             return;
         }
         m.restarts += 1;
-        let (dir, part, start_ms, paused, live) = (
+        let (dir, part, start_ms, paused, muted, live) = (
             m.dir.clone(),
             m.restarts,
             m.started.elapsed().as_millis() as u64,
             m.paused,
+            m.muted,
             m.live.clone(),
         );
         let mic = inner.mic.clone();
@@ -847,6 +1003,9 @@ impl Meetings {
                 log::info!("yogurt-audio restarted as part {part}");
                 if paused {
                     send(&mut run, "pause");
+                }
+                if muted {
+                    send(&mut run, "mute");
                 }
                 if let Some(m) = inner.state.as_mut() {
                     m.run = Some(run);
@@ -1185,6 +1344,102 @@ exit 0
         f.meetings.resume();
         assert_eq!(f.changes.load(Ordering::SeqCst), before + 2);
         f.meetings.stop();
+    }
+
+    /// Feeds the meeting levels every 20 ms for `ms`.
+    fn hear(f: &Fake, me: f32, them: f32, ms: u64) {
+        let generation = f.meetings.lock().generation;
+        let until = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < until && f.meetings.status().state != State::Idle {
+            f.meetings.heard(generation, me, them);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn quiet_fake(autostop: bool) -> Fake {
+        let mut f = fake(Opts::default());
+        f.meetings.silence_stop = Duration::from_millis(300);
+        f.meetings.set_autostop_default(autostop);
+        f
+    }
+
+    #[test]
+    fn silence_stops_a_meeting_that_has_auto_stop() {
+        let f = quiet_fake(true);
+        f.meetings.start().unwrap();
+        assert!(f.meetings.status().autostop);
+        hear(&f, 0.0, 0.0, 3000);
+        wait_for("stopped by silence", || {
+            f.meetings.status().state == State::Idle
+        });
+        assert!(log(&f).contains("stdin stop"));
+    }
+
+    #[test]
+    fn silence_never_stops_a_meeting_without_auto_stop() {
+        let f = quiet_fake(false);
+        f.meetings.start().unwrap();
+        hear(&f, 0.0, 0.0, 700);
+        assert_eq!(f.meetings.status().state, State::Recording);
+        // The meeting's own choice wins over the default.
+        f.meetings.set_autostop(true);
+        hear(&f, 0.0, 0.0, 3000);
+        wait_for("stopped by silence", || {
+            f.meetings.status().state == State::Idle
+        });
+    }
+
+    #[test]
+    fn sound_from_either_side_keeps_the_meeting_going() {
+        let f = quiet_fake(true);
+        f.meetings.start().unwrap();
+        hear(&f, 0.0, 0.5, 700);
+        assert_eq!(f.meetings.status().state, State::Recording, "them");
+        hear(&f, 0.5, 0.0, 700);
+        assert_eq!(f.meetings.status().state, State::Recording, "me");
+        f.meetings.stop();
+    }
+
+    #[test]
+    fn a_muted_microphone_does_not_count_as_sound() {
+        let f = quiet_fake(true);
+        f.meetings.start().unwrap();
+        f.meetings.set_muted(true);
+        assert!(f.meetings.status().muted);
+        hear(&f, 0.9, 0.0, 3000);
+        wait_for("stopped by silence", || {
+            f.meetings.status().state == State::Idle
+        });
+        let log = log(&f);
+        assert!(log.contains("stdin mute"), "{log}");
+    }
+
+    #[test]
+    fn a_pause_is_not_silence_and_the_end_is_announced() {
+        let f = quiet_fake(true);
+        f.meetings.start().unwrap();
+        f.meetings.pause();
+        hear(&f, 0.0, 0.0, 700);
+        assert_eq!(f.meetings.status().state, State::Paused);
+        f.meetings.resume();
+        // The wait is shorter than the last minute: the countdown shows.
+        assert!(f.meetings.status().stops_in_ms.is_some());
+        f.meetings.stop();
+    }
+
+    #[test]
+    fn unmute_reaches_the_helper_and_a_restart_keeps_the_mute() {
+        let f = fake(Opts {
+            crash: "0",
+            ..Opts::default()
+        });
+        f.meetings.start().unwrap();
+        f.meetings.set_muted(true);
+        wait_for("restart", || log(&f).contains("--part 1 --start-ms"));
+        wait_for("mute again", || log(&f).matches("stdin mute").count() >= 1);
+        f.meetings.set_muted(false);
+        f.meetings.stop();
+        assert!(log(&f).contains("stdin unmute"));
     }
 
     #[test]

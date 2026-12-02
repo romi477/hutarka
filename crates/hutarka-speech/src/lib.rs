@@ -60,6 +60,4 @@ pub fn run_worker_if_asked() {
 }
 
 mod dictionary;
-pub use dictionary::{
-    Dictionary, EXAMPLE, Found, FoundKind, literal_variant, mentions, prompt_block,
-};
+pub use dictionary::{Dictionary, EXAMPLE, Found, FoundKind, prompt_block};

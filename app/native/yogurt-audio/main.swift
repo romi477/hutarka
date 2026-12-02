@@ -1,7 +1,7 @@
 // Copied from Yogurt (MIT), app/native/yogurt-audio/main.swift:
 // https://github.com/FrigadeHQ/yogurt/blob/26e49a41f7a3d87acb9761ca76d5d27314d963d3/app/native/yogurt-audio/main.swift
 // Changed in Hutarka: the error and system-audio lines below; Stop pads both files to the meeting's time (a Stop
-// while paused kept the pause out); join skips an empty first part too.
+// while paused kept the pause out); join skips an empty first part too; mute and unmute.
 //
 // Yogurt's recorder: the microphone (AVAudioEngine, shared with the call app: no voice processing, which silenced
 // Zoom's mic) and the computer's sound (a Core Audio process tap on every process except Yogurt,
@@ -23,7 +23,9 @@
 //   {"t":"error","track":"me"|"them","message":string}   that track's file could not be opened, written or finished
 //   {"t":"speech","track":"me"|"them","final":bool,"startMs","endMs","text","words":[{"text","startMs","endMs"}]}  Apple's on-device speech (record --speech LOCALE, macOS 26)
 // yogurt-audio speech-locales → {"available","supported":[bcp47],"installed":[bcp47]}; speech-install LOCALE → {"installed":bool}
-// stdin: pause, resume, stop (end of input also stops), mic UID or mic auto (switch without stopping). Problems go to stderr.
+// stdin: pause, resume, stop (end of input also stops), mute, unmute (the microphone alone: nothing of it is recorded, its time
+// is silence in me.m4a and its level 0; the computer's sound goes on), mic UID or mic auto (switch without stopping).
+// Problems go to stderr.
 import AVFoundation
 import Speech
 import CoreAudio
@@ -700,7 +702,7 @@ let testing = ProcessInfo.processInfo.environment["YOGURT_AUDIO_TEST"] == "1"
 final class Recorder {
   let me: Track, them: Track
   var mic: Mic!, sys: SystemAudio!
-  var paused = false, finishing = false, sysAllowed = true
+  var paused = false, muted = false, finishing = false, sysAllowed = true
   var timer: DispatchSourceTimer?
   var micRebuild: DispatchWorkItem?, sysRebuild: DispatchWorkItem?
   /// mic starts that failed in a row (retryMic)
@@ -712,7 +714,7 @@ final class Recorder {
 
   init(dir: URL) {
     me = Track("me", dir: dir); them = Track("them", dir: dir)
-    mic = Mic { [unowned self] b in if !self.paused && !self.finishing { self.me.append(b) } }
+    mic = Mic { [unowned self] b in if !self.paused && !self.muted && !self.finishing { self.me.append(b) } }
     sys = SystemAudio { [unowned self] b, heard in if !self.paused && !self.finishing { self.them.append(b, heardMs: heard) } }
     sys.onRateChange = { [unowned self] in self.rebuildSystem() }
   }
@@ -760,7 +762,7 @@ final class Recorder {
     t.schedule(deadline: .now() + 0.1, repeating: 0.1)
     t.setEventHandler { [unowned self] in
       if self.finishing { return }
-      send(["t": "level", "me": self.paused ? 0 : self.me.level(), "them": self.paused ? 0 : self.them.level()])
+      send(["t": "level", "me": self.paused || self.muted ? 0 : self.me.level(), "them": self.paused ? 0 : self.them.level()])
     }
     t.resume(); timer = t
 
@@ -876,6 +878,8 @@ final class Recorder {
     switch c {
     case "pause": paused = true; me.flushPending(); them.flushPending()
     case "resume": paused = false; me.resync(); them.resync()
+    case "mute": if !muted { muted = true; me.flushPending() }
+    case "unmute": if muted { muted = false; me.resync() }
     case "stop": finish()
     case _ where c.hasPrefix("mic "): chooseMic(String(c.dropFirst(4)).trimmingCharacters(in: .whitespaces))
     // local measurements only (YOGURT_AUDIO_TEST=1): the engine stopped as a configuration change stops it, then

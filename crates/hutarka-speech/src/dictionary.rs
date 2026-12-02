@@ -94,8 +94,8 @@ impl Dictionary {
             .ok_or("no \"→\"")?;
         let written = written.trim();
         if written.is_empty() {
-            // An unfinished rule, as "Add to dictionary" leaves it: heard
-            // variants are valid, the written form is still to be typed.
+            // An unfinished rule: heard variants are valid, the written form
+            // is still to be typed.
             heard
                 .split(',')
                 .try_for_each(|form| Variant::parse(form.trim(), 0).map(drop))?;
@@ -448,19 +448,6 @@ impl Variant {
     }
 }
 
-/// Convert History text to a single literal variant, trimming punctuation at
-/// the ends. Internal punctuation would change where the rule can match.
-pub fn literal_variant(text: &str) -> Option<String> {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let tokens = words(&flat);
-    let first = tokens.first()?.range.start;
-    let last = tokens.last()?.range.end;
-    tokens[1..]
-        .iter()
-        .all(|word| word.joined)
-        .then(|| flat[first..last].to_owned())
-}
-
 /// `#` starts a comment at the line start or after whitespace, so a written
 /// form such as `C#` keeps its `#`.
 fn strip_comment(line: &str) -> &str {
@@ -648,28 +635,6 @@ pub fn prompt_block(found: &[Found]) -> Option<String> {
         );
     }
     Some(block)
-}
-
-/// Whether a rule already lists this heard text as a variant (an unfinished
-/// rule counts), compared like the matcher does.
-pub fn mentions(file: &str, heard: &str) -> bool {
-    let heard = folded(normalized_lower(
-        &heard.split_whitespace().collect::<Vec<_>>().join(" "),
-    ));
-    file.lines().any(|line| {
-        let line = strip_comment(line);
-        line.split_once('\u{2192}')
-            .or_else(|| line.split_once("->"))
-            .is_some_and(|(variants, _)| {
-                variants.split(',').any(|form| {
-                    let form = form.trim();
-                    let form = form.strip_suffix('*').unwrap_or(form);
-                    folded(normalized_lower(
-                        &form.split_whitespace().collect::<Vec<_>>().join(" "),
-                    )) == heard
-                })
-            })
-    })
 }
 
 #[cfg(test)]
@@ -870,13 +835,6 @@ broken line
     }
 
     #[test]
-    fn a_mixed_variant_in_the_file_is_listed_as_the_same_word() {
-        assert!(mentions("Теlegraм → Telegram\n", "telegram"));
-        assert!(mentions("telegram → Telegram\n", "Теlegraм"));
-        assert!(!mentions("telegram → Telegram\n", "телеграм"));
-    }
-
-    #[test]
     fn a_hash_inside_a_rule_is_not_a_comment() {
         let (d, errors) = Dictionary::parse("си шарп → C# # язык\n# → x\nf шарп → F#");
         assert!(errors.is_empty());
@@ -889,9 +847,6 @@ broken line
         let (d, errors) = Dictionary::parse("фраза один →\nфраза два → \n");
         assert!(errors.is_empty() && d.is_empty());
         assert!(!Dictionary::parse("a,, →").1.is_empty());
-        assert!(mentions("# x\nФраза Один →\n", "фраза   один"));
-        assert!(mentions("a, b* → c", "B"));
-        assert!(!mentions("a → c # b", "b"));
     }
 
     #[test]
@@ -915,7 +870,6 @@ broken line
         assert_eq!(d.apply("вай-фай-роутер who's"), "вай-фай-роутер who is");
         assert!(Dictionary::parse("-ab → x").1.len() == 1);
         assert!(Dictionary::parse("ab- → x").1.len() == 1);
-        assert_eq!(literal_variant("«don't»").as_deref(), Some("don't"));
     }
 
     fn seg(start_ms: u64, end_ms: u64, text: &str) -> Segment {

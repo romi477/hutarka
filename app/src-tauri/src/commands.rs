@@ -197,6 +197,12 @@ pub fn history_list(skip: usize, limit: usize) -> Vec<crate::journal::DictationR
     crate::journal::recent_dictations(&crate::journal::journal_root(), skip, limit)
 }
 
+/// Translator lookups for the History window, newest first.
+#[tauri::command]
+pub fn history_lookups(skip: usize, limit: usize) -> Vec<crate::journal::LookupEntry> {
+    crate::journal::recent_lookups(&crate::journal::journal_root(), skip, limit)
+}
+
 #[tauri::command]
 pub fn history_copy(app: AppHandle, text: String) -> Result<(), String> {
     crate::paste::copy_text(&app, &text)
@@ -314,6 +320,19 @@ pub fn set_live_cut(app: AppHandle, seconds: u64) -> Result<(), String> {
     })?;
     app.state::<crate::meeting::Meetings>()
         .set_max_piece_ms(seconds * 1000);
+    Ok(())
+}
+
+/// Settings › Audio capture: new meeting recordings start with Auto-stop on
+/// (a recording now keeps its own choice).
+#[tauri::command]
+pub fn set_stop_on_silence(app: AppHandle, on: bool) -> Result<(), String> {
+    save_settings(&app, |s| {
+        s.stop_on_silence = on;
+        Ok(())
+    })?;
+    app.state::<crate::meeting::Meetings>()
+        .set_autostop_default(on);
     Ok(())
 }
 

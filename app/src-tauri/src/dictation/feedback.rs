@@ -250,6 +250,13 @@ pub fn apply(app: &AppHandle, state: &PanelState) {
         .lock()
         .map(|mut shown| std::mem::replace(&mut *shown, state.clone()))
         .unwrap_or(PanelState::Hidden);
+    crate::tray::dictating(
+        app,
+        match state {
+            PanelState::Recording { mode, .. } => Some(mode.clone()),
+            _ => None,
+        },
+    );
     if let Some(sound) = cue(&previous, state) {
         let _ = app.run_on_main_thread(move || play(sound));
     }
