@@ -49,7 +49,7 @@ pub enum PanelState {
         mode: String,
     },
     /// Not pasted (the field changed, or no Accessibility): menu bar ›
-    /// Recent dictations pastes it later. Never left on the clipboard.
+    /// Open Dictation pastes it later. Never left on the clipboard.
     NotPasted {
         mode: String,
     },
@@ -593,7 +593,7 @@ fn current(app: &AppHandle, id: u64) -> bool {
 
 /// Pastes `text` when `target` is still where the cursor is; the clipboard
 /// is given back afterwards. True when pasted; otherwise nothing changes
-/// (the text stays in the menu's Recent dictations).
+/// (the text stays in the menu's Open Dictation).
 fn deliver(app: &AppHandle, text: &str, target: Option<&Target>) -> Result<bool, String> {
     let now = Target::capture();
     if target.is_some() && selection::accessibility_trusted() && should_paste(target, now.as_ref())

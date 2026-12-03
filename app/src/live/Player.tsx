@@ -80,6 +80,10 @@ export const Player = forwardRef<
   const [time, setTime] = useState(0);
   const [following, setFollowing] = useState(true);
   const [available, setAvailable] = useState(false);
+  /** Tracks switched off by a click on their name: still clocked, not heard. */
+  const [off, setOff] = useState<Record<Track, boolean>>({ me: false, them: false });
+  const offRef = useRef(off);
+  offRef.current = off;
   const props = useRef({ muted, hidden, recording, durationMs, onCursor });
   props.current = { muted, hidden, recording, durationMs, onCursor };
   const playingRef = useRef(false);
@@ -144,8 +148,12 @@ export const Player = forwardRef<
     // Strips.
     const cols = Math.max(1, Math.floor(w / (BAR + GAP)));
     const tracks: { key: Track; color: string; dim: boolean }[] = [
-      { key: "me", color: color("--accent"), dim: props.current.muted && props.current.recording },
-      { key: "them", color: color("--fg-2"), dim: false },
+      {
+        key: "me",
+        color: color("--accent"),
+        dim: (props.current.muted && props.current.recording) || offRef.current.me,
+      },
+      { key: "them", color: color("--fg-2"), dim: offRef.current.them },
     ];
     tracks.forEach(({ key, color: fill, dim }, row) => {
       const mid = RULER + row * ROW + ROW / 2;
@@ -199,6 +207,8 @@ export const Player = forwardRef<
         return a;
       };
       audio.current = { me: make(), them: make() };
+      audio.current.me.muted = offRef.current.me;
+      audio.current.them.muted = offRef.current.them;
     }
     return audio.current;
   };
@@ -426,7 +436,15 @@ export const Player = forwardRef<
       colors.removeEventListener("change", draw);
     };
   }, [draw]);
-  useEffect(draw, [muted, hidden, durationMs, draw]);
+  useEffect(draw, [muted, hidden, durationMs, off, draw]);
+  // A track switched off keeps playing in step, silently.
+  useEffect(() => {
+    const a = audio.current;
+    if (a) {
+      a.me.muted = off.me;
+      a.them.muted = off.them;
+    }
+  }, [off]);
   useEffect(
     () => () => {
       const a = audio.current;
@@ -580,12 +598,30 @@ export const Player = forwardRef<
           className="flex shrink-0 flex-col text-[11px]"
           style={{ color: "var(--muted)", height: HEIGHT, paddingTop: RULER }}
         >
-          <span className="flex items-center" style={{ height: ROW }}>
-            {muted && recording ? "Me · muted" : "Me"}
-          </span>
-          <span className="flex items-center" style={{ height: ROW }}>
-            Them
-          </span>
+          {(["me", "them"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              className="flex items-center rounded px-0.5 text-left hover:opacity-80"
+              style={{
+                height: ROW,
+                color: off[key] ? "var(--off)" : undefined,
+                textDecoration: off[key] ? "line-through" : undefined,
+                textDecorationColor: "var(--off)",
+                textDecorationThickness: "2px",
+              }}
+              title={
+                off[key]
+                  ? `Play the ${key === "me" ? "microphone" : "computer's sound"} again`
+                  : `Switch off the ${key === "me" ? "microphone" : "computer's sound"} in the player`
+              }
+              aria-label={key === "me" ? "Me" : "Them"}
+              aria-pressed={off[key]}
+              onClick={() => setOff((o) => ({ ...o, [key]: !o[key] }))}
+            >
+              {key === "me" ? (muted && recording ? "Me · muted" : "Me") : "Them"}
+            </button>
+          ))}
         </div>
         <canvas
           ref={canvas}

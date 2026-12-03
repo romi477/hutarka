@@ -228,16 +228,40 @@ pub fn open(app: &AppHandle) {
     show(app);
 }
 
+/// The screen the meeting window opens on: the one holding the mouse (the
+/// menu bar icon or a window was just clicked), else the main one.
+fn screen(app: &AppHandle) -> Option<tauri::Monitor> {
+    app.cursor_position()
+        .ok()
+        .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
+
 /// Narrowest the meeting window goes: a third of the screen's width, never
 /// below `NARROW`.
 fn min_width(app: &AppHandle) -> f64 {
-    let third = app
-        .primary_monitor()
-        .ok()
-        .flatten()
+    let third = screen(app)
         .map(|m| m.size().width as f64 / m.scale_factor() / 3.0)
         .unwrap_or(NARROW);
     third.round().max(NARROW)
+}
+
+/// Height of a window's title bar, which the inner size leaves out.
+const TITLE_BAR: f64 = 28.0;
+
+/// Where a new meeting window opens, in logical pixels: the left edge of the
+/// screen's usable area, as high as that area (under the menu bar, above the
+/// Dock). `None` when no screen is known: the system places it.
+fn left_side(app: &AppHandle) -> Option<(f64, f64, f64)> {
+    let monitor = screen(app)?;
+    let scale = monitor.scale_factor();
+    let work = monitor.work_area();
+    let height = (work.size.height as f64 / scale - TITLE_BAR).max(240.0);
+    Some((
+        work.position.x as f64 / scale,
+        work.position.y as f64 / scale,
+        height.round(),
+    ))
 }
 
 /// Shows the Live window on `dir`, a meeting opened from History.
@@ -254,24 +278,29 @@ fn show(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(app, LIVE, WebviewUrl::App("src/live/index.html".into()))
-        .title(
-            current(app)
-                .0
-                .as_deref()
-                .map(meeting::name::label)
-                .unwrap_or_else(|| "Meeting".into()),
-        )
-        .inner_size(
-            if app.state::<AppState>().settings().meeting_translate {
-                WIDE
-            } else {
-                min_width(app)
-            },
-            520.0,
-        )
-        .min_inner_size(min_width(app), 240.0)
-        .build();
+    let side = left_side(app);
+    let mut builder =
+        WebviewWindowBuilder::new(app, LIVE, WebviewUrl::App("src/live/index.html".into()))
+            .title(
+                current(app)
+                    .0
+                    .as_deref()
+                    .map(meeting::name::label)
+                    .unwrap_or_else(|| "Meeting".into()),
+            )
+            .inner_size(
+                if app.state::<AppState>().settings().meeting_translate {
+                    WIDE
+                } else {
+                    min_width(app)
+                },
+                side.map_or(520.0, |(_, _, height)| height),
+            )
+            .min_inner_size(min_width(app), 240.0);
+    if let Some((x, y, _)) = side {
+        builder = builder.position(x, y);
+    }
+    let built = builder.build();
     match built {
         Ok(window) => {
             let _ = window.set_focus();

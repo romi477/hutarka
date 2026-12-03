@@ -100,7 +100,7 @@ fn append_dictation(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         menu.append(&dictate)?;
     }
     let recent = app.state::<Dictation>().recent();
-    let submenu = Submenu::with_id(app, "recent", "Recent dictations", !recent.is_empty())?;
+    let submenu = Submenu::with_id(app, "recent", "Open Dictation", !recent.is_empty())?;
     for record in recent.iter().take(RECENT) {
         // Named by the record, not its place: a dictation that finishes while
         // the menu is open moves every place down.
@@ -126,12 +126,7 @@ fn append_translator(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         None::<&str>,
     )?)?;
     let recent = crate::journal::recent_lookups(&crate::journal::journal_root(), 0, RECENT);
-    let submenu = Submenu::with_id(
-        app,
-        "translations",
-        "Recent translations",
-        !recent.is_empty(),
-    )?;
+    let submenu = Submenu::with_id(app, "translations", "Open Translation", !recent.is_empty())?;
     for entry in &recent {
         submenu.append(&MenuItem::with_id(
             app,
@@ -237,7 +232,7 @@ fn time_line(status: &meeting::Status) -> String {
 }
 
 /// The meeting items: Record, or the recording's time with Pause/Resume and
-/// Stop; a warning or error line; Recent meetings (the folder itself opens from Settings › Audio capture).
+/// Stop; a warning or error line; Open Meeting (the folder itself opens from Settings › Audio capture).
 fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     let meetings = app.state::<Meetings>();
     let status = meetings.status();
@@ -320,7 +315,7 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         menu.append(&MenuItem::new(app, notice, false, None::<&str>)?)?;
     }
     let recent = meeting::folders::recent(meetings.root(), RECENT);
-    let submenu = Submenu::with_id(app, "meetings", "Recent meetings", !recent.is_empty())?;
+    let submenu = Submenu::with_id(app, "meetings", "Open Meeting", !recent.is_empty())?;
     for dir in &recent {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         submenu.append(&MenuItem::with_id(
@@ -540,7 +535,7 @@ fn rebuild_menu(app: &AppHandle) {
 /// Time for the menu to close and the app under it to have its field back.
 const PASTE_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Recent dictations and translations: into the app in front once the menu has closed.
+/// Open Dictation and translations: into the app in front once the menu has closed.
 fn paste_later(app: &AppHandle, text: String) {
     if !crate::selection::accessibility_trusted() {
         log::warn!("paste last dictation: no Accessibility permission");

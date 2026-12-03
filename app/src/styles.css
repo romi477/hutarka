@@ -24,6 +24,8 @@
   --field: #ffffff;
   --field-border: rgba(0, 0, 0, 0.24);
   --warn: #b25000;
+  /* A track switched off (the strike through its name). */
+  --off: #d70015;
   /* Voices on the other side of a meeting: muted, apart from the cyan of Me. */
   --voice-1: #a8559c;
   --voice-2: #9a7a12;
@@ -54,6 +56,7 @@
     --accent-soft: rgba(100, 210, 255, 0.16);
     --accent-ring: rgba(100, 210, 255, 0.4);
     --warn: #ff9f0a;
+    --off: #ff453a;
     --voice-1: #df9ad3;
     --voice-2: #e2c463;
     --voice-3: #a9abef;

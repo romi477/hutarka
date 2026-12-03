@@ -43,12 +43,15 @@ pub struct Seg {
 /// What a mic line's own audio says: the mic followed their track over it
 /// (correlated); it was no louder than the leak usually is (loud: little on
 /// it beyond their voice); it was nothing but their voice from the speakers
-/// (pure).
+/// (pure); it followed their track closely at the leak's level even though
+/// they spoke only a little inside the line (follows: enough to judge a
+/// scrap of a word by).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Moment {
     pub correlated: bool,
     pub loud: bool,
     pub pure: bool,
+    pub follows: bool,
 }
 
 /// Echo in this meeting as the audio shows it (`echo_detect.rs`).
@@ -217,6 +220,23 @@ fn echo_match(m: &Seg, them: &[Seg], audio: &mut dyn EchoAudio) -> Option<Confid
     let in_window = audio.correlated_at(ms)
         || audio.correlated_at((ms + me_end) / 2)
         || audio.correlated_at(me_end);
+    let mine = tokens(&m.text);
+    // A scrap of a word: judged on its own audio before anything else, as
+    // their voice may be too little in it for the checks below.
+    if !mine.is_empty() && mine.len() < MIN_TOKENS && !mine.iter().all(|w| is_ack(w)) {
+        // The canceller leaves a faint remnant of their voice, and the
+        // recognizer makes a word of it ("Interesting." from a Russian
+        // "Серьезно"): it matches nothing they said, but the mic over this
+        // scrap only followed their track, at the leak's level, while their
+        // line was running.
+        if span.is_some_and(|s| s.follows)
+            && them
+                .iter()
+                .any(|o| t(o.start_ms) < me_end && t(o.end_ms) > ms)
+        {
+            return Some(Confidence::Uncertain);
+        }
+    }
     let passes = match span {
         Some(s) => (s.correlated || in_window) && s.loud,
         None => in_window,
@@ -224,7 +244,6 @@ fn echo_match(m: &Seg, them: &[Seg], audio: &mut dyn EchoAudio) -> Option<Confid
     if !passes {
         return None;
     }
-    let mine = tokens(&m.text);
     // Nothing on the mic but their voice from the speakers, and their line
     // at that moment has most of its words: an echo at a lower word bar.
     // Never on the audio alone.
@@ -369,6 +388,7 @@ mod tests {
             correlated,
             loud,
             pure,
+            ..Moment::default()
         })
     }
 
@@ -608,6 +628,33 @@ mod tests {
         assert!(dropped(m(), &them, with(|_| true, true)));
         assert!(!dropped(m(), &them, with(|_| false, true)));
         assert!(!dropped(m(), &them, with(|_| true, false)));
+    }
+
+    #[test]
+    fn a_scrap_the_mic_only_followed_is_echo_whatever_the_words() {
+        // The canceller's remnant of "Серьезно" read as "Interesting".
+        let them = [span("Серьезно.", 17_633, 18_273)];
+        let follows = || Fake {
+            over: Some(Moment {
+                follows: true,
+                ..Moment::default()
+            }),
+            ..ECHO
+        };
+        assert!(dropped(
+            span("Interesting.", 17_569, 17_969),
+            &them,
+            follows()
+        ));
+        // Not while they are silent, not for a reply, not without the audio.
+        assert!(!dropped(
+            span("Interesting.", 30_000, 30_400),
+            &them,
+            follows()
+        ));
+        assert!(!dropped(span("Okay.", 17_569, 17_969), &them, follows()));
+        assert!(!dropped(span("Interesting.", 17_569, 17_969), &them, ECHO));
+        assert!(!dropped(span("Interesting.", 17_569, 17_969), &them, NONE));
     }
 
     #[test]

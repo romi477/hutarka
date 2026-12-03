@@ -719,6 +719,20 @@ export function Live() {
       ? runChoice?.language
       : language;
   const progress = job?.progress;
+  // Short in the row, which must not wrap; the tooltip says it in full.
+  const progressText =
+    job?.state === "waiting"
+      ? job.kind === "voices" ? "Waiting to find voices" : "Waiting for the other transcription"
+      : job?.kind === "voices" ? "Finding voices…"
+      : progress
+        ? `Transcribing ${progress.track}: ${clock(progress.doneMs)} of ${clock(progress.totalMs)}`
+        : "Transcribing…";
+  const progressShort =
+    job?.state === "running" && job.kind !== "voices" && progress
+      ? `${progress.track} ${clock(progress.doneMs)} / ${clock(progress.totalMs)}`
+      : job?.state === "waiting"
+        ? "Waiting…"
+        : progressText;
   const problem = [
     error || job?.error || status?.error,
     status?.voiceError,
@@ -869,89 +883,76 @@ export function Live() {
             </select>
           </label>
         )}
-        {chosen &&
-          status?.folder &&
-          (!liveNow || status.mode === "live") &&
-          !busy && (
-            <label
-              className="tool text-[12px]"
-              title="Speech recognition model for both tracks"
+        {chosen && status?.folder && (!liveNow || status.mode === "live") && (
+          <label
+            className="tool text-[12px]"
+            title="Meeting language: the speech recognition model for both tracks"
+          >
+            Language
+            <select
+              value={chosen}
+              disabled={busy}
+              onChange={(e) => {
+                const next = e.target.value as MeetingLanguage;
+                if (liveNow) chooseLanguage(next);
+                else setRunChoice({ folder: status.folder, language: next });
+              }}
+              className="h-6 rounded-md border px-1.5 text-[12px] disabled:opacity-50"
+              style={{
+                background: "var(--field)",
+                borderColor: "var(--border)",
+              }}
             >
-              Meeting language
-              <select
-                value={chosen}
-                onChange={(e) => {
-                  const next = e.target.value as MeetingLanguage;
-                  if (liveNow) chooseLanguage(next);
-                  else setRunChoice({ folder: status.folder, language: next });
-                }}
-                className="h-6 rounded-md border px-1.5 text-[12px]"
-                style={{
-                  background: "var(--field)",
-                  borderColor: "var(--border)",
-                }}
-              >
-                {LANGUAGES.map((l) => (
-                  <option
-                    key={l.value}
-                    value={l.value}
-                    disabled={!ready(l.model)}
-                  >
-                    {l.label}
-                    {models.length > 0 && !ready(l.model)
-                      ? " (model not downloaded)"
-                      : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        {!liveNow &&
-          status?.folder &&
-          (busy ? (
-            <div className="tool">
-              <span className="text-[12px]" role="status">
-                {job.state === "waiting"
-                  ? job.kind === "voices" ? "Waiting to find voices" : "Waiting for the other transcription"
-                  : job.kind === "voices" ? "Finding voices…"
-                  : progress
-                    ? `Transcribing ${progress.track}: ${clock(progress.doneMs)} of ${clock(progress.totalMs)}`
-                    : "Transcribing…"}
-              </span>
-              <button
-                className={button}
-                onClick={() =>
+              {LANGUAGES.map((l) => (
+                <option
+                  key={l.value}
+                  value={l.value}
+                  disabled={!ready(l.model)}
+                >
+                  {l.label}
+                  {models.length > 0 && !ready(l.model)
+                    ? " (model not downloaded)"
+                    : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!liveNow && status?.folder && (
+          <div className="tool">
+            <ToggleButton
+              icon="transcribe"
+              label={
+                busy
+                  ? job.kind === "voices"
+                    ? "Finding voices: click to cancel"
+                    : "Transcribing: click to cancel"
+                  : "Transcribe: recognize the whole recording with the chosen language; usually better than the live text"
+              }
+              on={busy}
+              disabled={
+                !busy &&
+                !LANGUAGES.some((l) => l.value === chosen && ready(l.model))
+              }
+              onToggle={() => {
+                setError("");
+                if (busy)
                   transcribe
                     .cancel(status.folder)
-                    .catch((e) => setError(String(e)))
-                }
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <div className="tool">
-              <button
-                className={button}
-                disabled={
-                  !LANGUAGES.some((l) => l.value === chosen && ready(l.model))
-                }
-                onClick={() => {
-                  setError("");
-                  if (chosen)
-                    transcribe
-                      .start(status.folder, chosen)
-                      .catch((e) => setError(String(e)));
-                }}
-              >
-                Transcribe
-              </button>
-            </div>
-          ))}
-        {!liveNow && !busy && status?.voices === "none" && (
+                    .catch((e) => setError(String(e)));
+                else if (chosen)
+                  transcribe
+                    .start(status.folder, chosen)
+                    .catch((e) => setError(String(e)));
+              }}
+            />
+          </div>
+        )}
+        {!liveNow && status?.voices === "none" && (
           <div className="tool">
             <button
               className={button}
+              disabled={busy}
               onClick={() => {
                 setError("");
                 transcribe.findVoices(status.folder).catch((e) => setError(String(e)));
@@ -959,6 +960,18 @@ export function Live() {
             >
               Find voices
             </button>
+          </div>
+        )}
+        {!liveNow && status?.folder && busy && (
+          <div className="tool min-w-0 flex-1 basis-0">
+            <span
+              className="min-w-0 truncate text-[12px] tabular-nums"
+              style={{ color: "var(--muted)" }}
+              role="status"
+              title={progressText}
+            >
+              {progressShort}
+            </span>
           </div>
         )}
       </div>

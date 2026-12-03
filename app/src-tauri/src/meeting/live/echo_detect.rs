@@ -46,6 +46,10 @@ const STRONG_RATE: f64 = 0.55;
 /// A line is judged on its own audio only with this much of their speech
 /// inside it (blocks of 10 ms).
 const LINE_MIN_SPEAKING: usize = 20;
+/// A scrap of a word is judged on its own audio with this much of their
+/// speech inside it (blocks of 10 ms), if the mic followed it closely.
+const SCRAP_MIN_SPEAKING: usize = 10;
+const FOLLOW_CORR: f64 = 0.75;
 /// A lag behind this share of the correlated windows is one the room has.
 const KNOWN_LAG_SHARE: f64 = 0.2;
 const LAG_SLACK: i64 = 2;
@@ -300,7 +304,7 @@ impl EchoAudio for EchoDetector {
         }
         let them: Vec<f32> = (a..b).map(|i| self.at(THEM, i)).collect();
         let speaking = them.iter().filter(|&&v| v >= THEM_LOUD).count();
-        let verdict = if speaking < LINE_MIN_SPEAKING {
+        let verdict = if speaking < SCRAP_MIN_SPEAKING {
             Moment::default()
         } else {
             // The whole span, pauses included: the person's own words in the
@@ -321,10 +325,13 @@ impl EchoAudio for EchoDetector {
             let ratio = mean(&me) / mean(&them);
             let g = self.gain();
             let cover = speaking as f64 / (b - a).max(1) as f64;
+            let loud = ratio <= LOUD_RATIO * g;
+            let enough = speaking >= LINE_MIN_SPEAKING;
             Moment {
-                correlated: best >= CORRELATED,
-                loud: ratio <= LOUD_RATIO * g,
-                pure: best >= PURE_CORR && ratio <= PURE_RATIO * g && cover >= PURE_COVER,
+                correlated: enough && best >= CORRELATED,
+                loud: enough && loud,
+                pure: enough && best >= PURE_CORR && ratio <= PURE_RATIO * g && cover >= PURE_COVER,
+                follows: best >= FOLLOW_CORR && loud,
             }
         };
         self.verdicts.insert(key, verdict);
@@ -488,6 +495,28 @@ mod tests {
         let m = det.over(14_000, 18_000).expect("lag known");
         assert!(m.correlated && m.loud && m.pure, "{m:?}");
         assert_eq!(det.over(14_000, 18_000), Some(m));
+    }
+
+    #[test]
+    fn a_scrap_of_leak_follows_but_is_not_judged_pure() {
+        let them = bursts(24.0, 0.3, 1);
+        let mut det = run(&leak(&them, 0.3, 60), &them);
+        // 150 ms inside one of their bursts: too little of them for the
+        // whole-line verdicts, enough for a scrap.
+        let m = det.over(14_100, 14_250).expect("lag known");
+        assert!(m.follows && !m.correlated && !m.pure, "{m:?}");
+    }
+
+    #[test]
+    fn a_scrap_louder_than_the_leak_does_not_follow() {
+        let them = bursts(24.0, 0.3, 1);
+        let mut me = leak(&them, 0.3, 60);
+        for v in &mut me[14_100 * 16..14_250 * 16] {
+            *v *= 10.0;
+        }
+        let mut det = run(&me, &them);
+        let m = det.over(14_100, 14_250).expect("lag known");
+        assert!(!m.follows, "{m:?}");
     }
 
     #[test]

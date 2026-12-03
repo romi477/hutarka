@@ -161,7 +161,7 @@ export function AudioPane() {
           </span>
         )}
         <p className="m-0 text-[12px]" style={muted}>
-          One folder per meeting, named by its start time. Rename it freely; it still shows in Recent meetings while
+          One folder per meeting, named by its start time. Rename it freely; it still shows in Open Meeting while
           the name starts with the date.
         </p>
       </section>
