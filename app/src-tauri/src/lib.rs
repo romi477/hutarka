@@ -111,6 +111,7 @@ pub fn run() {
             commands::microphones,
             commands::set_microphone,
             commands::set_drop_final_period,
+            commands::set_lowercase_single_word,
             commands::set_stop_on_silence,
             commands::set_meeting_language,
             commands::set_live_cut,
@@ -199,6 +200,7 @@ pub fn run() {
             meetings.set_max_piece_ms(app.state::<AppState>().settings().live_cut_s * 1000);
             meetings.set_autostop_default(app.state::<AppState>().settings().stop_on_silence);
             app.manage(meetings);
+            quit_on_sigterm(handle);
             microphone::watch(handle);
             popup::create(handle)?;
             panel::create(handle)?;
@@ -239,6 +241,32 @@ pub fn start_meeting(app: &AppHandle, live: bool) -> Result<(), String> {
     }
     live_window::emit_status(app);
     result
+}
+
+/// Set by the SIGTERM handler; `quit_on_sigterm`'s thread acts on it.
+static TERMINATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn on_sigterm(_: libc::c_int) {
+    // Only an atomic store: all a signal handler may safely do.
+    TERMINATE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// SIGTERM (what `scripts/app.sh install` sends, since a menu bar app ignores
+/// the Apple-event quit) quits like the tray's Quit: a recording meeting is
+/// finished and joined first (`finish_meeting`) instead of being cut off.
+fn quit_on_sigterm(app: &AppHandle) {
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        libc::signal(libc::SIGTERM, on_sigterm as *const () as libc::sighandler_t);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        while !TERMINATE.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        log::info!("SIGTERM: quitting");
+        app.exit(0);
+    });
 }
 
 /// Quitting while a meeting records: its files are finished and joined

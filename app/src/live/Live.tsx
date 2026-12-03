@@ -1036,36 +1036,35 @@ export function Live() {
             </div>
             <div className="tool">
             <label
-              className="flex items-center gap-1.5 text-[12px]"
+              htmlFor="translate-auto"
+              className="text-[12px]"
               style={{ color: "var(--fg)" }}
               title="Translate the other side's lines without asking"
             >
-              <input
-                type="checkbox"
-                checked={autoOn}
-                onChange={(e) => chooseTranslate({ auto: e.target.checked })}
-                className="m-0 h-3.5 w-3.5"
-              />
               Auto
             </label>
             <select
-              aria-label="Lines Auto translates"
-              title="Essential: their lines of four words or more. Full: all their lines. Yours are never translated by Auto."
-              value={choice.selection}
-              disabled={!autoOn}
+              id="translate-auto"
+              title="None: only the lines you click. Essential: their lines of four words or more. Full: all their lines. Yours are never translated by Auto."
+              value={autoOn ? choice.selection : "none"}
               onChange={(e) =>
-                chooseTranslate({
-                  selection: e.target.value as TranslateChoice["selection"],
-                })
+                chooseTranslate(
+                  e.target.value === "none"
+                    ? { auto: false }
+                    : {
+                        auto: true,
+                        selection: e.target.value as TranslateChoice["selection"],
+                      },
+                )
               }
               className="h-6 rounded-md border px-1.5 text-[12px]"
               style={{
                 background: "var(--field)",
                 borderColor: "var(--border)",
                 color: "var(--fg)",
-                opacity: autoOn ? 1 : 0.5,
               }}
             >
+              <option value="none">None</option>
               <option value="essential">Essential</option>
               <option value="full">Full</option>
             </select>

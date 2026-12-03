@@ -103,6 +103,16 @@
   opacity: 0.45;
 }
 
+/* A box that is one big button: outlined in cyan when pointed at or focused,
+   like the buttons. */
+.hover-outline {
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.hover-outline:is(:hover, :has(:focus-visible)) {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
 /* Text fields: brighter than the panel and outlined, so they read as inputs;
    thin cyan border while typing. */
 .field {

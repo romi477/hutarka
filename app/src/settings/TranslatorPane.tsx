@@ -9,6 +9,7 @@ import {
   type PromptSpec,
   type SettingsView,
 } from "@/lib/api";
+import { IconButton } from "@/lib/icons";
 
 interface Item {
   group: string;
@@ -187,22 +188,19 @@ export function TranslatorPane({
                 </span>
               ) : (
                 <>
-                  <button
-                    type="button"
+                  <IconButton
+                    icon="star"
+                    label="Make default: every lookup starts with this language"
                     onClick={() =>
                       act(() => settings.setDefaultTarget(current.lang!), "Every lookup now starts here")
                     }
-                    className="btn h-[26px] shrink-0 whitespace-nowrap rounded-md px-3 text-[12px]"
-                  >
-                    Make default
-                  </button>
-                  <button
-                    type="button"
+                  />
+                  <IconButton
+                    icon="trash"
+                    label="Delete this language"
+                    warn
                     onClick={() => act(() => settings.removeTarget(current.lang!), "Removed")}
-                    className="btn h-[26px] shrink-0 whitespace-nowrap rounded-md px-3 text-[12px]"
-                  >
-                    Delete
-                  </button>
+                  />
                 </>
               )}
             </div>
@@ -271,13 +269,7 @@ export function TranslatorPane({
               {status}
             </span>
             <span className="flex-1" />
-            <button
-              type="button"
-              onClick={reset}
-              className="btn h-7 shrink-0 whitespace-nowrap rounded-md px-3 text-[12px]"
-            >
-              Reset to default
-            </button>
+            <IconButton icon="retry" label="Reset to default: bring back the shipped prompt" onClick={reset} />
           </div>
         </div>
       </div>

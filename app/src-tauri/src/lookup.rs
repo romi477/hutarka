@@ -11,7 +11,7 @@ use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::journal::{LookupRecord, append_lookup, journal_root};
-use crate::selection::{SelectionError, Target, read_selection};
+use crate::selection::{Anchor, SelectionError, Spot, Target, read_selection};
 use crate::session::Sessions;
 use crate::settings::{self, Settings, build_request};
 use crate::translator::{Kind, Lang, TextError, kind_for, prepare_text};
@@ -61,14 +61,21 @@ pub struct Snapshot {
     pub journal_error: String,
 }
 
+/// The app, window and focused element of the last selection read, and the
+/// selection itself when the app reports it through Accessibility. Without
+/// the selection, Replace cannot tell it from another one: Copy only.
+struct Origin {
+    target: Target,
+    anchor: Option<Anchor>,
+}
+
 pub struct AppState {
     pub sessions: Sessions,
     pub settings: Mutex<Settings>,
     snapshot: Mutex<Snapshot>,
     task: Mutex<Option<JoinHandle<()>>>,
-    /// App, window and focused element of the last selection read: Replace
-    /// pastes only there.
-    origin: Mutex<Option<Target>>,
+    /// Where the last selection came from: Replace pastes only there.
+    origin: Mutex<Option<Origin>>,
     /// One HTTP client per API key, reused so a lookup skips the TCP and TLS
     /// handshake with the API.
     client: Mutex<Option<(String, Client)>>,
@@ -184,7 +191,7 @@ pub fn trigger(app: &AppHandle) {
         match selection {
             Err(SelectionError::NotTrusted) => {
                 log::info!("lookup not started: no Accessibility permission");
-                popup::show_near_cursor(&app);
+                popup::show_near_cursor(&app, None);
                 fail(
                     &app,
                     ErrorKind::NotTrusted,
@@ -195,15 +202,19 @@ pub fn trigger(app: &AppHandle) {
             Ok(raw) => match prepare_text(&raw) {
                 Ok(text) => {
                     if let Ok(mut origin) = state.origin.lock() {
-                        *origin = Target::capture();
+                        *origin = Target::capture().map(|target| Origin {
+                            target,
+                            // The text as read, not as trimmed for the lookup.
+                            anchor: Anchor::of(&raw),
+                        });
                     }
                     let kind = kind_for(&text, settings.explain);
-                    popup::show_near_cursor(&app);
+                    popup::show_near_cursor(&app, Some(&Spot::read()));
                     start(&app, text, settings.default_target(), kind, true);
                 }
                 Err(TextError::Blank) => compose(&app),
                 Err(e @ TextError::TooLong(_)) => {
-                    popup::show_near_cursor(&app);
+                    popup::show_near_cursor(&app, Some(&Spot::read()));
                     fail(&app, ErrorKind::TooLong, e.to_string());
                 }
             },
@@ -237,7 +248,7 @@ fn compose(app: &AppHandle) {
     state.abort_task();
     let id = state.sessions.begin();
     let settings = state.settings();
-    popup::show_near_cursor(app);
+    popup::show_near_cursor(app, None);
     state.reset(
         app,
         fresh(id, &settings, settings.default_target(), Status::Idle),
@@ -520,9 +531,10 @@ pub fn clipboard_text(app: AppHandle) -> String {
     app.clipboard().read_text().unwrap_or_default()
 }
 
-/// Pastes the answer over the selection, only while the app and window the
-/// text came from are still in front (a pinned popup outlives a switch to
-/// another document); otherwise the answer stays for Copy.
+/// Pastes the answer over the selection, only while the app, window, field
+/// and selection the text came from are unchanged (a pinned popup outlives a
+/// switch to another document or another selection); otherwise the answer
+/// stays for Copy. The selection is checked again right before ⌘V.
 #[tauri::command]
 pub fn replace_result(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -535,19 +547,24 @@ pub fn replace_result(app: AppHandle) -> Result<(), String> {
     if !snap.from_selection {
         return Ok(());
     }
-    let now = Target::capture();
-    let (same, unknown) = state
+    let (target_now, anchor_now) = (Target::capture(), Anchor::read());
+    let (same, unknown, anchored) = state
         .origin
         .lock()
         .ok()
         .and_then(|origin| {
-            let (origin, now) = (origin.as_ref()?, now.as_ref()?);
+            let (origin, now) = (origin.as_ref()?, target_now.as_ref()?);
             Some((
-                origin.same(now),
-                origin.window_unknown() || now.window_unknown(),
+                origin.target.same(now),
+                origin.target.window_unknown() || now.window_unknown(),
+                origin
+                    .anchor
+                    .as_ref()
+                    .zip(anchor_now.as_ref())
+                    .is_some_and(|(then, now)| then.same(now)),
             ))
         })
-        .unwrap_or((false, false));
+        .unwrap_or((false, false, false));
     if !same && unknown {
         log::info!("replace refused: the app did not report its front window");
         return Err(
@@ -560,10 +577,37 @@ pub fn replace_result(app: AppHandle) -> Result<(), String> {
             "The text came from another app or window. Copy the translation instead.".into(),
         );
     }
+    if !anchored {
+        log::info!("replace refused: the selection is not the one the text came from");
+        return Err(
+            "The selection is not the one that was translated, or this app does not report it. Copy the translation instead."
+                .into(),
+        );
+    }
     popup::hide(&app);
     // Let the source app's window take the keyboard back before ⌘V.
     thread::sleep(Duration::from_millis(80));
-    paste::paste(&app, &result)
+    // The last check is made with the clipboard already ours, right before ⌘V.
+    paste::paste_checked(&app, &result, || {
+        let state = app.state::<AppState>();
+        let origin = state.origin.lock().map_err(|_| {
+            "Replace state is unavailable. Copy the translation instead.".to_string()
+        })?;
+        let still = origin.as_ref().is_some_and(|origin| {
+            Target::capture().is_some_and(|now| origin.target.same(&now))
+                && origin
+                    .anchor
+                    .as_ref()
+                    .zip(Anchor::read().as_ref())
+                    .is_some_and(|(then, now)| then.same(now))
+        });
+        if still {
+            Ok(())
+        } else {
+            log::info!("replace stopped before pasting: the selection changed");
+            Err("The selection changed. Copy the translation instead.".into())
+        }
+    })
 }
 
 #[tauri::command]

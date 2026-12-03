@@ -492,6 +492,20 @@ export function SpeechPane({
         <span className="text-[12px]" style={{ color: "var(--muted)" }}>
           “Да.” is pasted as “Да”. Question marks, exclamation marks and “…” stay.
         </span>
+        <label className="mt-1 flex items-center gap-1.5 text-[13px]">
+          <input
+            type="checkbox"
+            checked={view.lowercase_single_word}
+            onChange={(e) => {
+              setError("");
+              settings.setLowercaseSingleWord(e.target.checked).then(onChange).catch((err) => setError(String(err)));
+            }}
+          />
+          Lower-case a single word
+        </label>
+        <span className="text-[12px]" style={{ color: "var(--muted)" }}>
+          “Привет” is pasted as “привет”, to fit into a sentence you are editing. Abbreviations (“НАТО”), words like “iPhone” and words your dictionary writes with a capital stay. A name the recognizer capitalized is lowered too: put it in the dictionary (“москва → Москва”) to keep it.
+        </span>
       </section>
 
       <section className="flex min-h-[340px] flex-1 flex-col gap-2">

@@ -14,7 +14,7 @@ Hutarka is built for one person and one machine: it is not distributed, has no i
 
 ## Status
 
-Version 0.9.0. What works today is documented in [docs/](docs/README.md): the [app](docs/app.md) and the [`hutarka` command-line tool](docs/cli.md). Everything below the "Planned" heading is not built yet.
+Version 0.10.0. What works today is documented in [docs/](docs/README.md): the [app](docs/app.md) and the [`hutarka` command-line tool](docs/cli.md). Everything below the "Planned" heading is not built yet.
 
 ## Scenarios
 

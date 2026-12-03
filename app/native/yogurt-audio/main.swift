@@ -1041,7 +1041,12 @@ func joinParts(_ dir: URL) -> Int32 {
       if fm.fileExists(atPath: main.path) { _ = try fm.replaceItemAt(main, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: main) }
     } catch { log("join: can't write \(main.path): \(error.localizedDescription)"); failed = true; continue }
     // part.N.json is shared by both tracks, so it goes after the last one
-    for (n, url, _) in parts where n > 0 { try? fm.removeItem(at: url); joinedParts.insert(n) }
+    // A part that cannot be removed stays with its part.N.json (its start time), so the next join can run again:
+    // the join is reported as failed and no part.N.json is deleted below.
+    for (n, url, _) in parts where n > 0 {
+      do { try fm.removeItem(at: url); joinedParts.insert(n) }
+      catch { log("join: couldn't remove \(url.lastPathComponent): \(error.localizedDescription)"); failed = true }
+    }
   }
   if !failed { for n in joinedParts { try? fm.removeItem(at: dir.appendingPathComponent("part.\(n).json")) } }
   return failed ? 1 : 0

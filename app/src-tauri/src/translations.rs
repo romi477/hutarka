@@ -256,11 +256,11 @@ async fn translate_one(
         crate::meeting::name::topic(&job.dir).as_deref(),
     )
     .ok_or("Line not found")?;
-    let line = lines
+    let source = lines
         .iter()
         .find(|l| l.n == job.n)
-        .map(|l| l.text.as_str())
-        .unwrap_or_default();
+        .ok_or("Line not found")?;
+    let line = source.text.as_str();
     let mut req = Request::new(prompt.model.clone(), render(&prompt.system, job.to), text);
     req.effort = prompt.effort;
     req.max_tokens = MAX_TOKENS;
@@ -275,14 +275,16 @@ async fn translate_one(
     }
     // The file may have been replaced (Transcribe once more) or another meeting
     // may sit in this path now: the answer belongs only to the same line.
-    let now = crate::meeting::live::journal::read_file(&job.dir, job.source_file)
+    // The row carries the line it was made from, so one saved just after a
+    // replacement is never shown against another phrase either.
+    let same = crate::meeting::live::journal::read_file(&job.dir, job.source_file)
         .ok()
         .and_then(|lines| lines.into_iter().find(|l| l.n == job.n))
-        .map(|l| l.text);
-    if now.as_deref() != Some(line) {
+        .is_some_and(|now| translation::fingerprint(&now) == translation::fingerprint(source));
+    if !same {
         return Err(CHANGED.into());
     }
-    translation::append(&job.dir, job.source_file, job.to, job.n, &answer)
+    translation::append(&job.dir, job.source_file, job.to, source, &answer)
         .map_err(|e| format!("Cannot save the translation: {e}"))?;
     Ok(answer)
 }
@@ -482,6 +484,10 @@ mod tests {
             let l = journal::line(n, track, n * 1000, n * 1000 + 900, text);
             writeln!(f, "{}", serde_json::to_string(&l).expect("json")).expect("write");
         }
+    }
+
+    fn lines_of(dir: &Path) -> Vec<crate::meeting::live::journal::Line> {
+        crate::meeting::live::journal::read_file(dir, "live.jsonl").expect("lines")
     }
 
     #[test]
@@ -686,7 +692,8 @@ mod tests {
             translate_one(&j, &prompt(), Some(client)).await,
             Ok("Мы выпустим это".to_string())
         );
-        let saved = translation::read(d.path(), "live.jsonl", Lang::Ru).expect("read");
+        let saved =
+            translation::read(d.path(), "live.jsonl", Lang::Ru, &lines_of(d.path())).expect("read");
         assert_eq!(saved.get(&3).map(String::as_str), Some("Мы выпустим это"));
     }
 
@@ -771,7 +778,8 @@ mod tests {
             translate_one(&job_3(d.path()), &prompt(), Some(client)).await,
             Ok("we will ship it".to_string())
         );
-        let saved = translation::read(d.path(), "live.jsonl", Lang::Ru).expect("read");
+        let saved =
+            translation::read(d.path(), "live.jsonl", Lang::Ru, &lines_of(d.path())).expect("read");
         assert_eq!(saved.get(&3).map(String::as_str), Some("we will ship it"));
     }
 

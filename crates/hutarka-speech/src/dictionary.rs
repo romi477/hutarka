@@ -135,6 +135,20 @@ impl Dictionary {
         self.entries.is_empty()
     }
 
+    /// Whether `word` is how a (non-hint) rule writes something: the written
+    /// form itself, or a word that starts with it when the rule keeps the
+    /// heard ending (`Хутарк*`). Case counts: that is the point.
+    pub fn writes(&self, word: &str) -> bool {
+        self.entries.iter().any(|e| {
+            !e.hint
+                && if e.carry_ending {
+                    word.starts_with(&e.written)
+                } else {
+                    word == e.written
+                }
+        })
+    }
+
     pub fn apply(&self, text: &str) -> String {
         let mut output = String::with_capacity(text.len());
         let mut end = 0;
@@ -687,6 +701,17 @@ broken line
 
     fn dict() -> Dictionary {
         Dictionary::parse(FILE).0
+    }
+
+    #[test]
+    fn writes_tells_the_forms_the_user_chose() {
+        let (d, errors) =
+            Dictionary::parse("клод → Claude\nхуторк*, хутарк* → Хутарк*\nзенит → Денис ?\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(d.writes("Claude"));
+        assert!(!d.writes("claude"));
+        assert!(d.writes("Хутарке"));
+        assert!(!d.writes("Денис"), "a hint is not a written form");
     }
 
     #[test]

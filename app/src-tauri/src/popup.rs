@@ -9,6 +9,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::selection::Spot;
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, WebviewUrl,
 };
@@ -64,6 +65,8 @@ pub struct Anchor(Mutex<Placed>);
 #[derive(Default)]
 pub struct Placed {
     mouse: Option<PhysicalPosition<f64>>,
+    /// y to hang the popup from when it opens above `mouse`.
+    above: f64,
     dragged: bool,
     side: Side,
 }
@@ -92,11 +95,14 @@ enum Side {
 }
 
 /// Top-left corner for a window of `size`, and the side to keep from now on.
+/// `mouse` is the point to open below (the mouse, or the bottom left of the
+/// selection); `above` the y to open above it (the mouse's, or the selection's top).
 /// The side is chosen once, when the popup is shown, so later height changes
 /// (streaming, the direction menu) never make it jump across the mouse.
 /// Always inside the area as far as the size allows.
 fn origin(
     mouse: (f64, f64),
+    above: f64,
     side: Side,
     size: (f64, f64),
     gap: f64,
@@ -111,7 +117,7 @@ fn origin(
     };
     let (x, y) = match side {
         Side::Dropped(x, y) => (x, y.min(area.bottom - h)),
-        Side::Above => (mouse.0 + gap, mouse.1 - gap - h),
+        Side::Above => (mouse.0 + gap, above - gap - h),
         _ => (mouse.0 + gap, below.min(area.bottom - h)),
     };
     let x = x.min(area.right - w);
@@ -147,9 +153,62 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Shows the popup at the mouse and gives it the keyboard. A pinned popup
-/// stays where it is.
-pub fn show_near_cursor(app: &AppHandle) {
+/// The monitor holding the point (x, y), in points of the global screen space.
+fn monitor_at(app: &AppHandle, x: f64, y: f64) -> Option<tauri::Monitor> {
+    app.available_monitors().ok()?.into_iter().find(|m| {
+        let scale = m.scale_factor();
+        let (left, top) = (m.position().x as f64 / scale, m.position().y as f64 / scale);
+        let (w, h) = (
+            m.size().width as f64 / scale,
+            m.size().height as f64 / scale,
+        );
+        x >= left && x < left + w && y >= top && y < top + h
+    })
+}
+
+/// Where to open: the point to hang below and the y to hang above, physical.
+/// Under the selected text when the app tells where it is. Otherwise the
+/// mouse, unless the app's window is on another screen than the mouse: then
+/// that window, so the popup opens where the text is.
+fn anchor_for(
+    app: &AppHandle,
+    mouse: Option<PhysicalPosition<f64>>,
+    spot: Option<&Spot>,
+) -> Option<(PhysicalPosition<f64>, f64)> {
+    if let Some(spot) = spot {
+        if let Some(sel) = spot.selection
+            && let Some(m) = monitor_at(app, sel.x, sel.y)
+        {
+            let scale = m.scale_factor();
+            let below = PhysicalPosition {
+                x: sel.x * scale,
+                y: (sel.y + sel.h) * scale,
+            };
+            return Some((below, sel.y * scale));
+        }
+        if let Some(win) = spot.window {
+            let (cx, top) = (win.x + win.w / 2.0, win.y + win.h / 3.0);
+            if let Some(m) = monitor_at(app, cx, top) {
+                let mouse_screen = mouse
+                    .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+                    .map(|m| *m.position());
+                if mouse_screen != Some(*m.position()) {
+                    let scale = m.scale_factor();
+                    let at = PhysicalPosition {
+                        x: cx * scale,
+                        y: top * scale,
+                    };
+                    return Some((at, at.y));
+                }
+            }
+        }
+    }
+    mouse.map(|p| (p, p.y))
+}
+
+/// Shows the popup and gives it the keyboard: under `spot`'s selection, else at
+/// the mouse. A pinned popup stays where it is.
+pub fn show_near_cursor(app: &AppHandle, spot: Option<&Spot>) {
     if PINNED.load(Ordering::SeqCst) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
@@ -159,11 +218,12 @@ pub fn show_near_cursor(app: &AppHandle) {
         });
         return;
     }
-    if let Ok(cursor) = app.cursor_position()
+    if let Some((mouse, above)) = anchor_for(app, app.cursor_position().ok(), spot)
         && let Ok(mut placed) = app.state::<Anchor>().0.lock()
     {
         *placed = Placed {
-            mouse: Some(cursor),
+            mouse: Some(mouse),
+            above,
             dragged: false,
             side: Side::Fresh,
         };
@@ -183,6 +243,12 @@ pub fn set_pinned(app: &AppHandle, pinned: bool) {
         return;
     }
     let _ = app.emit_to(LABEL, "popup:pinned", pinned);
+    if pinned && let Ok(mut placed) = app.state::<Anchor>().0.lock() {
+        // From now on the popup stays exactly where it is: a new lookup into
+        // it (a longer or shorter answer) must not move it back to the
+        // mouse it first opened at.
+        placed.dragged = true;
+    }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Ok(panel) = handle.get_webview_panel(LABEL) {
@@ -230,18 +296,26 @@ fn place(app: &AppHandle, height: f64, width: f64) {
         return;
     };
     let anchor = app.state::<Anchor>();
-    let Some((mouse, dragged, kept)) = anchor
+    let Some((mouse, above, dragged, kept)) = anchor
         .0
         .lock()
         .ok()
-        .and_then(|p| Some((p.mouse?, p.dragged, p.side)))
+        .and_then(|p| Some((p.mouse?, p.above, p.dragged, p.side)))
     else {
         return;
     };
+    let current = window.outer_position().ok();
+    // A popup the user placed (or pinned) belongs to the screen it is on, not
+    // to the one the mouse was on when it first opened.
+    let (probe_x, probe_y) = match (dragged, current) {
+        (true, Some(now)) => (now.x as f64 + 40.0, now.y as f64 + 40.0),
+        _ => (mouse.x, mouse.y),
+    };
     let monitor = app
-        .monitor_from_point(mouse.x, mouse.y)
+        .monitor_from_point(probe_x, probe_y)
         .ok()
         .flatten()
+        .or_else(|| app.monitor_from_point(mouse.x, mouse.y).ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten());
     let Some(monitor) = monitor else {
         return;
@@ -256,13 +330,18 @@ fn place(app: &AppHandle, height: f64, width: f64) {
     };
     let height = height.min(work.size.height as f64 / scale);
     let width = width.min(work.size.width as f64 / scale);
-    let current = window.outer_position().ok();
+    if dragged && current.is_none() {
+        // Where it stands is unknown: change the size only, never guess a place.
+        let _ = window.set_size(Size::Logical(LogicalSize { width, height }));
+        return;
+    }
     let side = match (dragged, current) {
         (true, Some(now)) => Side::Dropped(now.x as f64, now.y as f64),
         _ => kept,
     };
     let ((x, y), side) = origin(
         (mouse.x, mouse.y),
+        above,
         side,
         (width * scale, height * scale),
         OFFSET * scale,
@@ -272,6 +351,20 @@ fn place(app: &AppHandle, height: f64, width: f64) {
         x: x.round() as i32,
         y: y.round() as i32,
     };
+    if dragged
+        && let Some(now) = current
+        && ((now.x - pos.x).abs() > 2 || (now.y - pos.y).abs() > 2)
+    {
+        // Size changes may push a popup back inside the screen; anything else
+        // would be a jump, so leave a trace.
+        log::info!(
+            "popup moved: ({}, {}) to ({}, {}), size {width}x{height}, area {area:?}",
+            now.x,
+            now.y,
+            pos.x,
+            pos.y
+        );
+    }
     let _ = window.set_size(Size::Logical(LogicalSize { width, height }));
     let _ = window.set_position(Position::Physical(pos));
     // Kept only if the popup was not reopened at another mouse meanwhile.
@@ -297,7 +390,7 @@ mod tests {
     #[test]
     fn fresh_opens_below_right_of_mouse() {
         assert_eq!(
-            origin((100.0, 100.0), Side::Fresh, SIZE, 8.0, AREA),
+            origin((100.0, 100.0), 100.0, Side::Fresh, SIZE, 8.0, AREA),
             ((108.0, 108.0), Side::Below)
         );
     }
@@ -305,14 +398,21 @@ mod tests {
     #[test]
     fn fresh_opens_above_when_no_room_below() {
         assert_eq!(
-            origin((100.0, 700.0), Side::Fresh, SIZE, 8.0, AREA),
+            origin((100.0, 700.0), 700.0, Side::Fresh, SIZE, 8.0, AREA),
             ((108.0, 392.0), Side::Above)
         );
     }
 
     #[test]
     fn above_taller_than_room_sticks_to_top() {
-        let (pos, _) = origin((100.0, 300.0), Side::Above, (400.0, 700.0), 8.0, AREA);
+        let (pos, _) = origin(
+            (100.0, 300.0),
+            300.0,
+            Side::Above,
+            (400.0, 700.0),
+            8.0,
+            AREA,
+        );
         assert_eq!(pos, (108.0, 0.0));
     }
 
@@ -320,7 +420,14 @@ mod tests {
     fn below_growing_past_bottom_shifts_up_instead_of_flipping() {
         // The direction menu adds height: the popup must not jump above the mouse.
         assert_eq!(
-            origin((100.0, 500.0), Side::Below, (400.0, 400.0), 8.0, AREA),
+            origin(
+                (100.0, 500.0),
+                500.0,
+                Side::Below,
+                (400.0, 400.0),
+                8.0,
+                AREA
+            ),
             ((108.0, 400.0), Side::Below)
         );
     }
@@ -328,20 +435,51 @@ mod tests {
     #[test]
     fn above_keeps_its_bottom_next_to_the_mouse() {
         assert_eq!(
-            origin((100.0, 700.0), Side::Above, (400.0, 200.0), 8.0, AREA),
+            origin(
+                (100.0, 700.0),
+                700.0,
+                Side::Above,
+                (400.0, 200.0),
+                8.0,
+                AREA
+            ),
             ((108.0, 492.0), Side::Above)
         );
     }
 
     #[test]
+    fn above_hangs_from_the_top_of_the_selection() {
+        // The selection spans y 640..700: below it there is no room, so the
+        // popup sits over its top edge, not over the selected lines.
+        assert_eq!(
+            origin((100.0, 700.0), 640.0, Side::Fresh, SIZE, 8.0, AREA),
+            ((108.0, 332.0), Side::Above)
+        );
+    }
+
+    #[test]
     fn dropped_stays_where_dropped() {
-        let (pos, _) = origin((100.0, 100.0), Side::Dropped(500.0, 200.0), SIZE, 8.0, AREA);
+        let (pos, _) = origin(
+            (100.0, 100.0),
+            100.0,
+            Side::Dropped(500.0, 200.0),
+            SIZE,
+            8.0,
+            AREA,
+        );
         assert_eq!(pos, (500.0, 200.0));
     }
 
     #[test]
     fn dropped_grows_up_at_the_bottom() {
-        let (pos, _) = origin((100.0, 100.0), Side::Dropped(500.0, 600.0), SIZE, 8.0, AREA);
+        let (pos, _) = origin(
+            (100.0, 100.0),
+            100.0,
+            Side::Dropped(500.0, 600.0),
+            SIZE,
+            8.0,
+            AREA,
+        );
         assert_eq!(pos, (500.0, 500.0));
     }
 }

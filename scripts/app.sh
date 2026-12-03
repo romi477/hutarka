@@ -51,15 +51,18 @@ assert_ours() {
 }
 
 # A running copy would keep the deleted bundle alive: stop it first.
+# A menu bar app ignores the Apple-event quit, so the request is SIGTERM, which
+# the app handles like the tray's Quit: a recording meeting is finished and
+# joined first (up to 40 s). Never force it: a cut-off recording would lose
+# its parts. If it does not quit, give up and leave the installed app alone.
 stop_running() {
     pgrep -f "Hutarka.app/Contents/MacOS/hutarka-app" >/dev/null 2>&1 || return 0
-    osascript -e "quit app id \"$IDENTIFIER\"" >/dev/null 2>&1 || true
+    pkill -TERM -f "Hutarka.app/Contents/MacOS/hutarka-app" || true
     i=0
     while pgrep -f "Hutarka.app/Contents/MacOS/hutarka-app" >/dev/null 2>&1; do
         i=$((i + 1))
-        # A menu bar app may ignore the quit request: end it after 3 s.
-        [ "$i" -eq 12 ] && pkill -TERM -f "Hutarka.app/Contents/MacOS/hutarka-app" || true
-        [ "$i" -gt 40 ] && die "the running app did not quit; quit it from the menu bar and try again"
+        # 60 s: the app's own limit for finishing a meeting is 40 s.
+        [ "$i" -gt 240 ] && die "the running app did not quit in 60 s (a meeting may still be saving); the installed app is untouched. Quit it from the menu bar and try again"
         sleep 0.25
     done
 }

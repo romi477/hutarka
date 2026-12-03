@@ -76,6 +76,8 @@ export const Player = forwardRef<
   const audio = useRef<Record<Track, HTMLAudioElement> | null>(null);
   const dir = useRef("");
   const loaded = useRef(false);
+  /** A play asked for before this meeting's files were known: started once they are. */
+  const pendingFrom = useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [following, setFollowing] = useState(true);
@@ -250,6 +252,12 @@ export const Player = forwardRef<
       // A cursor at the very end starts over.
       if (cursor.current >= total() - 200) cursor.current = 0;
       load();
+      // The files of the shown meeting are not known yet (the sources may
+      // still be the previous meeting's): wait for them, never play those.
+      if (!loaded.current) {
+        pendingFrom.current = cursor.current;
+        return;
+      }
       const a = tracks();
       const token = ++playToken.current;
       for (const key of ["me", "them"] as const) {
@@ -354,12 +362,15 @@ export const Player = forwardRef<
             setFollowing(false);
           }
           draw();
+          const pending = pendingFrom.current;
+          pendingFrom.current = null;
+          if (pending !== null && !props.current.recording) play(pending);
         })
         .catch(() => {
           if (token === readToken.current) dir.current = "";
         });
     },
-    [draw, total],
+    [draw, total, play],
   );
 
   // A new meeting: forget the old sound, read the saved files.
@@ -368,6 +379,15 @@ export const Player = forwardRef<
     edge.current = 0;
     loaded.current = false;
     dir.current = "";
+    pendingFrom.current = null;
+    // Let go of the previous meeting's files, so nothing can play them.
+    for (const key of ["me", "them"] as const) {
+      const el = audio.current?.[key];
+      if (!el) continue;
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    }
     present.current = { me: true, them: true };
     pause();
     cursor.current = 0;

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { IconButton } from "@/lib/icons";
 
 const MAX_FIELD_HEIGHT = 180;
 
@@ -65,12 +66,15 @@ export function SourceCell({
   }, [open, focus]);
 
   return (
-    <div className="mx-3 mt-2 shrink-0 rounded-lg border" style={{ borderColor: "var(--line)" }}>
+    <div
+      className={`mx-3 mt-2 shrink-0 rounded-lg border ${open ? "" : "hover-outline"}`}
+      style={{ borderColor: "var(--line)" }}
+    >
       <button
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px]"
+        className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[12px] outline-none"
         style={{ color: "var(--muted)" }}
       >
         <Chevron open={open} />
@@ -93,29 +97,24 @@ export function SourceCell({
             className="selectable field w-full resize-none rounded-md px-2 py-1.5 text-[13px] leading-normal"
           />
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <IconButton
+              icon="translate"
+              label="Translate (⌘↵)"
               disabled={!text.trim()}
               onClick={onTranslate}
-              title="Translate (⌘↵)"
-              className="btn-primary flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12px]"
-            >
-              Translate
-              <span className="text-[11px] font-normal opacity-70">⌘↵</span>
-            </button>
+              style={{ color: "var(--accent)" }}
+            />
             {error && (
               <span className="min-w-0 truncate text-[11px]" style={{ color: "var(--warn)" }}>
                 {error}
               </span>
             )}
             <span className="flex-1" />
-            <button
-              type="button"
+            <IconButton
+              icon="eraser"
+              label="Clear: empty the original and the answer"
               onClick={onClear}
-              className="btn-quiet flex h-6 shrink-0 items-center rounded-md px-2.5 text-[12px]"
-            >
-              Clear
-            </button>
+            />
           </div>
         </div>
       )}

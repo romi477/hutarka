@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { popup, type Lang, type Snapshot } from "@/lib/api";
+import { Icon, IconButton, ToggleButton } from "@/lib/icons";
 import { TargetMenu } from "./TargetMenu";
 import { SourceCell } from "./SourceCell";
 import { handleEditKey } from "./editKeys";
@@ -121,6 +122,19 @@ export function Popup() {
     return () => observer.disconnect();
   }, [menu, hasSnap, width]);
 
+  // The check mark on Copy for a moment, once the answer is copied.
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [lookupId]);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copy = useCallback(() => {
+    popup.copy();
+    setCopied(true);
+  }, []);
+
   const replace = useCallback(() => {
     setNotice("");
     popup.replace().catch((e) => setNotice(String(e)));
@@ -177,7 +191,7 @@ export function Popup() {
       } else if (e.metaKey && e.key.toLowerCase() === "c" && snap.status === "done") {
         // Nothing selected (handleEditKey copies a selection): the whole answer.
         e.preventDefault();
-        popup.copy();
+        copy();
       } else if (
         e.key === "Enter" &&
         snap.status === "done" &&
@@ -199,7 +213,7 @@ export function Popup() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [snap, menu, run, draft, pinned, replace]);
+  }, [snap, menu, run, draft, pinned, replace, copy]);
 
   if (!snap) return null;
 
@@ -289,33 +303,12 @@ export function Popup() {
                 )}
               </div>
               <span className="pipe" aria-hidden="true" />
-              <label
-                className="flex h-6 items-center gap-1.5 text-[12px]"
-                title="Explain (⌘E)"
-              >
-                <input
-                  type="checkbox"
-                  checked={snap.explain}
-                  onChange={() =>
-                    run(snap.to, !snap.explain)
-                  }
-                  className="m-0 h-3.5 w-3.5"
-                />
-                Explain
-              </label>
-              <span className="pipe" aria-hidden="true" />
-              <label
-                className="flex h-6 items-center gap-1.5 text-[12px]"
-                title="Keep open when it loses focus, on every Space (⌘P)"
-              >
-                <input
-                  type="checkbox"
-                  checked={pinned}
-                  onChange={() => popup.pin(!pinned)}
-                  className="m-0 h-3.5 w-3.5"
-                />
-                Pin
-              </label>
+              <ToggleButton
+                icon="explain"
+                label="Explain: a deep explanation instead of a plain translation (⌘E)"
+                on={snap.explain}
+                onToggle={() => run(snap.to, !snap.explain)}
+              />
               <span data-tauri-drag-region className="flex-1 self-stretch" />
               <span
                 data-tauri-drag-region
@@ -344,26 +337,15 @@ export function Popup() {
                   `${modelName(snap.model)} · ${(snap.ms / 1000).toFixed(1)} s`
                 )}
               </span>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => popup.close()}
-                className="flex h-6 w-6 items-center justify-center rounded-md"
-                style={{ color: "var(--muted)" }}
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3 3l6 6M9 3l-6 6" />
-                </svg>
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <ToggleButton
+                  icon="pin"
+                  label="Pin: keep open when it loses focus, on every Space (⌘P)"
+                  on={pinned}
+                  onToggle={() => popup.pin(!pinned)}
+                />
+                <CloseButton />
+              </div>
             </div>
             <SourceCell
               key={snap.id}
@@ -388,13 +370,12 @@ export function Popup() {
                 <span className="selectable min-w-0 flex-1 leading-snug" style={{ color: "var(--warn)" }}>
                   {ERROR_TITLES.api}: {snap.error}
                 </span>
-                <button
-                  type="button"
+                <IconButton
+                  icon="retry"
+                  label="Retry"
                   onClick={() => run(snap.to, snap.explain)}
-                  className="btn-primary flex h-6 shrink-0 items-center rounded-md px-2.5 text-[12px]"
-                >
-                  Retry
-                </button>
+                  style={{ color: "var(--accent)" }}
+                />
               </div>
             )}
             {hasAnswer && (
@@ -418,27 +399,6 @@ export function Popup() {
                 background: "var(--footer)",
               }}
             >
-              <button
-                type="button"
-                disabled={!done}
-                onClick={() => popup.copy()}
-                className="btn flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px]"
-              >
-                Copy{" "}
-                <span className="text-[11px]" style={{ color: "var(--muted)" }}>
-                  ⌘C
-                </span>
-              </button>
-              {snap.from_selection && (
-                <button
-                  type="button"
-                  disabled={!done}
-                  onClick={replace}
-                  className="btn-primary flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px]"
-                >
-                  Replace <span className="text-[11px] font-normal opacity-70">↵</span>
-                </button>
-              )}
               {(notice || snap.journal_error) && (
                 <span
                   className="min-w-0 truncate text-[11px]"
@@ -449,19 +409,41 @@ export function Popup() {
                 </span>
               )}
               <span className="flex-1" />
-              {/* Same as the header's ×, within reach after scrolling a long answer. */}
-              <button
-                type="button"
-                onClick={() => popup.close()}
-                className="btn-quiet h-7 rounded-md px-2.5 text-[12px]"
-              >
-                Close
-              </button>
+              <IconButton
+                icon={copied ? "check" : "copy"}
+                label={copied ? "Copied" : "Copy the answer (⌘C)"}
+                disabled={!done}
+                onClick={copy}
+              />
+              {snap.from_selection && (
+                <IconButton
+                  icon="replace"
+                  label="Replace: paste the answer over the selection (↵)"
+                  disabled={!done}
+                  onClick={replace}
+                  style={{ color: "var(--accent)" }}
+                />
+              )}
             </div>
           </>
         )}
       </div>
     </div>
+  );
+}
+
+/** The ×, always in the header: the one way to close besides Esc. */
+function CloseButton() {
+  return (
+    <button
+      type="button"
+      title="Close (Esc)"
+      aria-label="Close"
+      onClick={() => popup.close()}
+      className="btn-quiet flex h-6 w-7 shrink-0 items-center justify-center rounded-md"
+    >
+      <Icon name="close" />
+    </button>
   );
 }
 
@@ -504,39 +486,19 @@ function ErrorBody({ snap }: { snap: Snapshot }) {
             {ERROR_HINTS[kind] ?? snap.error}
           </span>
         </div>
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={() => popup.close()}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
-          style={{ color: "var(--muted)" }}
-        >
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M3 3l6 6M9 3l-6 6" />
-          </svg>
-        </button>
+        <CloseButton />
       </div>
       <div
         className="flex items-center gap-1.5 rounded-b-xl border-t px-2.5 py-2"
         style={{ borderColor: "var(--line)", background: "var(--footer)" }}
       >
         {action && (
-          <button
-            type="button"
+          <IconButton
+            icon="settings"
+            label={action.label}
             onClick={action.run}
-            className="btn-primary flex h-7 items-center rounded-md px-3 text-[12px]"
-          >
-            {action.label}
-          </button>
+            style={{ color: "var(--accent)" }}
+          />
         )}
         <span className="flex-1" />
         <span className="text-[11px]" style={{ color: "var(--muted)" }}>

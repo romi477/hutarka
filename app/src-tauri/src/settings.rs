@@ -88,6 +88,10 @@ pub struct Settings {
     /// (Settings › Speech).
     #[serde(default = "default_true")]
     pub drop_final_period: bool,
+    /// A dictated single word is pasted in lower case unless it is a name,
+    /// an abbreviation or a word of the dictionary (Settings › Speech).
+    #[serde(default = "default_true")]
+    pub lowercase_single_word: bool,
     /// A meeting recording starts with Auto-stop on: it stops after five
     /// minutes without sound.
     #[serde(default)]
@@ -211,6 +215,7 @@ fn shipped() -> &'static Shipped {
                 meeting_translate_to: Lang::Ru,
                 meeting_translate_selection: Selection::Essential,
                 drop_final_period: true,
+                lowercase_single_word: true,
                 stop_on_silence: false,
             },
             template,
@@ -455,6 +460,7 @@ pub struct SettingsView {
     pub meeting_translate_to: Lang,
     pub meeting_translate_selection: Selection,
     pub drop_final_period: bool,
+    pub lowercase_single_word: bool,
     pub stop_on_silence: bool,
 }
 
@@ -487,6 +493,7 @@ impl From<&Settings> for SettingsView {
             meeting_translate: s.meeting_translate,
             meeting_translate_auto: s.meeting_translate_auto,
             drop_final_period: s.drop_final_period,
+            lowercase_single_word: s.lowercase_single_word,
             stop_on_silence: s.stop_on_silence,
             meeting_translate_to: s.meeting_translate_to,
             meeting_translate_selection: s.meeting_translate_selection,
@@ -646,6 +653,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         obj.get("drop_final_period"),
         "drop_final_period",
         &mut s.drop_final_period,
+        &mut bad,
+    );
+    take(
+        obj.get("lowercase_single_word"),
+        "lowercase_single_word",
+        &mut s.lowercase_single_word,
         &mut bad,
     );
     take(
@@ -815,6 +828,12 @@ mod tests {
             !from_stored(json!({"drop_final_period": false}))
                 .0
                 .drop_final_period
+        );
+        assert!(from_stored(json!({})).0.lowercase_single_word);
+        assert!(
+            !from_stored(json!({"lowercase_single_word": false}))
+                .0
+                .lowercase_single_word
         );
         assert_eq!(from_stored(json!({})).0.live_cut_s, 6);
         assert_eq!(from_stored(json!({"live_cut_s": 6})).0.live_cut_s, 6);

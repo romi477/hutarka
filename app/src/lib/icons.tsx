@@ -1,7 +1,8 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 /** Icon paths from Lucide (ISC): languages, rotate-cw, copy, check, trash-2,
- * folder-open, file-down, settings, pause, play, square, mic, mic-off, audio-waveform, message-square-text, pin, timer, captions. */
+ * folder-open, file-down, settings, pause, play, square, mic, mic-off, audio-waveform, message-square-text, pin, timer, captions,
+ * lightbulb, clipboard-paste, eraser, star, x. */
 const PATHS = {
   translate: (
     <>
@@ -98,6 +99,38 @@ const PATHS = {
     <>
       <rect width="18" height="14" x="3" y="5" rx="2" ry="2" />
       <path d="M7 15h4M15 15h2M7 11h2M13 11h4" />
+    </>
+  ),
+  explain: (
+    <>
+      <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
+      <path d="M9 18h6" />
+      <path d="M10 22h4" />
+    </>
+  ),
+  replace: (
+    <>
+      <path d="M15 2H9a1 1 0 0 0-1 1v2c0 .6.4 1 1 1h6c.6 0 1-.4 1-1V3c0-.6-.4-1-1-1Z" />
+      <path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+      <path d="M16 4h2a2 2 0 0 1 2 2v2" />
+      <path d="M21 14H11" />
+      <path d="m15 10-4 4 4 4" />
+    </>
+  ),
+  eraser: (
+    <>
+      <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+      <path d="M22 21H7" />
+      <path d="m5 11 9 9" />
+    </>
+  ),
+  star: (
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+  ),
+  close: (
+    <>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
     </>
   ),
   settings: (

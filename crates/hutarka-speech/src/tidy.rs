@@ -80,6 +80,30 @@ pub fn without_final_period(text: &str) -> String {
     format!("{body}{}", &text[trimmed.len()..])
 }
 
+/// A lone dictated word without the capital the recognizer gave it: "Привет"
+/// is "привет", so it fits in the middle of a sentence being edited. Names
+/// and the like keep theirs: a word with a capital anywhere after the first
+/// letter (`iPhone`, `НАТО`, `Нью-Йорк`), with a digit, of one letter, and
+/// whatever `keep` says is written that way on purpose (the dictionary).
+/// Punctuation around the word stays. More than one word: untouched.
+pub fn lowercase_single_word(text: &str, keep: impl Fn(&str) -> bool) -> String {
+    let trimmed = text.trim();
+    if trimmed.split_whitespace().count() != 1 {
+        return text.to_string();
+    }
+    let core = trimmed.trim_matches(|c: char| !c.is_alphanumeric());
+    let mut letters = core.chars();
+    let plain_capital = letters.next().is_some_and(char::is_uppercase)
+        && core.chars().count() >= 2
+        && letters.all(|c| c.is_lowercase());
+    if !plain_capital || keep(core) {
+        return text.to_string();
+    }
+    let at = text.find(core).unwrap_or(0);
+    let lower = core.to_lowercase();
+    format!("{}{}{}", &text[..at], lower, &text[at + core.len()..])
+}
+
 /// The "а" a line starts with, with its comma or dot; the next word gets
 /// the capital.
 fn without_lone_a(text: &str) -> String {
@@ -214,6 +238,34 @@ mod tests {
         assert_eq!(t("—."), None);
         assert_eq!(t("  "), None);
         assert_eq!(t("5."), Some("5.".into()));
+    }
+
+    #[test]
+    fn a_lone_word_loses_its_capital_unless_it_is_a_name_or_an_abbreviation() {
+        let none = |_: &str| false;
+        assert_eq!(lowercase_single_word("Привет", none), "привет");
+        assert_eq!(lowercase_single_word("Привет.", none), "привет.");
+        assert_eq!(lowercase_single_word("Почему?\n", none), "почему?\n");
+        assert_eq!(lowercase_single_word("«Привет»", none), "«привет»");
+        for same in [
+            "НАТО",
+            "iPhone",
+            "Нью-Йорк",
+            "Я",
+            "привет",
+            "Python3",
+            "Привет мир",
+            "Привет, мир",
+            "",
+            "...",
+        ] {
+            assert_eq!(lowercase_single_word(same, none), same, "{same}");
+        }
+        // A written form the user chose stays.
+        assert_eq!(
+            lowercase_single_word("Claude.", |w| w == "Claude"),
+            "Claude."
+        );
     }
 
     #[test]

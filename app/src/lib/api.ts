@@ -126,6 +126,7 @@ export interface SettingsView {
   meeting_translate_selection: Selection;
   /** A dictated text is pasted without the full stop that ends it. */
   drop_final_period: boolean;
+  lowercase_single_word: boolean;
   /** New meeting recordings start with Auto-stop on. */
   stop_on_silence: boolean;
 }
@@ -275,6 +276,7 @@ export const settings = {
   resetPrompt: (id: PromptId) => invoke<PromptSpec>("reset_prompt", { id }),
   setApiKey: (key: string) => invoke("set_api_key", { key }),
   setDropFinalPeriod: (on: boolean) => invoke("set_drop_final_period", { on }),
+  setLowercaseSingleWord: (on: boolean) => invoke("set_lowercase_single_word", { on }),
   setStopOnSilence: (on: boolean) => invoke("set_stop_on_silence", { on }),
   addTarget: (lang: Lang) => invoke("add_target", { lang }),
   removeTarget: (lang: Lang) => invoke("remove_target", { lang }),

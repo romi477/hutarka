@@ -208,10 +208,13 @@ pub(crate) fn should_paste(start: Option<&Target>, now: Option<&Target>) -> bool
 
 /// The text to paste, the text for History, and the error, from the raw
 /// recognition and the prompt's outcome (`Ok(raw)` when there is no prompt).
+/// `lowercase`: the dictionary whose written forms keep their capital, when a
+/// lone word is to be lower-cased.
 fn finish(
     raw: &str,
     llm: Result<String, String>,
     drop_final_period: bool,
+    lowercase: Option<&hutarka_speech::Dictionary>,
 ) -> (Option<String>, String, Option<String>) {
     match llm {
         Ok(text) => {
@@ -219,6 +222,12 @@ fn finish(
                 hutarka_speech::without_final_period(&text)
             } else {
                 text
+            };
+            let text = match lowercase {
+                Some(dictionary) => {
+                    hutarka_speech::lowercase_single_word(&text, |w| dictionary.writes(w))
+                }
+                None => text,
             };
             (Some(text.clone()), text, None)
         }
@@ -705,8 +714,13 @@ fn process(
         log::info!("dictation {id}: late prompt result dropped");
         return;
     }
-    let drop_final_period = app.state::<AppState>().settings().drop_final_period;
-    let (paste, text, error) = finish(&raw, llm, drop_final_period);
+    let settings = app.state::<AppState>().settings();
+    let (paste, text, error) = finish(
+        &raw,
+        llm,
+        settings.drop_final_period,
+        settings.lowercase_single_word.then_some(&*dictionary),
+    );
     let mut pasted = false;
     let mut deliver_error = None;
     if let Some(final_text) = &paste {
@@ -977,17 +991,17 @@ mod tests {
 
     #[test]
     fn prompt_failure_keeps_raw_for_history() {
-        let (paste, text, error) = finish("привет мир", Err("timeout".into()), true);
+        let (paste, text, error) = finish("привет мир", Err("timeout".into()), true, None);
         assert_eq!(paste, None);
         assert_eq!(text, "привет мир");
         assert_eq!(error.as_deref(), Some("timeout"));
 
-        let (paste, text, error) = finish("привет мир", Ok("Привет, мир.".into()), false);
+        let (paste, text, error) = finish("привет мир", Ok("Привет, мир.".into()), false, None);
         assert_eq!(paste.as_deref(), Some("Привет, мир."));
         assert_eq!(text, "Привет, мир.");
         assert_eq!(error, None);
 
-        let (paste, text, _) = finish("привет мир", Ok("Привет, мир.".into()), true);
+        let (paste, text, _) = finish("привет мир", Ok("Привет, мир.".into()), true, None);
         assert_eq!(paste.as_deref(), Some("Привет, мир"));
         assert_eq!(text, "Привет, мир");
     }

@@ -340,10 +340,12 @@ pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnaps
         Some(dir) => {
             let (source, file) = source_file(&dir, source.as_deref())?;
             let to = app.state::<AppState>().settings().meeting_translate_to;
+            let lines = voices::read_lines(&dir, file).map_err(|e| e.to_string())?;
+            let shown = translation::read(&dir, file, to, &lines).map_err(|e| e.to_string())?;
             (
                 source,
-                voices::read_lines(&dir, file).map_err(|e| e.to_string())?,
-                translation::read(&dir, file, to).map_err(|e| e.to_string())?,
+                lines,
+                shown,
                 app.state::<Translations>().pending(&dir, file, to),
             )
         }
@@ -571,7 +573,7 @@ pub fn meeting_translate_auto(
 ) -> Result<(), String> {
     let (dir, source_file) = translation_target(&app, &folder, &source)?;
     let lines = journal::read_file(&dir, source_file).map_err(|e| e.to_string())?;
-    let done = translation::read(&dir, source_file, to).map_err(|e| e.to_string())?;
+    let done = translation::read(&dir, source_file, to, &lines).map_err(|e| e.to_string())?;
     let jobs = app.state::<Translations>();
     jobs.keep_auto(&dir, source_file);
     if jobs.auto_paused(app.state::<AppState>().settings().api_key.trim()) {
@@ -593,8 +595,8 @@ pub fn meeting_translate_auto(
     Ok(())
 }
 
-/// Saves Translate, Auto, the language and Auto's selection; Translate
-/// makes the window twice as wide.
+/// Saves Translate, Auto, the language and Auto's selection; turning
+/// Translate on makes the window twice as wide, off half as wide.
 #[tauri::command]
 pub fn live_set_translate(
     app: AppHandle,
@@ -620,15 +622,49 @@ pub fn live_set_translate(
         s.meeting_translate_selection = selection;
         Ok(())
     })?;
-    if let Some(window) = app.get_webview_window(LIVE) {
-        let scale = window.scale_factor().map_err(|e| e.to_string())?;
-        let size = window
-            .inner_size()
-            .map_err(|e| e.to_string())?
-            .to_logical::<f64>(scale);
-        let width = if on { WIDE } else { min_width(&app) };
+    // Only Translate changes the width; Auto and the choices do not.
+    if on != before.meeting_translate
+        && let Some(window) = app.get_webview_window(LIVE)
+    {
+        resize_for_translate(&app, &window, on)?;
+    }
+    Ok(())
+}
+
+/// Translate on: twice the window's width; off: half of it, never below
+/// `min_width`. The window stays on its screen: it moves left when the
+/// wider one would not fit, and is never wider than the usable area.
+fn resize_for_translate(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    on: bool,
+) -> Result<(), String> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let size = window
+        .inner_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale);
+    let wanted = if on { size.width * 2.0 } else { size.width / 2.0 };
+    let mut width = wanted.max(min_width(app));
+    let mut x = None;
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let work = monitor.work_area();
+        let left = work.position.x as f64 / scale;
+        let right = left + work.size.width as f64 / scale;
+        width = width.min(right - left);
+        if let Ok(pos) = window.outer_position() {
+            let at = pos.x as f64 / scale;
+            if at + width > right {
+                x = Some((right - width).max(left));
+            }
+        }
+    }
+    window
+        .set_size(tauri::LogicalSize::new(width, size.height))
+        .map_err(|e| e.to_string())?;
+    if let (Some(x), Ok(pos)) = (x, window.outer_position()) {
         window
-            .set_size(tauri::LogicalSize::new(width, size.height))
+            .set_position(tauri::LogicalPosition::new(x, pos.y as f64 / scale))
             .map_err(|e| e.to_string())?;
     }
     Ok(())

@@ -345,6 +345,15 @@ pub fn set_drop_final_period(app: AppHandle, on: bool) -> Result<(), String> {
     })
 }
 
+/// Settings › Speech: a dictated single word is pasted in lower case.
+#[tauri::command]
+pub fn set_lowercase_single_word(app: AppHandle, on: bool) -> Result<(), String> {
+    save_settings(&app, |s| {
+        s.lowercase_single_word = on;
+        Ok(())
+    })
+}
+
 #[tauri::command]
 pub fn set_microphone(app: AppHandle, uid: Option<String>) -> Result<(), String> {
     crate::microphone::choose(&app, uid)

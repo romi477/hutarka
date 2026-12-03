@@ -15,6 +15,17 @@ use crate::{keys, pasteboard};
 const RESTORE_AFTER: Duration = Duration::from_millis(300);
 
 pub fn paste(app: &AppHandle, text: &str) -> Result<(), String> {
+    paste_checked(app, text, || Ok(()))
+}
+
+/// `paste`, with `check` run after the clipboard is taken and right before
+/// ⌘V: an `Err` from it pastes nothing and puts the clipboard back. The last
+/// moment the target can still be verified.
+pub fn paste_checked(
+    app: &AppHandle,
+    text: &str,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     // Held until the previous clipboard is back, in the restore thread.
     let lock = ClipboardLock::acquire();
     // Everything on the clipboard (images, files, rich text), not just text.
@@ -22,6 +33,10 @@ pub fn paste(app: &AppHandle, text: &str) -> Result<(), String> {
     if let Err(e) = app.clipboard().write_text(text) {
         pasteboard::restore(&saved);
         return Err(e.to_string());
+    }
+    if let Err(e) = check() {
+        pasteboard::restore(&saved);
+        return Err(e);
     }
     // Pasting does not change the count; a copy by the user meanwhile does.
     let ours = pasteboard::change_count();

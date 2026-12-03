@@ -1,6 +1,6 @@
 [package]
 name = "hutarka-app"
-version = "0.9.0"
+version = "0.10.0"
 description = "Hutarka"
 edition.workspace = true
 license.workspace = true
@@ -33,7 +33,7 @@ objc2 = "0.6"
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "AudioHardwareDeprecated"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSError", "NSFileManager", "NSString", "NSURL"] }
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSRunningApplication", "NSSound"] }
-objc2-application-services = { version = "0.3", features = ["HIServices", "AXUIElement", "AXError", "AXAttributeConstants"] }
+objc2-application-services = { version = "0.3", features = ["HIServices", "AXUIElement", "AXError", "AXAttributeConstants", "AXValue"] }
 tauri-plugin-log = "2"
 # Microphone capture (16 kHz mono).
 handy-recorder = "0.1.1"
