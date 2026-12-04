@@ -46,14 +46,14 @@ The app lives in the menu bar. While Settings, History or a meeting window is op
 
 Select text, press **⌃⌥T** (or menu bar › Translate).
 
-**Typing instead of selecting.** Press the hotkey or menu bar › Translate with nothing selected: the popup opens with an empty field, already open for typing. Type or paste, then ⌘↵ or the Translate icon. **Translate** and **Clear** (eraser) are icon buttons; Clear empties the field and the answer and stops a running translation; the chosen language and Explain stay.
+**Typing instead of selecting.** Press the hotkey or menu bar › Translate with nothing selected (or only blank or invisible characters, such as zero-width spaces some pages copy): the popup opens with an empty field, already open for typing. Type or paste, then ⌘↵ or the Translate icon. Nothing is sent to the model while the field has no visible text: the Translate icon stays disabled. **Translate** and **Clear** (eraser) are icon buttons; Clear empties the field and the answer and stops a running translation; the chosen language and Explain stay.
 
 **The original** sits above the answer, collapsed to one line. Pointing at it outlines it in cyan, like the buttons. Click it to open it, edit the text or write a new one, and translate again with ⌘↵ into the language shown in the header.
 
 - **Target language.** Every lookup translates into the default language (English unless you change it in Settings › Translation). The model works out the language of the text itself, so any source language works. The button in the popup header (`→ EN`) opens the list of your languages; picking one, or ⌘1 … ⌘9, translates into it, for this lookup only. Hutarka does not check whether the text is already in the target language: pick another one when it is.
 - **Word or text.** One to three words (no sentence punctuation) get a short dictionary entry: the translation on the first line, then meanings with part of speech, examples, collocations. Longer text gets a plain translation.
 - **For a developer.** The shipped prompts assume the reader is a software developer: IT terms are translated the way developers say them, code, commands and product names stay as they are, and a word with an IT meaning gets that meaning first. Prompts you have not edited switch to new shipped versions by themselves; edited ones are kept.
-- **Explain** (lightbulb in the header, ⌘E) gives a deeper answer instead. For a word or phrase: the translation, the meaning, five common sentences with translations, and a note on typical mistakes. For a sentence: its translation, then the idioms, phrasal verbs and grammar worth learning in it, with examples. It stays tinted while on, and the state is remembered.
+- **Explain** (lightbulb in the header, ⌘E) gives a deeper answer instead. For a word or phrase: the translation, the meaning, five common sentences with translations, and a note on typical mistakes. For a sentence: its translation, then the idioms, phrasal verbs and grammar worth learning in it, with examples. It stays tinted while on, and the state is remembered. Turning it on asks again as an explanation; turning it off sends nothing, it only takes the switch back for the next lookups and leaves the answer on screen.
 - **Copy** (⌘C, the copy icon; it shows a check mark for a moment) copies the answer and closes the popup (a pinned one stays open). If you selected part of the answer in the popup, ⌘C copies only that part and the popup stays open. Select with the mouse, or ⌘A for the whole answer. In the original field ⌘C, ⌘X, ⌘V, ⌘A and ⌘Z work as usual.
 - **Replace** (↵, the paste icon) closes the popup and pastes the answer over the original selection, for editable fields. Whatever was on your clipboard (text, images, files) comes back afterwards, unless you copied something new in that moment. It pastes only while the app, window and field the text came from are in front and the same text is still selected in the same place (checked again right before the paste); after switching elsewhere or selecting something else (with a pinned popup) it says so and leaves the answer for Copy. An app that does not report its selection through Accessibility (many browsers, Electron apps, terminals) cannot be checked, so there Replace is refused too. An app that does not tell macOS which window is in front never gets Replace; the popup says so. Not shown for typed text.
 - **Move** the popup by dragging its header. It grows with the answer up to the screen's height; then only the answer scrolls, and the header, the original and the buttons stay on screen. Long text (original and answer together over about 1,200 characters) opens a wider popup.
@@ -71,12 +71,12 @@ Popup keys:
 | ⌘↵ | translate the text in the original field |
 | ⌘C | copy the answer |
 | ↵ | replace the selection with the answer (outside the original field; only for a selection) |
-| ⌘E | toggle Explain and run again |
+| ⌘E | Explain on: run again as an explanation; off: only take the switch back, nothing is sent |
 | ⌘P | pin or unpin the popup |
 | ⌘1 … ⌘9 | run again into the first, second, … language of the list in Settings › Translation |
 | Esc | close |
 
-The header holds the target language and the Explain icon on the left, and on the right the model with the time the answer took, the Pin icon (both icons tinted while on) and the ×. The footer holds the Copy and Replace icons at its right end; hover an icon for its name and key.
+The header holds the target language and the Explain icon on the left, and on the right the model with the time the answer took, the Pin icon (both icons tinted while on) and the ×. The footer holds the Copy and Replace icons at its right end; hover an icon for its name and key. Drag the header to move the popup and the grip in the bottom right corner to resize it: the popup keeps that size (the answer scrolls inside it) until it closes, then it goes back to fitting the text.
 
 ## Dictation
 

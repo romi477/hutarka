@@ -12,6 +12,7 @@ use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::clipboard_lock::ClipboardLock;
+use crate::translator::is_blank;
 use crate::{keys, pasteboard};
 
 /// Written to the clipboard before ⌘C: still there afterwards means the app
@@ -302,7 +303,7 @@ pub fn read_selection(app: &AppHandle) -> Result<String, SelectionError> {
     if !accessibility_trusted() {
         return Err(SelectionError::NotTrusted);
     }
-    if let Some(text) = ax_selected_text().filter(|t| !t.trim().is_empty()) {
+    if let Some(text) = ax_selected_text().filter(|t| !is_blank(t)) {
         return Ok(text);
     }
     copy_selection(app).ok_or(SelectionError::Nothing)
@@ -357,7 +358,7 @@ fn copy_selection(app: &AppHandle) -> Option<String> {
         }
     });
     pasteboard::restore(&saved);
-    copied.filter(|t| !t.trim().is_empty())
+    copied.filter(|t| !is_blank(t))
 }
 
 #[cfg(test)]

@@ -24,6 +24,8 @@ const WIDTH: f64 = 560.0;
 const MIN_WIDTH: f64 = 360.0;
 const INITIAL_HEIGHT: f64 = 200.0;
 const MIN_HEIGHT: f64 = 60.0;
+/// Smallest height the user can resize to: the header and footer still fit.
+const MIN_FIXED_HEIGHT: f64 = 160.0;
 /// Gap between the mouse and the popup's top-left corner, in points.
 const OFFSET: f64 = 8.0;
 
@@ -72,6 +74,13 @@ pub struct Placed {
     /// A drag in progress: the mouse and the window's top-left when it began
     /// (physical).
     grab: Option<(PhysicalPosition<f64>, PhysicalPosition<i32>)>,
+    /// The size the user gave the window (logical, width and height): while
+    /// set, the page's own idea of the size is ignored. Reset when the popup
+    /// closes.
+    fixed: Option<(f64, f64)>,
+    /// A resize in progress: the mouse and the window's logical size when it
+    /// began.
+    grow: Option<(PhysicalPosition<f64>, (f64, f64))>,
 }
 
 /// A monitor's work area, physical pixels.
@@ -230,6 +239,8 @@ pub fn show_near_cursor(app: &AppHandle, spot: Option<&Spot>) {
             dragged: false,
             side: Side::Fresh,
             grab: None,
+            fixed: None,
+            grow: None,
         };
     }
     place(app, INITIAL_HEIGHT, WIDTH);
@@ -268,6 +279,7 @@ pub fn is_pinned() -> bool {
 /// Closes the popup and unpins it.
 pub fn hide(app: &AppHandle) {
     set_pinned(app, false);
+    set_fixed(app, None);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Ok(panel) = handle.get_webview_panel(LABEL)
@@ -317,6 +329,62 @@ pub fn drag_end(app: &AppHandle) {
     }
 }
 
+/// Records (or forgets) the size the user gave the window and tells the page.
+fn set_fixed(app: &AppHandle, size: Option<(f64, f64)>) {
+    let changed = match app.state::<Anchor>().0.lock() {
+        Ok(mut placed) => {
+            let was = placed.fixed.is_some();
+            placed.fixed = size;
+            was != size.is_some()
+        }
+        Err(_) => false,
+    };
+    if changed {
+        let _ = app.emit_to(LABEL, "popup:fixed", size.is_some());
+    }
+}
+
+/// The page saw a press on the resize grip: the window grows with the mouse
+/// from here ([`resize_to`]).
+pub fn resize_start(app: &AppHandle) {
+    let scale = app.get_webview_window(LABEL).and_then(|w| {
+        let scale = w.scale_factor().ok()?;
+        let size = w.inner_size().ok()?;
+        Some((size.width as f64 / scale, size.height as f64 / scale))
+    });
+    let mouse = app.cursor_position().ok();
+    if let Ok(mut placed) = app.state::<Anchor>().0.lock() {
+        // Where it is now stays: the window is the user's from here on.
+        placed.dragged = true;
+        placed.grow = mouse.zip(scale);
+    }
+}
+
+/// The mouse moved while the grip is held: the window's size follows by the
+/// same distance.
+pub fn resize_to(app: &AppHandle) {
+    let Some((from, (w0, h0))) = app.state::<Anchor>().0.lock().ok().and_then(|p| p.grow) else {
+        return;
+    };
+    let (Ok(now), Some(window)) = (app.cursor_position(), app.get_webview_window(LABEL)) else {
+        return;
+    };
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    let width = (w0 + (now.x - from.x) / scale).max(MIN_WIDTH);
+    let height = (h0 + (now.y - from.y) / scale).max(MIN_FIXED_HEIGHT);
+    set_fixed(app, Some((width, height)));
+    place(app, height, width);
+}
+
+/// The grip was let go.
+pub fn resize_end(app: &AppHandle) {
+    if let Ok(mut placed) = app.state::<Anchor>().0.lock() {
+        placed.grow = None;
+    }
+}
+
 /// New content size from the page: resize, keep the popup on screen.
 pub fn resize(app: &AppHandle, height: f64, width: f64) {
     place(app, height.max(MIN_HEIGHT), width.max(MIN_WIDTH));
@@ -331,14 +399,16 @@ fn place(app: &AppHandle, height: f64, width: f64) {
         return;
     };
     let anchor = app.state::<Anchor>();
-    let Some((mouse, above, dragged, kept)) = anchor
+    let Some((mouse, above, dragged, kept, fixed)) = anchor
         .0
         .lock()
         .ok()
-        .and_then(|p| Some((p.mouse?, p.above, p.dragged, p.side)))
+        .and_then(|p| Some((p.mouse?, p.above, p.dragged, p.side, p.fixed)))
     else {
         return;
     };
+    // The user's size wins over the page's.
+    let (width, height) = fixed.unwrap_or((width, height));
     let current = window.outer_position().ok();
     // A popup the user placed (or pinned) belongs to the screen it is on, not
     // to the one the mouse was on when it first opened.

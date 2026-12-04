@@ -34,9 +34,35 @@ impl std::fmt::Display for TextError {
     }
 }
 
+/// A character that shows nothing: whitespace, control codes and the
+/// invisible format characters pages put in text (zero-width spaces and
+/// joiners, direction marks, the byte order mark, the object placeholder).
+fn is_invisible(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFC}'
+        )
+}
+
+/// Whether `text` has nothing to read: empty, or only characters that show
+/// nothing. Such a selection is not translated.
+pub fn is_blank(text: &str) -> bool {
+    text.chars().all(is_invisible)
+}
+
 /// Checks a selection; returns it unchanged when it can be sent.
 pub fn prepare_text(raw: &str) -> Result<String, TextError> {
-    if raw.trim().is_empty() {
+    if is_blank(raw) {
         return Err(TextError::Blank);
     }
     let count = raw.chars().count();
@@ -108,6 +134,15 @@ mod tests {
     fn prepare_text_rejects_blank() {
         assert_eq!(prepare_text("  \n"), Err(TextError::Blank));
         assert_eq!(TextError::Blank.to_string(), "Nothing selected");
+    }
+
+    #[test]
+    fn text_that_shows_nothing_is_blank() {
+        assert!(is_blank(""));
+        assert!(is_blank(" \u{200B}\u{FEFF}\u{A0}\n\u{FFFC}"));
+        assert!(!is_blank("\u{200B}я"));
+        assert!(!is_blank("."));
+        assert_eq!(prepare_text("\u{200B}\u{200B}"), Err(TextError::Blank));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { IconButton } from "@/lib/icons";
+import { isBlank } from "./blank";
 
 const MAX_FIELD_HEIGHT = 180;
 
@@ -9,6 +10,8 @@ interface Props {
   /** Put the caret in the field (an empty popup waiting for typing). */
   focus: boolean;
   error: string;
+  /** A translation is running: the Translate icon takes the accent colour. */
+  busy: boolean;
   onToggle: () => void;
   onChange: (text: string) => void;
   onTranslate: () => void;
@@ -46,6 +49,7 @@ export function SourceCell({
   open,
   focus,
   error,
+  busy,
   onToggle,
   onChange,
   onTranslate,
@@ -100,9 +104,9 @@ export function SourceCell({
             <IconButton
               icon="translate"
               label="Translate (⌘↵)"
-              disabled={!text.trim()}
+              disabled={isBlank(text)}
               onClick={onTranslate}
-              style={{ color: "var(--accent)" }}
+              style={busy ? { color: "var(--accent)" } : undefined}
             />
             {error && (
               <span className="min-w-0 truncate text-[11px]" style={{ color: "var(--warn)" }}>

@@ -182,6 +182,14 @@ pub fn trigger(app: &AppHandle) {
     let press = app.state::<AppState>().sessions.begin();
     thread::spawn(move || {
         let selection = read_selection(&app);
+        log::info!(
+            "hotkey press {press}: selection {}, popup pinned {}",
+            match &selection {
+                Ok(text) => format!("{} chars", text.chars().count()),
+                Err(e) => format!("none ({e:?})"),
+            },
+            popup::is_pinned()
+        );
         let state = app.state::<AppState>();
         if !state.sessions.is_current(press) {
             log::info!("hotkey press {press} superseded while reading the selection");
@@ -629,6 +637,21 @@ pub fn popup_drag_to(app: AppHandle) {
 #[tauri::command]
 pub fn popup_drag_end(app: AppHandle) {
     popup::drag_end(&app);
+}
+
+#[tauri::command]
+pub fn popup_resize_start(app: AppHandle) {
+    popup::resize_start(&app);
+}
+
+#[tauri::command]
+pub fn popup_resize_to(app: AppHandle) {
+    popup::resize_to(&app);
+}
+
+#[tauri::command]
+pub fn popup_resize_end(app: AppHandle) {
+    popup::resize_end(&app);
 }
 
 #[tauri::command]

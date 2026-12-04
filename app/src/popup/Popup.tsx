@@ -10,6 +10,7 @@ import { Icon, IconButton, ToggleButton } from "@/lib/icons";
 import { TargetMenu } from "./TargetMenu";
 import { SourceCell } from "./SourceCell";
 import { handleEditKey } from "./editKeys";
+import { isBlank } from "./blank";
 
 /** Room around the card for its shadow (window 560 = card 520 + 2 × 20). */
 const MARGIN = 20;
@@ -89,6 +90,14 @@ export function Popup() {
 
   // Pinned: the popup stays open when it loses focus and follows across Spaces.
   const [pinned, setPinned] = useState(false);
+  // The user gave the window a size: the card fills it and the answer scrolls.
+  const [fixed, setFixed] = useState(false);
+  useEffect(() => {
+    const off = popup.onFixed(setFixed);
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
   useEffect(() => {
     popup.pinned().then(setPinned);
     const off = popup.onPinned(setPinned);
@@ -154,7 +163,7 @@ export function Popup() {
     (to: Lang, explain: boolean) => {
       if (!snap) return;
       setMenu(false);
-      const edited = draft.trim() !== "" && draft !== snap.text;
+      const edited = !isBlank(draft) && draft !== snap.text;
       if (edited) {
         ownRun.current = true;
         popup.translate(draft, to, explain, snap.from_selection).catch((e) => {
@@ -170,6 +179,15 @@ export function Popup() {
     },
     [snap, draft],
   );
+
+  // Explain on asks again as an explanation. Off only takes the switch back
+  // for the next lookups (it is remembered): the answer on screen stays and
+  // nothing is sent.
+  const toggleExplain = useCallback(() => {
+    if (!snap) return;
+    if (snap.explain) popup.choose(snap.to, false);
+    else run(snap.to, true);
+  }, [snap, run]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -212,7 +230,7 @@ export function Popup() {
         popup.pin(!pinned);
       } else if (e.metaKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
-        run(snap.to, !snap.explain);
+        toggleExplain();
       } else if (e.metaKey && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         const target = snap.targets[Number(e.key) - 1];
@@ -221,7 +239,7 @@ export function Popup() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [snap, menu, run, draft, pinned, replace, copy]);
+  }, [snap, menu, run, draft, pinned, replace, copy, toggleExplain]);
 
   if (!snap) return null;
 
@@ -237,6 +255,7 @@ export function Popup() {
           // Never taller than the screen: only the answer scrolls, so the
           // header, the original and the buttons stay reachable.
           maxHeight: window.screen.availHeight - 2 * MARGIN,
+          ...(fixed ? { height: `calc(100vh - ${2 * MARGIN}px)` } : {}),
           background: "var(--bg)",
           borderColor: "var(--border)",
           boxShadow: "0 12px 32px rgba(0,0,0,0.22), 0 2px 6px rgba(0,0,0,0.10)",
@@ -317,7 +336,7 @@ export function Popup() {
                 icon="explain"
                 label="Explain: a deep explanation instead of a plain translation (⌘E)"
                 on={snap.explain}
-                onToggle={() => run(snap.to, !snap.explain)}
+                onToggle={toggleExplain}
               />
               <span data-drag className="flex-1 self-stretch" />
               <span
@@ -363,6 +382,7 @@ export function Popup() {
               open={open}
               focus={open && !snap.from_selection}
               error={inputError}
+              busy={streaming}
               onToggle={() => setOpen(!open)}
               onChange={(t) => {
                 setInputError("");
@@ -394,7 +414,7 @@ export function Popup() {
             {hasAnswer && (
               <div
                 ref={answer}
-                className="selectable min-h-0 overflow-y-auto px-4 pt-2 pb-3.5 text-[14px] leading-normal whitespace-pre-wrap"
+                className={`selectable min-h-0 overflow-y-auto px-4 pt-2 pb-3.5 text-[14px] leading-normal whitespace-pre-wrap ${fixed ? "flex-1" : ""}`}
               >
                 <Formatted text={snap.result} />
                 {streaming && (
@@ -406,7 +426,7 @@ export function Popup() {
               </div>
             )}
             <div
-              className="flex shrink-0 items-center gap-1.5 rounded-b-xl border-t px-2.5 py-2"
+              className="flex shrink-0 items-center gap-1.5 rounded-b-xl border-t py-2 pr-5 pl-2.5"
               style={{
                 borderColor: "var(--line)",
                 background: "var(--footer)",
@@ -437,9 +457,51 @@ export function Popup() {
                 />
               )}
             </div>
+            <ResizeGrip />
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The corner that resizes the window; the size then stays until the popup closes. */
+function ResizeGrip() {
+  return (
+    <div
+      title="Resize"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        popup.resizeStart();
+      }}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) popup.resizeTo();
+      }}
+      onPointerUp={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+          popup.resizeEnd();
+        }
+      }}
+      onPointerCancel={() => popup.resizeEnd()}
+      className="absolute right-0 bottom-0 flex h-4 w-4 items-end justify-end"
+      style={{ cursor: "nwse-resize", color: "var(--muted)" }}
+    >
+      <svg
+        width="10"
+        height="10"
+        viewBox="0 0 10 10"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        aria-hidden="true"
+        className="pointer-events-none mr-1 mb-1"
+      >
+        <path d="M9 3L3 9M9 6.5L6.5 9" />
+      </svg>
     </div>
   );
 }

@@ -58,6 +58,11 @@ export const popup = {
   pinned: () => invoke<boolean>("popup_pinned"),
   onPinned: (cb: (pinned: boolean) => void): Promise<UnlistenFn> =>
     listen<boolean>("popup:pinned", (e) => cb(e.payload)),
+  onFixed: (cb: (fixed: boolean) => void): Promise<UnlistenFn> =>
+    listen<boolean>("popup:fixed", (e) => cb(e.payload)),
+  resizeStart: () => invoke("popup_resize_start"),
+  resizeTo: () => invoke("popup_resize_to"),
+  resizeEnd: () => invoke("popup_resize_end"),
   copyText: (text: string) => invoke("copy_text", { text }),
   clipboardText: () => invoke<string>("clipboard_text"),
   replace: () => invoke("replace_result"),

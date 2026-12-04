@@ -5,4 +5,4 @@ mod lang;
 mod prompt;
 
 pub use lang::Lang;
-pub use prompt::{Kind, TextError, kind_for, prepare_text, render};
+pub use prompt::{Kind, TextError, is_blank, kind_for, prepare_text, render};
