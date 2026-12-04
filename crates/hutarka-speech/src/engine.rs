@@ -594,16 +594,23 @@ fn short_pieces(pcm: &[f32]) -> Vec<Piece> {
         .collect()
 }
 
-/// Lines without hesitations, a leading dash or a lone dot (see [`tidy`]);
-/// a line with nothing left goes.
+/// A lone "А" shorter than this is a click or a breath, not an answer.
+const MIN_LONE_A_MS: u64 = 300;
+
+/// Lines without hesitations, a leading dash, a lone dot or the scrap of a
+/// word (see [`tidy`]); a line with nothing left goes, and so does a lone
+/// "А" that lasted a blink.
 fn tidied(segments: Vec<Segment>) -> Vec<Segment> {
     segments
         .into_iter()
         .filter_map(|s| {
-            Some(Segment {
-                text: tidy(&s.text)?,
-                ..s
-            })
+            let text = tidy(&s.text)?;
+            let lone_a = text.chars().filter(|c| c.is_alphanumeric()).count() == 1
+                && text.to_lowercase().contains('а');
+            if lone_a && s.end_ms.saturating_sub(s.start_ms) < MIN_LONE_A_MS {
+                return None;
+            }
+            Some(Segment { text, ..s })
         })
         .collect()
 }
@@ -907,6 +914,24 @@ mod tests {
                 seg(2000, "Хмм.")
             ]),
             vec![seg(0, "Да.")]
+        );
+    }
+
+    #[test]
+    fn a_lone_a_that_lasted_a_blink_goes() {
+        let seg = |ms, text: &str| Segment {
+            start_ms: 0,
+            end_ms: ms,
+            text: text.into(),
+        };
+        assert_eq!(
+            tidied(vec![
+                seg(40, "А."),
+                seg(600, "А."),
+                seg(40, "Да."),
+                seg(40, "Я.")
+            ]),
+            vec![seg(600, "А."), seg(40, "Да."), seg(40, "Я.")]
         );
     }
 

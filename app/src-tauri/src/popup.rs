@@ -137,7 +137,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .transparent(true)
         .corner_radius(0.0)
         .style_mask(StyleMask::empty().borderless().nonactivating_panel())
-        .with_window(|w| w.decorations(false).transparent(true))
+        .with_window(|w| {
+            w.decorations(false)
+                .transparent(true)
+                .accept_first_mouse(true)
+        })
         .collection_behavior(behavior(false))
         .build()?;
     let events = TranslatorPanelEvents::new();

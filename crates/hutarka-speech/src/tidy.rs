@@ -1,10 +1,13 @@
 //! Recognized text without what is not speech: hesitations ("э-э",
-//! "хмм"), the dialogue dash a line starts with, a dot heard in noise.
+//! "хмм"), the dialogue dash a line starts with, a dot heard in noise, the
+//! scrap of a word a cut left ("сит."); and mended: "гу." is "Угу.".
 
 /// `text` without hesitations, a leading dash and doubled dots; `None` when
 /// nothing with a letter or digit is left.
 pub fn tidy(text: &str) -> Option<String> {
     let text = text.trim();
+    let restored = restore_clipped(text);
+    let text = restored.as_deref().unwrap_or(text);
     // "-5 градусов": the minus of a number is not a dash.
     let signed = text
         .strip_prefix('-')
@@ -22,7 +25,7 @@ pub fn tidy(text: &str) -> Option<String> {
         text.to_string()
     };
     let text = text.as_str();
-    let text = no_space_before_marks(&single_dots(&no_dialogue_dashes(text)));
+    let text = no_space_before_marks(&single_dots(&no_doubled_commas(&no_dialogue_dashes(text))));
     let mut kept: Vec<String> = Vec::new();
     let mut capital = false;
     for word in text.split_whitespace() {
@@ -52,7 +55,82 @@ pub fn tidy(text: &str) -> Option<String> {
         }
     }
     let out = kept.join(" ");
-    (out.chars().any(char::is_alphanumeric) && !is_stray_letter(&out)).then_some(out)
+    let noise = !out.chars().any(char::is_alphanumeric)
+        || is_stray_letter(&out)
+        || is_hesitating_a(&out)
+        || is_word_scrap(&out);
+    (!noise).then_some(out)
+}
+
+/// The words the recognizer drops the first sound of when it hears them
+/// alone: "гу." is "Угу.", "кей." is "Окей.". Only a lone word that starts
+/// with a lowercase letter, as a cut leaves it; punctuation stays.
+fn restore_clipped(text: &str) -> Option<String> {
+    if text.split_whitespace().count() != 1 || !text.starts_with(char::is_lowercase) {
+        return None;
+    }
+    let core = text.trim_matches(|c: char| !c.is_alphanumeric());
+    let whole = match core {
+        "гу" => "Угу",
+        "кей" => "Окей",
+        _ => return None,
+    };
+    let at = text.find(core)?;
+    Some(format!(
+        "{}{}{}",
+        &text[..at],
+        whole,
+        &text[at + core.len()..]
+    ))
+}
+
+/// Function words of up to four letters, which a cut can leave alone at
+/// the start of a line ("что", "вот") and which are not a scrap of a word.
+const SHORT_WORDS: &[&str] = &[
+    "а", "ага", "ай", "ах", "без", "бы", "был", "вас", "ваш", "вау", "вон", "вот", "все", "всё",
+    "вы", "где", "год", "да", "два", "дай", "для", "до", "дом", "его", "ей", "её", "ему", "если",
+    "есть", "еще", "ещё", "же", "за", "зря", "и", "из", "или", "им", "их", "как", "кто", "ли",
+    "мне", "мой", "мы", "на", "над", "нам", "нас", "не", "нет", "них", "но", "ну", "ноль", "о",
+    "об", "он", "она", "они", "оно", "ой", "ок", "от", "ох", "по", "под", "при", "про", "раз",
+    "сам", "сто", "так", "там", "те", "тем", "тебе", "то", "той", "том", "тоже", "тот", "три",
+    "ту", "тут", "ты", "угу", "уж", "уже", "хм", "хоть", "чем", "что", "щас", "эй", "эти", "это",
+    "эх", "я",
+];
+
+/// What a cut leaves of a word: one lowercase Russian word of up to four
+/// letters ending a sentence ("сит.", "лин.", "ции."), which is none of the
+/// short words. Longer scraps ("дорово.") cannot be told from the tail of a
+/// phrase without a dictionary, and stay.
+fn is_word_scrap(text: &str) -> bool {
+    if !text.starts_with(char::is_lowercase) || !text.ends_with('.') {
+        return false;
+    }
+    let word = text.trim_end_matches('.');
+    word.chars().count() <= 4
+        && !word.is_empty()
+        && word.chars().all(|c| matches!(c, 'а'..='я' | 'ё'))
+        && !SHORT_WORDS.contains(&word)
+}
+
+/// A lone "А" trailing off ("А...") is a hesitation, not an answer.
+fn is_hesitating_a(text: &str) -> bool {
+    let letters: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    letters.to_lowercase() == "а" && (text.contains("...") || text.contains('…'))
+}
+
+/// ",," is ",", and a comma before the end of a sentence goes.
+fn no_doubled_commas(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if ".?!…".contains(c) && out.ends_with(',') {
+            out.pop();
+        }
+        if c == ',' && out.ends_with(',') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `text` without the full stop that ends it, the way a chat message is
@@ -145,7 +223,13 @@ fn is_hesitation(word: &str) -> bool {
     }
     let word = word.to_lowercase();
     let parts: Vec<&str> = word.split('-').collect();
-    parts.iter().all(|p| hum(p)) || (parts.len() >= 2 && parts.iter().all(|p| only(p, 'а')))
+    // "аа", "ааа", "уу", "эа": a sound, not a word.
+    let drawn_out = parts.len() == 1
+        && ((word.chars().count() >= 2 && (only(&word, 'а') || only(&word, 'у')))
+            || matches!(word.as_str(), "эа" | "аэ"));
+    drawn_out
+        || parts.iter().all(|p| hum(p))
+        || (parts.len() >= 2 && parts.iter().all(|p| only(p, 'а')))
 }
 
 /// "мм" after a number is millimetres ("10 мм"); a capital "М." inside a
@@ -230,6 +314,62 @@ mod tests {
 
     fn t(s: &str) -> Option<String> {
         tidy(s)
+    }
+
+    #[test]
+    fn a_clipped_word_is_mended() {
+        assert_eq!(t("гу."), Some("Угу.".into()));
+        assert_eq!(t("гу"), Some("Угу".into()));
+        assert_eq!(t("кей."), Some("Окей.".into()));
+        // Only a lone word with a lowercase start: a cut left it.
+        assert_eq!(t("Гу."), Some("Гу.".into()));
+        assert_eq!(t("гу, да"), Some("гу, да".into()));
+    }
+
+    #[test]
+    fn drawn_out_sounds_are_hesitations() {
+        for noise in ["Аа.", "Ааа", "Уу", "Эа.", "аэ"] {
+            assert_eq!(t(noise), None, "{noise}");
+        }
+        assert_eq!(t("Аа, да."), Some("Да.".into()));
+        assert_eq!(t("А."), Some("А.".into()));
+        assert_eq!(t("А что?"), Some("А что?".into()));
+        assert_eq!(t("А..."), None);
+        assert_eq!(t("а…"), None);
+        assert_eq!(t("А... и всё."), Some("А... и всё.".into()));
+    }
+
+    #[test]
+    fn the_scrap_of_a_word_is_dropped() {
+        for scrap in ["сит.", "лин.", "ции.", "тс.", "зака.", "ета."] {
+            assert_eq!(t(scrap), None, "{scrap}");
+        }
+        for stays in [
+            "да.",
+            "вот.",
+            "что.",
+            "ещё.",
+            "нам.",
+            "всё.",
+            "Сит.",
+            "сит",
+            "дорово.",
+            "сит ещё.",
+            "iPhone.",
+        ] {
+            assert_eq!(t(stays), Some(stays.into()), "{stays}");
+        }
+    }
+
+    #[test]
+    fn doubled_commas_and_a_comma_before_a_stop_go() {
+        assert_eq!(
+            t("Я в вайпкоже,, ну, на выходных."),
+            Some("Я в вайпкоже, ну, на выходных.".into())
+        );
+        assert_eq!(t("Не,."), Some("Не.".into()));
+        assert_eq!(t("Да,?"), Some("Да?".into()));
+        assert_eq!(t("Да, нет, ладно."), Some("Да, нет, ладно.".into()));
     }
 
     #[test]

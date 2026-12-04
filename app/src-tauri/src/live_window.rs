@@ -296,7 +296,8 @@ fn show(app: &AppHandle) {
                 },
                 side.map_or(520.0, |(_, _, height)| height),
             )
-            .min_inner_size(min_width(app), 240.0);
+            .min_inner_size(min_width(app), 240.0)
+            .accept_first_mouse(true);
     if let Some((x, y, _)) = side {
         builder = builder.position(x, y);
     }
@@ -644,7 +645,11 @@ fn resize_for_translate(
         .inner_size()
         .map_err(|e| e.to_string())?
         .to_logical::<f64>(scale);
-    let wanted = if on { size.width * 2.0 } else { size.width / 2.0 };
+    let wanted = if on {
+        size.width * 2.0
+    } else {
+        size.width / 2.0
+    };
     let mut width = wanted.max(min_width(app));
     let mut x = None;
     if let Ok(Some(monitor)) = window.current_monitor() {

@@ -27,6 +27,7 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) {
         .title("Hutarka Settings")
         .inner_size(900.0, 600.0)
         .min_inner_size(760.0, 480.0)
+        .accept_first_mouse(true)
         .build();
     match built {
         Ok(window) => {
@@ -53,6 +54,7 @@ pub fn open_history(app: &AppHandle) {
     .title("Hutarka History")
     .inner_size(720.0, 640.0)
     .min_inner_size(480.0, 360.0)
+    .accept_first_mouse(true)
     .build();
     match built {
         Ok(window) => {

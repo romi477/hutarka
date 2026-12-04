@@ -219,10 +219,6 @@ export function Popup() {
 
   const streaming = snap.status === "streaming";
   const done = snap.status === "done";
-  const showsWord =
-    snap.from_selection &&
-    snap.kind !== "text" &&
-    snap.text.trim().length <= 60;
   const hasAnswer = snap.result !== "" || streaming || done;
 
   return (
@@ -256,15 +252,6 @@ export function Popup() {
               }}
               className="flex shrink-0 cursor-grab items-center gap-2 pt-2.5 pr-2.5 pl-3.5"
             >
-              {showsWord && (
-                <span
-                  data-tauri-drag-region
-                  className="truncate text-[17px] font-semibold"
-                  style={{ maxWidth: 200 }}
-                >
-                  {snap.text.trim()}
-                </span>
-              )}
               <div className="relative">
                 <button
                   type="button"
@@ -421,7 +408,6 @@ export function Popup() {
                   label="Replace: paste the answer over the selection (↵)"
                   disabled={!done}
                   onClick={replace}
-                  style={{ color: "var(--accent)" }}
                 />
               )}
             </div>
