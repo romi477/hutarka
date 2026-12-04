@@ -64,7 +64,9 @@ export const popup = {
   close: () => invoke("close_popup"),
   resize: (height: number, width: number) =>
     invoke("resize_popup", { height, width }),
-  dragged: () => invoke("popup_dragged"),
+  dragStart: () => invoke("popup_drag_start"),
+  dragTo: () => invoke("popup_drag_to"),
+  dragEnd: () => invoke("popup_drag_end"),
   openSettings: (section?: string) =>
     invoke("open_settings", { section: section ?? null }),
   openAccessibility: () => invoke("open_accessibility"),

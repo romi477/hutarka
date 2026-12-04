@@ -69,6 +69,9 @@ pub struct Placed {
     above: f64,
     dragged: bool,
     side: Side,
+    /// A drag in progress: the mouse and the window's top-left when it began
+    /// (physical).
+    grab: Option<(PhysicalPosition<f64>, PhysicalPosition<i32>)>,
 }
 
 /// A monitor's work area, physical pixels.
@@ -137,11 +140,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .transparent(true)
         .corner_radius(0.0)
         .style_mask(StyleMask::empty().borderless().nonactivating_panel())
-        .with_window(|w| {
-            w.decorations(false)
-                .transparent(true)
-                .accept_first_mouse(true)
-        })
+        .with_window(|w| w.decorations(false).transparent(true))
         .collection_behavior(behavior(false))
         .build()?;
     let events = TranslatorPanelEvents::new();
@@ -230,6 +229,7 @@ pub fn show_near_cursor(app: &AppHandle, spot: Option<&Spot>) {
             above,
             dragged: false,
             side: Side::Fresh,
+            grab: None,
         };
     }
     place(app, INITIAL_HEIGHT, WIDTH);
@@ -278,11 +278,42 @@ pub fn hide(app: &AppHandle) {
     });
 }
 
-/// The page saw a drag start on the header: from now on the popup stays
-/// where the user puts it.
-pub fn mark_dragged(app: &AppHandle) {
+/// The page saw a press on the header: from now on the popup stays where the
+/// user puts it, and [`drag_to`] moves it with the mouse from here. The
+/// window is moved by hand (not by the system's drag), which needs no live
+/// mouse event and so works for this non-activating panel.
+pub fn drag_start(app: &AppHandle) {
+    let at = app
+        .get_webview_window(LABEL)
+        .and_then(|w| w.outer_position().ok());
+    let mouse = app.cursor_position().ok();
+    log::info!("popup drag start: window {at:?}, mouse {mouse:?}");
     if let Ok(mut placed) = app.state::<Anchor>().0.lock() {
         placed.dragged = true;
+        placed.grab = mouse.zip(at);
+    }
+}
+
+/// The mouse moved while the header is held: the window follows by the same
+/// distance.
+pub fn drag_to(app: &AppHandle) {
+    let Some((from, origin)) = app.state::<Anchor>().0.lock().ok().and_then(|p| p.grab) else {
+        return;
+    };
+    let (Ok(now), Some(window)) = (app.cursor_position(), app.get_webview_window(LABEL)) else {
+        return;
+    };
+    let pos = PhysicalPosition {
+        x: origin.x + (now.x - from.x).round() as i32,
+        y: origin.y + (now.y - from.y).round() as i32,
+    };
+    let _ = window.set_position(Position::Physical(pos));
+}
+
+/// The header was let go.
+pub fn drag_end(app: &AppHandle) {
+    if let Ok(mut placed) = app.state::<Anchor>().0.lock() {
+        placed.grab = None;
     }
 }
 

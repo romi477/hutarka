@@ -81,7 +81,8 @@ export function Popup() {
   }, [lookupId]);
 
   // A failed request: show the original, to edit and translate again.
-  const failedRequest = snap?.status === "error" && snap.error_kind === "api" && snap.text !== "";
+  const failedRequest =
+    snap?.status === "error" && snap.error_kind === "api" && snap.text !== "";
   useEffect(() => {
     if (failedRequest) setOpen(true);
   }, [failedRequest, lookupId]);
@@ -106,7 +107,9 @@ export function Popup() {
   }, []);
 
   const width =
-    snap && snap.text.length + snap.result.length > WIDE_FROM_CHARS ? WIDE_WIDTH : WIDTH;
+    snap && snap.text.length + snap.result.length > WIDE_FROM_CHARS
+      ? WIDE_WIDTH
+      : WIDTH;
 
   // The window follows the card's height. The card exists only once the first
   // snapshot arrived, so the observer is attached then (not on mount).
@@ -115,7 +118,10 @@ export function Popup() {
     const el = wrapper.current;
     if (!el) return;
     const send = () =>
-      popup.resize(Math.ceil(el.offsetHeight + (menu ? MENU_HEIGHT : 0)), width);
+      popup.resize(
+        Math.ceil(el.offsetHeight + (menu ? MENU_HEIGHT : 0)),
+        width,
+      );
     send();
     const observer = new ResizeObserver(send);
     observer.observe(el);
@@ -151,12 +157,10 @@ export function Popup() {
       const edited = draft.trim() !== "" && draft !== snap.text;
       if (edited) {
         ownRun.current = true;
-        popup
-          .translate(draft, to, explain, snap.from_selection)
-          .catch((e) => {
-            ownRun.current = false;
-            setInputError(String(e));
-          });
+        popup.translate(draft, to, explain, snap.from_selection).catch((e) => {
+          ownRun.current = false;
+          setInputError(String(e));
+        });
       } else if (snap.text) {
         popup.rerun(to, explain);
       } else {
@@ -188,7 +192,11 @@ export function Popup() {
         e.preventDefault();
         if (menu) setMenu(false);
         else popup.close();
-      } else if (e.metaKey && e.key.toLowerCase() === "c" && snap.status === "done") {
+      } else if (
+        e.metaKey &&
+        e.key.toLowerCase() === "c" &&
+        snap.status === "done"
+      ) {
         // Nothing selected (handleEditKey copies a selection): the whole answer.
         e.preventDefault();
         copy();
@@ -239,17 +247,32 @@ export function Popup() {
           <ErrorBody snap={snap} />
         ) : (
           <>
-            {/* Drag the header to move the popup (only elements marked as drag regions start a drag). */}
+            {/* Drag the header to move the popup: only elements marked data-drag
+                (the bar itself and its gaps) start a drag; the window follows the
+                mouse from the Rust side. */}
             <div
-              data-tauri-drag-region
-              onMouseDown={(e) => {
+              data-drag
+              onPointerDown={(e) => {
                 if (
-                  (e.target as HTMLElement).hasAttribute(
-                    "data-tauri-drag-region",
-                  )
+                  e.button !== 0 ||
+                  !(e.target as HTMLElement).hasAttribute("data-drag")
                 )
-                  popup.dragged();
+                  return;
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                popup.dragStart();
               }}
+              onPointerMove={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId))
+                  popup.dragTo();
+              }}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                  popup.dragEnd();
+                }
+              }}
+              onPointerCancel={() => popup.dragEnd()}
               className="flex shrink-0 cursor-grab items-center gap-2 pt-2.5 pr-2.5 pl-3.5"
             >
               <div className="relative">
@@ -289,16 +312,16 @@ export function Popup() {
                   />
                 )}
               </div>
-              <span className="pipe" aria-hidden="true" />
+              <span data-drag className="pipe" aria-hidden="true" />
               <ToggleButton
                 icon="explain"
                 label="Explain: a deep explanation instead of a plain translation (⌘E)"
                 on={snap.explain}
                 onToggle={() => run(snap.to, !snap.explain)}
               />
-              <span data-tauri-drag-region className="flex-1 self-stretch" />
+              <span data-drag className="flex-1 self-stretch" />
               <span
-                data-tauri-drag-region
+                data-drag
                 className="flex items-center gap-1.5 text-[11px]"
                 style={{ color: "var(--muted)" }}
               >
@@ -354,7 +377,10 @@ export function Popup() {
             />
             {failedRequest && (
               <div className="flex items-start gap-2 px-4 pt-2 pb-3">
-                <span className="selectable min-w-0 flex-1 leading-snug" style={{ color: "var(--warn)" }}>
+                <span
+                  className="selectable min-w-0 flex-1 leading-snug"
+                  style={{ color: "var(--warn)" }}
+                >
                   {ERROR_TITLES.api}: {snap.error}
                 </span>
                 <IconButton

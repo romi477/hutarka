@@ -617,8 +617,18 @@ pub fn close_popup(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn popup_dragged(app: AppHandle) {
-    popup::mark_dragged(&app);
+pub fn popup_drag_start(app: AppHandle) {
+    popup::drag_start(&app);
+}
+
+#[tauri::command]
+pub fn popup_drag_to(app: AppHandle) {
+    popup::drag_to(&app);
+}
+
+#[tauri::command]
+pub fn popup_drag_end(app: AppHandle) {
+    popup::drag_end(&app);
 }
 
 #[tauri::command]
