@@ -15,6 +15,7 @@ import {
   type SpeechModelId,
   type SpeechPermissions,
 } from "@/lib/api";
+import { useFlush } from "./saveBus";
 
 const selectStyle = { background: "var(--field)", borderColor: "var(--border)" };
 
@@ -190,6 +191,25 @@ function ModeEditor({
       setStatus(String(e));
     }
   };
+
+  // Save and Close: the mode as edited. A new mode nobody touched is not added.
+  useFlush(async () => {
+    if (!changed) return null;
+    if (!saved && JSON.stringify(draft) === JSON.stringify(mode)) return null;
+    if (!draft.name.trim()) {
+      setStatus("Give the mode a name");
+      return "Give the mode a name";
+    }
+    try {
+      await speech.saveMode({ ...draft, name: draft.name.trim() });
+      setStatus("Saved");
+      onSaved(draft);
+      return null;
+    } catch (e) {
+      setStatus(String(e));
+      return String(e);
+    }
+  });
 
   const remove = async () => {
     if (!saved) {
@@ -490,7 +510,7 @@ export function SpeechPane({
           Drop the final period
         </label>
         <span className="text-[12px]" style={{ color: "var(--muted)" }}>
-          “Да.” is pasted as “Да”. Question marks, exclamation marks and “…” stay.
+          “Yes.” is pasted as “Yes”. Question marks, exclamation marks and “…” stay.
         </span>
         <label className="mt-1 flex items-center gap-1.5 text-[13px]">
           <input
@@ -504,7 +524,7 @@ export function SpeechPane({
           Lower-case a single word
         </label>
         <span className="text-[12px]" style={{ color: "var(--muted)" }}>
-          “Привет” is pasted as “привет”, to fit into a sentence you are editing. Abbreviations (“НАТО”), words like “iPhone” and words your dictionary writes with a capital stay. A name the recognizer capitalized is lowered too: put it in the dictionary (“москва → Москва”) to keep it.
+          “Hello” is pasted as “hello”, to fit into a sentence you are editing. Abbreviations (“NATO”), words like “iPhone” and words your dictionary writes with a capital stay. A name the recognizer capitalized is lowered too: put it in the dictionary (“paris → Paris”) to keep it.
         </span>
       </section>
 

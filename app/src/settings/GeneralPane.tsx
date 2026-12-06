@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { settings, type HotkeyId, type SettingsView } from "@/lib/api";
 import { ApiKeySection } from "./ApiKeySection";
 import { MicrophoneSection } from "./MicrophoneSection";
+import { useFlush } from "./saveBus";
 
 function HotkeyField({
   id,
@@ -24,6 +25,21 @@ function HotkeyField({
   // Like the API key's Save: only when there is something to save. The same
   // hotkey can be saved again while it is not active, to register it.
   const canSave = hotkey.trim() !== "" && (hotkey.trim() !== saved || !active);
+
+  // Save and Close: a hotkey typed but not saved yet. Unlike Save, an
+  // unchanged hotkey that is not active is left alone: it must not keep the
+  // window from closing.
+  useFlush(async () => {
+    if (hotkey.trim() === "" || hotkey.trim() === saved) return null;
+    try {
+      await settings.setHotkey(id, hotkey);
+      onChange();
+      return null;
+    } catch (e) {
+      setError(String(e));
+      return String(e);
+    }
+  });
 
   const save = async () => {
     if (!canSave) return;

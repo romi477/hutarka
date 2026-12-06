@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { settings, type SettingsView } from "@/lib/api";
+import { useFlush } from "./saveBus";
 
 /** The Anthropic API key: saved, replaced or removed; never shown. */
 export function ApiKeySection({ view, onChange }: { view: SettingsView; onChange: () => void }) {
@@ -19,6 +20,20 @@ export function ApiKeySection({ view, onChange }: { view: SettingsView; onChange
   };
 
   const save = () => key.trim() && store(key);
+
+  // Save and Close: a key typed but not saved yet.
+  useFlush(async () => {
+    if (!key.trim()) return null;
+    try {
+      await settings.setApiKey(key);
+      setKey("");
+      onChange();
+      return null;
+    } catch (e) {
+      setError(String(e));
+      return String(e);
+    }
+  });
   const remove = () => store("");
 
   return (

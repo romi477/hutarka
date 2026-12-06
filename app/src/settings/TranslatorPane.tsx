@@ -9,6 +9,7 @@ import {
   type PromptSpec,
   type SettingsView,
 } from "@/lib/api";
+import { useFlush } from "./saveBus";
 import { IconButton } from "@/lib/icons";
 
 interface Item {
@@ -99,6 +100,22 @@ export function TranslatorPane({
     // The parent re-reads the settings, so switching prompts shows saved text.
     onChange();
   };
+
+  // Save and Close: the open prompt as edited (it is also saved when its
+  // field loses focus, which the click on the button causes first).
+  useFlush(async () => {
+    const stored = specOf(view, selected);
+    if (!stored || JSON.stringify(stored) === JSON.stringify(spec)) return null;
+    try {
+      await settings.setPrompt(selected, spec);
+      setStatus("Saved");
+      onChange();
+      return null;
+    } catch (e) {
+      setStatus(String(e));
+      return String(e);
+    }
+  });
 
   const reset = async () => {
     try {

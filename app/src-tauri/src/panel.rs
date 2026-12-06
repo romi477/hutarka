@@ -173,6 +173,8 @@ pub fn panel_settings(app: AppHandle, section: String) {
                 .status();
         }
         "accessibility" => crate::selection::open_accessibility_settings(),
+        // The API key lives in Settings › General.
+        "general" => crate::windows::open_settings(&app, Some("general")),
         _ => crate::windows::open_settings(&app, Some("speech")),
     }
 }

@@ -1222,14 +1222,22 @@ mod tests {
     }
 
     #[test]
-    fn shipped_translator_prompts_are_written_for_a_developer() {
+    fn shipped_translator_prompts_keep_the_reply_to_the_entry() {
         let d = defaults();
-        for prompt in [
-            &translate_default(Lang::En).system,
-            &d.prompts.word.system,
-            &d.prompts.explain.system,
-        ] {
-            assert!(prompt.contains("software developer"), "{prompt}");
+        // The translation is written for a developer; the dictionary and
+        // Explain treat IT as one meaning among others.
+        assert!(
+            translate_default(Lang::En)
+                .system
+                .contains("software developer")
+        );
+        for prompt in [&d.prompts.word.system, &d.prompts.explain.system] {
+            assert!(prompt.contains("nothing else"), "{prompt}");
+            assert!(prompt.contains("never comment on your answer"), "{prompt}");
+            assert!(
+                !prompt.contains("The reader is a software developer"),
+                "{prompt}"
+            );
         }
     }
 

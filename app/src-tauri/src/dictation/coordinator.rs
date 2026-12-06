@@ -781,6 +781,7 @@ fn process(
         (None, Some(message)) => {
             *phase = Phase::PromptFailed { raw, target };
             drop(phase);
+            let settings = crate::llm_text::is_key_problem(&message).then(|| "general".to_string());
             show(
                 app,
                 PanelState::Error {
@@ -788,7 +789,7 @@ fn process(
                     message,
                     retry: false,
                     raw: true,
-                    settings: None,
+                    settings,
                 },
             );
         }
@@ -852,9 +853,11 @@ fn run_prompt(
     let state = app.state::<AppState>();
     let key = state.settings().api_key.trim().to_string();
     if key.is_empty() {
-        return Err("No Anthropic API key".into());
+        return Err(crate::llm_text::NO_KEY.into());
     }
-    let client = state.client_for(&key).map_err(|e| e.to_string())?;
+    let client = state
+        .client_for(&key)
+        .map_err(|e| crate::llm_text::describe(&e))?;
     let mut system = prompt.system.clone();
     if let Some(block) = dictionary_block {
         system.push_str("\n\n");
@@ -865,7 +868,10 @@ fn run_prompt(
     let mut req = hutarka_llm::Request::new(&prompt.model, system, raw);
     req.effort = prompt.effort;
     tauri::async_runtime::block_on(client.complete(&req))
-        .map_err(|e| e.to_string())
+        .map_err(|e| {
+            log::warn!("dictation request: {e}");
+            crate::llm_text::describe(&e)
+        })
         .and_then(|answer| dictation_result(&answer))
 }
 

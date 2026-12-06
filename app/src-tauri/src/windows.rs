@@ -8,6 +8,14 @@ pub const HISTORY: &str = "history";
 /// The live transcript window.
 pub const LIVE: &str = "live";
 
+/// Save and Close: the page has saved everything, the window goes.
+#[tauri::command]
+pub fn close_settings(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(SETTINGS) {
+        let _ = window.close();
+    }
+}
+
 /// Shows the Settings window, creating it on first use. `section` selects a
 /// pane ("general", "translator", "audio", "speech").
 pub fn open_settings(app: &AppHandle, section: Option<&str>) {

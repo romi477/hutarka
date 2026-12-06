@@ -18,7 +18,7 @@ use crate::translator::{Lang, render};
 use crate::windows;
 
 const MAX_TOKENS: u32 = 1024;
-pub const NO_KEY: &str = "No Anthropic API key";
+pub const NO_KEY: &str = crate::llm_text::NO_KEY;
 /// The line changed while its translation was out (Transcribe once more, or
 /// another meeting in the folder's old path).
 pub const CHANGED: &str = "The transcript changed: translate the line again";
@@ -89,7 +89,7 @@ struct Queue {
 
 /// An error no other line would get past: a missing or refused key.
 fn key_error(error: &str) -> bool {
-    error == NO_KEY || error.contains("API error 401") || error.contains("API error 403")
+    crate::llm_text::is_key_problem(error)
 }
 
 impl Queue {
@@ -242,6 +242,12 @@ fn same_words(a: &str, b: &str) -> bool {
     words(a) == words(b)
 }
 
+/// The request's error as the line shows it; the raw one goes to the log.
+fn describe_error(e: hutarka_llm::Error) -> String {
+    log::warn!("translation request: {e}");
+    crate::llm_text::describe(&e)
+}
+
 async fn translate_one(
     job: &Job,
     prompt: &PromptSpec,
@@ -264,11 +270,11 @@ async fn translate_one(
     let mut req = Request::new(prompt.model.clone(), render(&prompt.system, job.to), text);
     req.effort = prompt.effort;
     req.max_tokens = MAX_TOKENS;
-    let mut answer = answer_text(&client.complete(&req).await.map_err(|e| e.to_string())?);
+    let mut answer = answer_text(&client.complete(&req).await.map_err(describe_error)?);
     // Now and then the model sends the line back untranslated: ask once
     // more. Twice the same is a line already in the target language.
     if same_words(&answer, line) {
-        answer = answer_text(&client.complete(&req).await.map_err(|e| e.to_string())?);
+        answer = answer_text(&client.complete(&req).await.map_err(describe_error)?);
     }
     if answer.is_empty() {
         return Err("Empty translation".into());
@@ -408,7 +414,7 @@ fn work(app: &AppHandle, queue: &(Mutex<Queue>, Condvar), emit: &Emit) {
                     &settings.prompts.meeting,
                     Some(client),
                 )),
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(describe_error(e)),
             }
         };
         let mut event = job.event("done");
@@ -615,7 +621,7 @@ mod tests {
             q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru)
                 .is_empty()
         );
-        q.failed(&j2, "API error 401: invalid x-api-key", "key");
+        q.failed(&j2, crate::llm_text::KEY_REFUSED, "key");
         assert!(q.auto_paused("key"));
         assert!(
             q.failed_lines(Path::new("/a"), "live.jsonl", Lang::Ru)

@@ -1,7 +1,7 @@
 /// Everything that can go wrong between sending a request and getting text back.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
-    #[error("HUTARKA_API_KEY is not set")]
+    #[error("HUTARKA_API_KEY is not set: export your Anthropic API key in it")]
     MissingKey,
     #[error("network error: {0}")]
     Network(String),

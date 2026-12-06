@@ -23,6 +23,7 @@ const MENU_HEIGHT = 170;
 
 const ERROR_TITLES: Record<string, string> = {
   no_key: "No Anthropic API key",
+  key_refused: "Anthropic refused the API key",
   not_trusted: "Accessibility permission needed",
   too_long: "Text too long",
   api: "The translation failed",
@@ -31,6 +32,8 @@ const ERROR_TITLES: Record<string, string> = {
 const ERROR_HINTS: Record<string, string> = {
   no_key:
     "Add your key in Settings › General to translate. It is stored in app settings, not in ~/Hutarka.",
+  key_refused:
+    "Check the key in Settings › General: it may be mistyped, revoked or out of credit.",
   not_trusted:
     "Allow Hutarka in System Settings › Privacy & Security › Accessibility, then try again.",
 };
@@ -91,6 +94,16 @@ export function Popup() {
   // Pinned: the popup stays open when it loses focus and follows across Spaces.
   const [pinned, setPinned] = useState(false);
   // The user gave the window a size: the card fills it and the answer scrolls.
+  // A popup that opens keeps no button lit: when the window gets the
+  // keyboard, whatever button the webview focused (the ×, usually) is let go.
+  useEffect(() => {
+    const unfocus = () => {
+      if (document.activeElement instanceof HTMLButtonElement)
+        document.activeElement.blur();
+    };
+    window.addEventListener("focus", unfocus);
+    return () => window.removeEventListener("focus", unfocus);
+  }, []);
   const [fixed, setFixed] = useState(false);
   useEffect(() => {
     const off = popup.onFixed(setFixed);
@@ -513,6 +526,7 @@ function CloseButton() {
       type="button"
       title="Close (Esc)"
       aria-label="Close"
+      tabIndex={-1}
       onClick={() => popup.close()}
       className="btn-quiet flex h-6 w-7 shrink-0 items-center justify-center rounded-md"
     >
@@ -524,7 +538,7 @@ function CloseButton() {
 function ErrorBody({ snap }: { snap: Snapshot }) {
   const kind = snap.error_kind ?? "api";
   const action =
-    kind === "no_key"
+    kind === "no_key" || kind === "key_refused"
       ? { label: "Open Settings", run: () => popup.openSettings("general") }
       : kind === "not_trusted"
         ? {

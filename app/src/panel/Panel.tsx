@@ -6,6 +6,7 @@ const MARGIN = 14;
 
 const SETTINGS_LABELS: Record<string, string> = {
   speech: "Open Speech settings",
+  general: "Open API key settings",
   microphone: "Open Microphone settings",
   accessibility: "Open Accessibility settings",
 };

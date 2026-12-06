@@ -22,6 +22,7 @@ use crate::{paste, popup};
 #[serde(rename_all = "snake_case")]
 pub enum ErrorKind {
     NoKey,
+    KeyRefused,
     NotTrusted,
     TooLong,
     Api,
@@ -310,7 +311,7 @@ pub fn start(app: &AppHandle, text: String, to: Lang, kind: Kind, from_selection
         state.update(app, id, |s| {
             s.status = Status::Error;
             s.error_kind = Some(ErrorKind::NoKey);
-            s.error = "No Anthropic API key".into();
+            s.error = crate::llm_text::NO_KEY.into();
         });
         return;
     }
@@ -321,7 +322,7 @@ pub fn start(app: &AppHandle, text: String, to: Lang, kind: Kind, from_selection
             state.update(app, id, |s| {
                 s.status = Status::Error;
                 s.error_kind = Some(ErrorKind::Api);
-                s.error = e.to_string();
+                s.error = crate::llm_text::describe(&e);
             });
             return;
         }
@@ -369,10 +370,21 @@ pub fn start(app: &AppHandle, text: String, to: Lang, kind: Kind, from_selection
             }
             Err(e) => {
                 log::warn!("lookup {id}: failed after {ms} ms: {e}");
+                let refused = matches!(
+                    e,
+                    hutarka_llm::Error::Api {
+                        status: 401 | 403,
+                        ..
+                    }
+                );
                 state.update(&handle, id, |s| {
                     s.status = Status::Error;
-                    s.error_kind = Some(ErrorKind::Api);
-                    s.error = e.to_string();
+                    s.error_kind = Some(if refused {
+                        ErrorKind::KeyRefused
+                    } else {
+                        ErrorKind::Api
+                    });
+                    s.error = crate::llm_text::describe(&e);
                 })
             }
         }

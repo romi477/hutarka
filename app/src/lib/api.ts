@@ -3,7 +3,12 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Kind = "text" | "word" | "explain";
 export type Status = "idle" | "streaming" | "done" | "error";
-export type ErrorKind = "no_key" | "not_trusted" | "too_long" | "api";
+export type ErrorKind =
+  | "no_key"
+  | "key_refused"
+  | "not_trusted"
+  | "too_long"
+  | "api";
 export type Lang = "en" | "ru" | "be" | "pl" | "de" | "es" | "el" | "it" | "fr";
 export type Effort = "low" | "medium" | "high";
 
@@ -277,6 +282,7 @@ export const microphone = {
 export const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];
 
 export const settings = {
+  close: () => invoke("close_settings"),
   get: () => invoke<SettingsView>("get_settings"),
   setPrompt: (id: PromptId, spec: PromptSpec) =>
     invoke("set_prompt", { id, spec }),

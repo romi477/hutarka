@@ -512,6 +512,12 @@ export function Live() {
         ...prev,
         [e.n]: { state: e.state, text: e.text, error: e.error },
       }));
+      // A key that is missing or refused stops every line, and Auto with
+      // them: say so once for the window, not only on one line.
+      if (e.state === "error" && e.error?.includes("API key"))
+        setError(`Translation stopped. ${e.error}`);
+      else if (e.state === "done")
+        setError((m) => (m.startsWith("Translation stopped.") ? "" : m));
     });
     let active = true;
     Promise.all([offJob, offLine, offStatus, offReload, offTranslation, offModels]).then(

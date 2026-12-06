@@ -9,6 +9,7 @@ mod hotkeys;
 mod journal;
 mod keys;
 mod live_window;
+mod llm_text;
 mod lookup;
 mod meeting;
 mod meeting_history;
@@ -79,6 +80,7 @@ pub fn run() {
             lookup::replace_result,
             lookup::close_popup,
             lookup::resize_popup,
+            windows::close_settings,
             lookup::popup_drag_start,
             lookup::popup_drag_to,
             lookup::popup_drag_end,
