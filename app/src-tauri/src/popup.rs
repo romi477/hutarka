@@ -29,6 +29,10 @@ const MIN_FIXED_HEIGHT: f64 = 160.0;
 /// Gap between the mouse and the popup's top-left corner, in points.
 const OFFSET: f64 = 8.0;
 
+/// The popup is closed: the page's size reports are ignored until it opens
+/// again (closing resets the layout, which makes the page report a new size).
+static HIDDEN: AtomicBool = AtomicBool::new(true);
+
 /// Pinned: losing the keyboard (a click elsewhere, another Space) does not
 /// close the popup, and it shows on every Space. Explicit closing (Esc,
 /// Close, Copy, Replace) unpins it.
@@ -221,6 +225,7 @@ fn anchor_for(
 /// Shows the popup and gives it the keyboard: under `spot`'s selection, else at
 /// the mouse. A pinned popup stays where it is.
 pub fn show_near_cursor(app: &AppHandle, spot: Option<&Spot>) {
+    HIDDEN.store(false, Ordering::SeqCst);
     if PINNED.load(Ordering::SeqCst) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
@@ -278,6 +283,7 @@ pub fn is_pinned() -> bool {
 
 /// Closes the popup and unpins it.
 pub fn hide(app: &AppHandle) {
+    HIDDEN.store(true, Ordering::SeqCst);
     set_pinned(app, false);
     set_fixed(app, None);
     let handle = app.clone();
@@ -387,6 +393,9 @@ pub fn resize_end(app: &AppHandle) {
 
 /// New content size from the page: resize, keep the popup on screen.
 pub fn resize(app: &AppHandle, height: f64, width: f64) {
+    if HIDDEN.load(Ordering::SeqCst) {
+        return;
+    }
     place(app, height.max(MIN_HEIGHT), width.max(MIN_WIDTH));
 }
 
