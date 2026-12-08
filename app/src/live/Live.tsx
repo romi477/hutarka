@@ -223,6 +223,13 @@ function VoiceLabel({
   );
 }
 
+/** The light outline of the line the user clicked: its cell, or with a
+ * translation one box around both cells, so the divider is not outlined. */
+const PICKED = {
+  outline: "1px solid color-mix(in srgb, var(--accent) 50%, transparent)",
+  outlineOffset: -1,
+} as const;
+
 function Row({
   line,
   folder,
@@ -230,6 +237,7 @@ function Row({
   merged,
   editable,
   mark,
+  picked,
   onPlay,
 }: {
   line: LiveLine;
@@ -242,6 +250,8 @@ function Row({
   editable: boolean;
   /** The sound's cursor is on this line: playing, or resting there. */
   mark: "playing" | "cursor" | null;
+  /** The user clicked this line: a light outline. */
+  picked: boolean;
   /** Missing while the meeting records: nothing plays then. */
   onPlay?: (ms: number) => void;
 }) {
@@ -251,15 +261,16 @@ function Row({
     <div
       data-row={line.n}
       className="flex min-w-0 gap-2 px-4 py-1.5 leading-snug"
-      style={
-        mark
+      style={{
+        ...(mark
           ? {
               background: playing
                 ? "var(--accent-soft)"
                 : "color-mix(in srgb, var(--accent-soft) 45%, transparent)",
             }
-          : undefined
-      }
+          : {}),
+        ...(picked ? PICKED : {}),
+      }}
     >
       {onPlay ? (
         <button
@@ -314,40 +325,102 @@ function Row({
   );
 }
 
+/**
+ * A row of `.tool`s that wraps and is centered: the rule at the left edge of a
+ * tool must show only between two tools of one line (and before the very
+ * first one), so the first tool of every wrapped line is marked
+ * (`line-start`) and its rule hidden. Measured again
+ * when the row or a tool changes size, or tools come and go.
+ */
+function useLineStarts() {
+  const cleanup = useRef<(() => void) | null>(null);
+  return useCallback((root: HTMLElement | null) => {
+    cleanup.current?.();
+    cleanup.current = null;
+    if (!root) return;
+    const tools = () =>
+      Array.from(root.querySelectorAll<HTMLElement>(":scope > .tool"));
+    const mark = () => {
+      let top: number | null = null;
+      for (const el of tools()) {
+        // The first tool of the first line keeps its rule: it sets the
+        // group off from the buttons on its left.
+        el.classList.toggle("line-start", top !== null && el.offsetTop !== top);
+        top = el.offsetTop;
+      }
+    };
+    const sizes = new ResizeObserver(mark);
+    const watch = () => {
+      sizes.disconnect();
+      sizes.observe(root);
+      for (const el of tools()) sizes.observe(el);
+    };
+    const members = new MutationObserver(watch);
+    members.observe(root, { childList: true });
+    watch();
+    mark();
+    cleanup.current = () => {
+      sizes.disconnect();
+      members.disconnect();
+    };
+  }, []);
+}
+
 function MeetingName({
   folder,
   name,
+  onDone,
+  commit,
 }: {
   folder: string;
   name: string | null;
+  /** The name was saved with Enter, or Esc left it: the window folds the field away. */
+  onDone: () => void;
+  /** Filled with "save, and fold the field away after a save that worked":
+   * what the Name button does, the way Enter does. */
+  commit: React.MutableRefObject<(() => void) | null>;
 }) {
   const [draft, setDraft] = useState(name ?? "");
   const [error, setError] = useState("");
-  const save = () => {
+  // The name changed (saved here, or renamed elsewhere): the field says so.
+  useEffect(() => setDraft(name ?? ""), [name]);
+  const save = (done: boolean) => {
     if (draft.trim() === (name ?? "")) {
       setDraft(name ?? "");
+      if (done) onDone();
       return;
     }
     live
       .setName(folder, draft)
-      .then(() => setDraft(draft.trim()))
+      .then(() => {
+        setDraft(draft.trim());
+        if (done) onDone();
+      })
       .catch((e) => setError(String(e)));
   };
+  useEffect(() => {
+    commit.current = () => save(true);
+    return () => {
+      commit.current = null;
+    };
+  });
   return (
     <>
       <input
         aria-label="Meeting name"
         placeholder="Name this meeting"
         value={draft}
+        autoFocus
         className="inline-field w-full rounded px-2 py-1 text-[13px] font-semibold"
         onChange={(e) => {
           setDraft(e.target.value);
           setError("");
         }}
-        onBlur={save}
+        onBlur={() => save(false)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing)
-            e.currentTarget.blur();
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") save(true);
+          else if (e.key === "Escape") onDone();
         }}
       />
       {error && (
@@ -437,6 +510,9 @@ export function Live() {
   const [corrections, setCorrections] = useState<Record<number, string>>({});
   const [correction, setCorrection] = useState<CorrectionStatus | null>(null);
   const [showFixed, setShowFixed] = useState(true);
+  // Whether one speaker's consecutive lines are shown as paragraphs. Unless
+  // the user chose, they are while the corrected text shows.
+  const [joinPref, setJoinPref] = useState<boolean | null>(null);
   // Batches of the running pass already shown.
   const fixedBatches = useRef(0);
   const [pinned, setPinned] = useState(false);
@@ -451,6 +527,13 @@ export function Live() {
     folder: string;
     shown: boolean;
   } | null>(null);
+  // The line the user clicked (meeting, text and line number), outlined in
+  // its cell and in the translation's.
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  // The meeting's name field: shown while its button is pressed.
+  const [nameOpen, setNameOpen] = useState(false);
+  const commitName = useRef<(() => void) | null>(null);
+  const lineStarts = useLineStarts();
   const player = useRef<PlayerHandle>(null);
   // The sound's cursor: where it is (the line is found in the text shown, so
   // another source or a regrouping cannot leave a stale one), whether the
@@ -711,6 +794,7 @@ export function Live() {
   const shown = lines
     .filter((l) => !l.echo)
     .sort((a, b) => a.start_ms - b.start_ms || a.n - b.n);
+  const liveNow = status?.state === "recording" || status?.state === "paused";
   const hasFixes = Object.keys(corrections).length > 0;
   // What the lines say: corrected where there is a correction and it is on.
   const view =
@@ -721,13 +805,14 @@ export function Live() {
       : shown;
   // Every voice of the meeting, whichever text is shown, for Merge into.
   const voiceChoices: VoiceChoice[] = status?.foundVoices ?? [];
-  // Corrected text reads better as paragraphs: one speaker's consecutive
-  // lines run together (not with translation, which goes line by line).
+  // Paragraphs read better: one speaker's consecutive lines run together
+  // (not with translation, which goes line by line).
+  const joined = joinPref ?? (showFixed && hasFixes);
   const rows: (LiveLine & {
     members?: number[];
     parts?: { at: number; ms: number }[];
   })[] =
-    showFixed && hasFixes && !translateOn ? paragraphs(view) : view;
+    joined && !translateOn && !liveNow ? paragraphs(view) : view;
   // The line at the cursor: none at the very start of a meeting.
   let cursorLine: number | null = null;
   if (cursor.playing || cursor.ms > 0) {
@@ -836,6 +921,32 @@ export function Live() {
     player.current?.seekTo(part?.ms ?? row.start_ms);
   };
 
+  const pickKey = (n: number) => `${status?.folder}|${source}|${n}`;
+  // A click on a line (or its translation) outlines it, whatever the number of
+  // clicks; a click on the empty space, or Esc, lets go. Not a click that ends
+  // a selection, or one meant for a control.
+  const pickLine = (e: React.MouseEvent) => {
+    if (!(e.target instanceof Element)) return;
+    if (e.target.closest("button, input, select, textarea, a, [role=menu]"))
+      return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;
+    const n = e.target.closest<HTMLElement>("[data-row], [data-cell]");
+    const line = Number(n?.dataset.row ?? n?.dataset.cell);
+    setPickedKey(n && !Number.isNaN(line) ? pickKey(line) : null);
+  };
+  useEffect(() => {
+    if (pickedKey === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target;
+      if (t instanceof Element && t.closest("input, textarea, select")) return;
+      setPickedKey(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pickedKey]);
+
   const leaveFollow = () => {
     follow.current = false;
   };
@@ -907,7 +1018,6 @@ export function Live() {
   const ready = (model: string) =>
     models.find((m) => m.id === model)?.status.state === "ready";
 
-  const liveNow = status?.state === "recording" || status?.state === "paused";
   const duration = liveNow
     ? status.elapsedMs +
       (status.state === "recording" ? Math.max(0, now - statusAt.current) : 0)
@@ -918,6 +1028,10 @@ export function Live() {
       : !!status?.topic;
   const setContextOpen = (shown: boolean) =>
     setContextPref(status ? { folder: status.folder, shown } : null);
+  // Pressing the button blurs an empty field, which folds it away before the
+  // click arrives; the click must then not open it again. So the click acts
+  // on what was shown when the press began.
+  const contextAtPress = useRef<boolean | null>(null);
   const soundFolded = !(
     soundPref ?? !(liveNow && status?.mode === "live")
   );
@@ -993,34 +1107,39 @@ export function Live() {
         className="flex flex-col gap-1 border-b px-4 py-2"
         style={{ borderColor: "var(--line)" }}
       >
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            {status?.folder ? (
-              <MeetingName
-                key={JSON.stringify([status.folder, status.name])}
-                folder={status.folder}
-                name={status.name}
-              />
-            ) : (
-              <div className="text-[13px] font-semibold">No meeting</div>
-            )}
-          </div>
-          {status?.folder && (
-            <span
-              className="min-w-0 shrink truncate text-right text-[11px] tabular-nums"
-              style={{ color: "var(--muted)" }}
-            >
-              {details}
-            </span>
-          )}
-        </div>
+        {!status?.folder && (
+          <div className="text-[13px] font-semibold">No meeting</div>
+        )}
         {status?.folder && (
-          <div className="-mx-1.5 flex items-center gap-1">
+          <div className="-mx-1.5 flex items-start gap-1">
+            <ToggleButton
+              icon="name"
+              label="Name: change the meeting's name (it is also the window's title)"
+              on={nameOpen}
+              // Keep the focus in the field: a blur would save the name a
+              // second time, and the click saves it the way Enter does (the
+              // field stays, with the error, when the name is refused).
+              onMouseDown={(e) => e.preventDefault()}
+              onToggle={() =>
+                nameOpen && commitName.current
+                  ? commitName.current()
+                  : setNameOpen(!nameOpen)
+              }
+            />
             <ToggleButton
               icon="context"
               label="Context: say what the meeting is about; names and terms help the translation"
               on={contextOpen}
-              onToggle={() => setContextOpen(!contextOpen)}
+              onMouseDown={() => {
+                contextAtPress.current = contextOpen;
+              }}
+              onMouseLeave={() => {
+                contextAtPress.current = null;
+              }}
+              onToggle={() => {
+                setContextOpen(!(contextAtPress.current ?? contextOpen));
+                contextAtPress.current = null;
+              }}
             />
             <ToggleButton
               icon="sound"
@@ -1045,31 +1164,9 @@ export function Live() {
               on={translateOn}
               onToggle={() => chooseTranslate({ on: !translateOn })}
             />
-            <span className="flex-1" />
-            <ToggleButton
-              icon="pin"
-              label="Pin: keep above other windows, on every Space"
-              on={pinned}
-              onToggle={togglePin}
-            />
-          </div>
-        )}
-        {status?.folder && contextOpen && (
-          <MeetingTopic
-            key={JSON.stringify([status.folder, status.topic])}
-            folder={status.folder}
-            topic={status.topic}
-            onEmpty={() => setContextOpen(false)}
-          />
-        )}
-      </div>
-      {hasControls && (
-      <div
-        className="border-b px-4 py-1.5"
-        style={{ borderColor: "var(--line)" }}
-      >
-      <div className="tools-clip">
-      <div className="tools">
+            {hasControls ? (
+              <div className="tools-clip tools-centered min-w-0 flex-1">
+              <div className="tools" ref={lineStarts}>
         {!liveNow && status?.sources.length === 2 && (
           <label
             className="tool text-[12px]"
@@ -1219,6 +1316,21 @@ export function Live() {
             )}
           </div>
         )}
+        {!liveNow && status?.folder && shown.length > 0 && (
+          <div className="tool tool-end">
+            <ToggleButton
+              icon="paragraphs"
+              label={
+                translateOn
+                  ? "Paragraphs: not with translation, which goes line by line"
+                  : "Paragraphs: run one speaker's consecutive lines together (only how the window shows them)"
+              }
+              on={joined && !translateOn}
+              disabled={translateOn}
+              onToggle={() => setJoinPref(!joined)}
+            />
+          </div>
+        )}
         {!liveNow && status?.voices === "none" && (
           <div className="tool">
             <button
@@ -1256,10 +1368,44 @@ export function Live() {
             </span>
           </div>
         )}
+              </div>
+              </div>
+            ) : (
+              <span className="flex-1" />
+            )}
+            <span
+              className="mt-1 max-w-[30%] shrink-0 truncate text-right text-[11px] tabular-nums"
+              style={{ color: "var(--muted)" }}
+              title={details}
+            >
+              {details}
+            </span>
+            <ToggleButton
+              icon="pin"
+              label="Pin: keep above other windows, on every Space"
+              on={pinned}
+              onToggle={togglePin}
+            />
+          </div>
+        )}
+        {status?.folder && nameOpen && (
+          <MeetingName
+            key={status.folder}
+            folder={status.folder}
+            name={status.name}
+            onDone={() => setNameOpen(false)}
+            commit={commitName}
+          />
+        )}
+        {status?.folder && contextOpen && (
+          <MeetingTopic
+            key={JSON.stringify([status.folder, status.topic])}
+            folder={status.folder}
+            topic={status.topic}
+            onEmpty={() => setContextOpen(false)}
+          />
+        )}
       </div>
-      </div>
-      </div>
-      )}
       {!busy && status?.voices === "parts" && (
         <div className="border-b px-4 py-1.5 text-[12px]" style={{ color: "var(--muted)", borderColor: "var(--line)" }}>
           Voices are unavailable while recording parts remain unjoined
@@ -1390,6 +1536,7 @@ export function Live() {
           ref={scroller}
           onScroll={onScroll}
           onMouseUp={selectToCursor}
+          onClick={pickLine}
           onWheel={leaveFollow}
           onTouchMove={leaveFollow}
           className="h-full overflow-y-auto py-2"
@@ -1413,7 +1560,10 @@ export function Live() {
               <div
                 key={l.n}
                 className="grid grid-cols-2 border-b"
-                style={{ borderColor: "var(--line)" }}
+                style={{
+                  borderColor: "var(--line)",
+                  ...(pickedKey === pickKey(l.n) ? PICKED : {}),
+                }}
               >
                 <Row
                   line={l}
@@ -1422,9 +1572,11 @@ export function Live() {
                   merged={status?.merged ?? {}}
                   editable={!liveNow}
                   mark={markOf(l)}
+                  picked={false}
                   onPlay={liveNow ? undefined : playLine}
                 />
                 <div
+                  data-cell={l.n}
                   className="border-l"
                   style={{ borderColor: "var(--line)" }}
                 >
@@ -1443,6 +1595,7 @@ export function Live() {
                 merged={status?.merged ?? {}}
                 editable={!liveNow}
                 mark={markOf(l)}
+                picked={pickedKey === pickKey(l.n)}
                 onPlay={liveNow ? undefined : playLine}
               />
             ),

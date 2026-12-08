@@ -254,18 +254,22 @@ async fn translate_one(
     client: Option<Client>,
 ) -> Result<String, String> {
     let client = client.ok_or(NO_KEY)?;
-    let lines = crate::meeting::voices::read_lines(&job.dir, job.source_file)
+    // One read of the journal: the row is bound to the journal's own line, not
+    // to the voice label the window shows (a label changes with Find voices, a
+    // rename or a merge, and the window reads rows against the journal's
+    // lines), and the prompt is made from a labeled copy of the same lines, so
+    // a transcript replaced meanwhile cannot give one line's words and another
+    // line's fingerprint.
+    let raw = crate::meeting::live::journal::read_file(&job.dir, job.source_file)
         .map_err(|e| format!("Cannot read the transcript: {e}"))?;
+    let lines = crate::meeting::voices::labeled(&job.dir, raw.clone());
     let text = translation::user_text(
         &lines,
         job.n,
         crate::meeting::name::topic(&job.dir).as_deref(),
     )
     .ok_or("Line not found")?;
-    let source = lines
-        .iter()
-        .find(|l| l.n == job.n)
-        .ok_or("Line not found")?;
+    let source = raw.iter().find(|l| l.n == job.n).ok_or("Line not found")?;
     let line = source.text.as_str();
     let mut req = Request::new(prompt.model.clone(), render(&prompt.system, job.to), text);
     req.effort = prompt.effort;
@@ -740,6 +744,44 @@ mod tests {
             translate_one(&job_3(d.path()), &prompt(), Some(client)).await,
             Ok("Мы выпустим это".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn a_line_with_a_voice_label_is_translated_and_shown() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(reply("Мы выпустим это"))
+            .mount(&server)
+            .await;
+        let d = tempfile::tempdir().expect("dir");
+        write_lines(d.path());
+        // Find voices was run: the window's lines now carry voice labels that
+        // the journal's lines do not.
+        let span = |start_ms, end_ms, voice| hutarka_speech::VoiceSpan {
+            start_ms,
+            end_ms,
+            voice,
+        };
+        crate::meeting::voices::write(
+            d.path(),
+            &[
+                span(0, 2000, 1),
+                span(2000, 70_000, 2),
+                span(70_000, 140_000, 1),
+            ],
+        )
+        .expect("voices");
+        let raw = lines_of(d.path());
+        let labeled = crate::meeting::voices::read_lines(d.path(), "live.jsonl").expect("lines");
+        assert_ne!(raw[2].speaker, labeled[2].speaker, "the test needs a label");
+        let client = Client::new("k".into(), server.uri()).expect("client");
+        assert_eq!(
+            translate_one(&job_3(d.path()), &prompt(), Some(client)).await,
+            Ok("Мы выпустим это".to_string())
+        );
+        // The window reads rows against the journal's lines.
+        let shown = translation::read(d.path(), "live.jsonl", Lang::Ru, &raw).expect("read");
+        assert_eq!(shown.get(&3).map(String::as_str), Some("Мы выпустим это"));
     }
 
     #[tokio::test]

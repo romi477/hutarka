@@ -298,6 +298,30 @@ export const Player = forwardRef<
     [play],
   );
 
+  // Space plays and pauses wherever the window's focus is, as long as the
+  // player shows and the key is not for something else (typing in a field,
+  // pressing a button or a select, the strip's own Space).
+  useEffect(() => {
+    if (hidden || !available || recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== " " || e.repeat || e.defaultPrevented || e.isComposing)
+        return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const t = e.target;
+      if (
+        t instanceof HTMLElement &&
+        (t.isContentEditable ||
+          t.closest("input, textarea, select, button, a, [role=slider]"))
+      )
+        return;
+      e.preventDefault();
+      if (playingRef.current) pause();
+      else play();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hidden, available, recording, play, pause]);
+
   // While playing: the cursor follows the audio, the strip follows the cursor.
   useEffect(() => {
     if (!playing) return;
@@ -561,7 +585,7 @@ export const Player = forwardRef<
 
   return (
     <div
-      className="shrink-0 px-4 py-1.5"
+      className="shrink-0"
       style={{
         background: "var(--chrome)",
         borderTop: "1px solid var(--chrome-line)",
@@ -570,63 +594,8 @@ export const Player = forwardRef<
       }}
       aria-label="Sound of the meeting"
     >
-      <div className="mb-1 flex items-center gap-2 text-[11px]" style={{ color: "var(--muted)" }}>
-        <button
-          type="button"
-          className="btn flex h-6 w-7 items-center justify-center rounded-md"
-          title={
-            recording
-              ? "Playback is available after the recording stops"
-              : playing
-                ? "Pause playback (Space)"
-                : "Play from the cursor (Space)"
-          }
-          aria-label={playing ? "Pause playback" : "Play"}
-          disabled={recording}
-          onClick={() => (playing ? pause() : play())}
-        >
-          <Icon name={playing ? "pause" : "play"} />
-        </button>
-        <span className="tabular-nums" style={{ color: "var(--fg-2)" }}>
-          {clock(time)} / {clock(end)}
-        </span>
-        <span className="flex-1" />
-        {recording && !following && (
-          <button
-            type="button"
-            className="btn-quiet h-5 rounded px-1.5"
-            title="Follow the sound being recorded"
-            onClick={() => {
-              const v = view.current;
-              v.follow = true;
-              v.start = Math.max(0, edge.current - v.span);
-              setFollowing(true);
-              draw();
-            }}
-          >
-            Live
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn-quiet h-5 w-5 rounded"
-          title="Zoom out"
-          aria-label="Zoom out"
-          onClick={() => zoom(0.5)}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className="btn-quiet h-5 w-5 rounded"
-          title="Zoom in"
-          aria-label="Zoom in"
-          onClick={() => zoom(2)}
-        >
-          +
-        </button>
-      </div>
-      <div className="flex items-stretch gap-2">
+      <div className="px-4 py-1.5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2">
         <div
           className="flex shrink-0 flex-col text-[11px]"
           style={{ color: "var(--muted)", height: HEIGHT, paddingTop: RULER }}
@@ -665,7 +634,7 @@ export const Player = forwardRef<
           aria-valuemax={Math.round(end / 1000)}
           aria-valuenow={Math.round(time / 1000)}
           aria-valuetext={clock(time)}
-          className="min-w-0 flex-1 cursor-pointer outline-none"
+          className="block w-full min-w-0 cursor-pointer outline-none"
           style={{ height: HEIGHT, touchAction: "none" }}
           onPointerDown={(e) => {
             dragging.current = true;
@@ -693,6 +662,68 @@ export const Player = forwardRef<
             }
           }}
         />
+      </div>
+      </div>
+      <div
+        className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 border-t px-4 py-1 text-[11px]"
+        style={{ color: "var(--muted)", borderColor: "var(--line)" }}
+        role="toolbar"
+        aria-label="Player controls"
+      >
+        <button
+          type="button"
+          className="btn flex h-6 w-7 items-center justify-center rounded-md"
+          title={
+            recording
+              ? "Playback is available after the recording stops"
+              : playing
+                ? "Pause playback (Space)"
+                : "Play from the cursor (Space)"
+          }
+          aria-label={playing ? "Pause playback" : "Play"}
+          disabled={recording}
+          onClick={() => (playing ? pause() : play())}
+        >
+          <Icon name={playing ? "pause" : "play"} />
+        </button>
+        <span className="text-center tabular-nums" style={{ color: "var(--fg-2)" }}>
+          {clock(time)} / {clock(end)}
+        </span>
+        <div className="flex items-center justify-end gap-2">
+          {recording && !following && (
+            <button
+              type="button"
+              className="btn-quiet h-5 rounded px-1.5"
+              title="Follow the sound being recorded"
+              onClick={() => {
+                const v = view.current;
+                v.follow = true;
+                v.start = Math.max(0, edge.current - v.span);
+                setFollowing(true);
+                draw();
+              }}
+            >
+              Live
+            </button>
+          )}
+          {(
+            [
+              ["Zoom out", "−", 0.5],
+              ["Zoom in", "+", 2],
+            ] as const
+          ).map(([label, glyph, factor]) => (
+            <button
+              key={label}
+              type="button"
+              className="btn-quiet h-5 w-5 rounded"
+              title={label}
+              aria-label={label}
+              onClick={() => zoom(factor)}
+            >
+              {glyph}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

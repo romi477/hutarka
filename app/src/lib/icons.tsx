@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 /** Icon paths from Lucide (ISC): languages, rotate-cw, copy, check, trash-2,
  * folder-open, file-down, settings, pause, play, square, mic, mic-off, audio-waveform, message-square-text, pin, timer, captions,
- * lightbulb, clipboard-paste, eraser, star, x. */
+ * lightbulb, clipboard-paste, eraser, star, x, align-justify, pencil. */
 const PATHS = {
   translate: (
     <>
@@ -103,6 +103,19 @@ const PATHS = {
       <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
       <path d="M14 2v4a2 2 0 0 0 2 2h4" />
       <path d="m9 15 2 2 4-4" />
+    </>
+  ),
+  name: (
+    <>
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+      <path d="m15 5 4 4" />
+    </>
+  ),
+  paragraphs: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M3 12h18" />
+      <path d="M3 18h18" />
     </>
   ),
   transcribe: (

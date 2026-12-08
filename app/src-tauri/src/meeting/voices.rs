@@ -212,7 +212,12 @@ pub fn found(dir: &Path) -> Vec<(u8, String)> {
 }
 
 pub fn read_lines(dir: &Path, file: &str) -> io::Result<Vec<Line>> {
-    let mut lines = journal::read_file(dir, file)?;
+    Ok(labeled(dir, journal::read_file(dir, file)?))
+}
+
+/// The journal's lines with the voice labels the window shows: the same
+/// lines (one read of the file), their speakers named.
+pub fn labeled(dir: &Path, mut lines: Vec<Line>) -> Vec<Line> {
     match read(dir) {
         Ok(Some(spans)) => label(
             &mut lines,
@@ -228,7 +233,7 @@ pub fn read_lines(dir: &Path, file: &str) -> io::Result<Vec<Line>> {
         &name::voice_names(dir),
         &name::voice_merges(dir),
     );
-    Ok(lines)
+    lines
 }
 
 #[cfg(test)]

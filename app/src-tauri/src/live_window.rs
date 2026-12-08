@@ -466,6 +466,27 @@ fn export_text(folder: &str, lines: &[Line]) -> String {
     out
 }
 
+/// What the window shows of one transcript, from one read of its file.
+struct View {
+    /// The lines with their voice labels.
+    lines: Vec<Line>,
+    /// The journal's own lines: translations and corrections are bound to
+    /// these, not to the labels.
+    raw: Vec<Line>,
+    /// The saved translations, by line number.
+    translations: BTreeMap<u64, String>,
+}
+
+fn read_view(dir: &Path, file: &str, to: Lang) -> std::io::Result<View> {
+    let raw = journal::read_file(dir, file)?;
+    let translations = translation::read(dir, file, to, &raw)?;
+    Ok(View {
+        lines: voices::labeled(dir, raw.clone()),
+        raw,
+        translations,
+    })
+}
+
 #[tauri::command]
 pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnapshot, String> {
     let (dir, status) = current(&app);
@@ -473,11 +494,11 @@ pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnaps
         Some(dir) => {
             let (source, file) = source_file(&dir, source.as_deref())?;
             let to = app.state::<AppState>().settings().meeting_translate_to;
-            let lines = voices::read_lines(&dir, file).map_err(|e| e.to_string())?;
-            let shown = translation::read(&dir, file, to, &lines).map_err(|e| e.to_string())?;
-            // Corrections are bound to the journal's own lines, not to the
-            // voice labels the window shows.
-            let raw = journal::read_file(&dir, file).map_err(|e| e.to_string())?;
+            let View {
+                lines,
+                raw,
+                translations: shown,
+            } = read_view(&dir, file, to).map_err(|e| e.to_string())?;
             let fixes = correction::read(&dir, file, &raw).map_err(|e| e.to_string())?;
             (
                 source,
@@ -953,6 +974,51 @@ pub fn live_reveal(app: AppHandle, folder: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_translations_show_against_the_journals_lines_whatever_the_labels() {
+        let d = tempfile::tempdir().expect("dir");
+        let lines: Vec<Line> = [
+            (1, Track::Them, "hello"),
+            (2, Track::Me, "hi"),
+            (3, Track::Them, "we ship"),
+        ]
+        .into_iter()
+        .map(|(n, track, text)| journal::line(n, track, n * 1000, n * 1000 + 900, text))
+        .collect();
+        let mut f = std::fs::File::create(d.path().join("live.jsonl")).expect("file");
+        for l in &lines {
+            use std::io::Write;
+            writeln!(f, "{}", serde_json::to_string(l).expect("json")).expect("write");
+        }
+        let span = |start_ms, end_ms, voice| hutarka_speech::VoiceSpan {
+            start_ms,
+            end_ms,
+            voice,
+        };
+        voices::write(
+            d.path(),
+            &[
+                span(0, 2000, 1),
+                span(2000, 70_000, 2),
+                span(70_000, 140_000, 1),
+            ],
+        )
+        .expect("voices");
+        // The translation row is saved against the journal's own line.
+        translation::append(d.path(), "live.jsonl", Lang::Ru, &lines[2], "мы выпускаем")
+            .expect("append");
+        let view = read_view(d.path(), "live.jsonl", Lang::Ru).expect("view");
+        assert_ne!(
+            view.lines[2].speaker, view.raw[2].speaker,
+            "the test needs a label"
+        );
+        assert_eq!(
+            view.translations.get(&3).map(String::as_str),
+            Some("мы выпускаем")
+        );
+        assert_eq!(view.lines.len(), view.raw.len());
+    }
 
     fn line(n: u64, start_ms: u64, track: Track, text: &str, echo: bool) -> Line {
         Line {

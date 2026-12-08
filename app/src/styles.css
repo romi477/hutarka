@@ -156,6 +156,11 @@
   row-gap: 6px;
   margin-left: -12px;
 }
+.tools-centered .tools {
+  justify-content: center;
+  /* The first rule shows: it sets the group off from the buttons before it. */
+  margin-left: 0;
+}
 .tool {
   position: relative;
   display: flex;
@@ -174,6 +179,31 @@
   height: 14px;
   transform: translateY(-50%);
   background: var(--border);
+}
+
+/* A tool that is also closed by a rule on its right; the tool after it
+   then needs no rule of its own. */
+.tool.line-start::before {
+  display: none;
+}
+.tool-end {
+  padding-right: 12px;
+}
+.tool-end::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--border);
+}
+.tool-end + .tool {
+  padding-left: 0;
+}
+.tool-end + .tool::before {
+  display: none;
 }
 
 /* The same rule between two controls of a row that never wraps. */
