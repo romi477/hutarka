@@ -1,6 +1,6 @@
 [package]
 name = "hutarka-app"
-version = "0.11.0"
+version = "0.12.0"
 description = "Hutarka"
 edition.workspace = true
 license.workspace = true
