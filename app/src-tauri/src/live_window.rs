@@ -9,10 +9,13 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
+use crate::corrections::{CorrectionStatus, Corrections};
 use crate::lookup::AppState;
 use crate::meeting::live::journal::{self, Line};
+use crate::meeting::protocol::Track;
 use crate::meeting::translation::Selection;
-use crate::meeting::{self, Meetings, State, elapsed_label, translation, voices};
+use crate::meeting::{self, Meetings, State, correction, elapsed_label, translation, voices};
+use crate::settings::MeetingLanguage;
 use crate::transcriptions::{JobStatus, Transcriptions};
 use crate::translations::{Job, Translations};
 use crate::translator::Lang;
@@ -34,11 +37,19 @@ pub struct LiveStatus {
     pub name: Option<String>,
     /// What the meeting is about (sent to translation as context).
     pub topic: Option<String>,
+    /// The language chosen when it started (or changed since): the window's
+    /// Transcribe starts with it. `None` for a meeting from before.
+    pub language: Option<MeetingLanguage>,
     pub mode: &'static str,
     pub sources: Vec<&'static str>,
     pub job: Option<JobStatus>,
     pub voices: &'static str,
     pub voice_error: Option<String>,
+    /// Voices joined by hand: the voice and the one it became.
+    pub merged: BTreeMap<u8, u8>,
+    /// Every voice of the meeting, whichever text is shown: what a voice can
+    /// be merged into.
+    pub found_voices: Vec<FoundVoice>,
     /// The meeting folder's name, empty when there is none.
     pub folder: String,
     /// Why the live transcript is not written, or what went wrong in it.
@@ -53,6 +64,12 @@ pub struct LiveStatus {
 }
 
 #[derive(Clone, Serialize)]
+pub struct FoundVoice {
+    pub voice: u8,
+    pub speaker: String,
+}
+
+#[derive(Clone, Serialize)]
 pub struct LiveSnapshot {
     pub lines: Vec<Line>,
     pub source: String,
@@ -61,6 +78,10 @@ pub struct LiveSnapshot {
     pub translations: BTreeMap<u64, String>,
     /// Lines of the shown source waiting or being translated.
     pub translating: Vec<u64>,
+    /// Saved corrections of the shown source, by line number.
+    pub corrections: BTreeMap<u64, String>,
+    /// The meeting's correction, while one waits or runs.
+    pub correcting: Option<CorrectionStatus>,
 }
 
 /// A meeting opened from History › Meetings: the window shows it instead
@@ -138,11 +159,26 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
         folder: dir.as_deref().map(folder_name).unwrap_or_default(),
         name: dir.as_deref().and_then(meeting::name::read),
         topic: dir.as_deref().and_then(meeting::name::topic),
+        language: dir.as_deref().and_then(meeting::name::language),
         job: dir.as_deref().and_then(|p| jobs.status(p)),
         voices: dir
             .as_deref()
             .map_or("n/a", |p| jobs.voices_status(p, recording)),
         voice_error: dir.as_deref().and_then(|p| jobs.voice_error(p)),
+        merged: dir
+            .as_deref()
+            .map(meeting::name::voice_merges)
+            .unwrap_or_default(),
+        found_voices: dir
+            .as_deref()
+            .filter(|_| !recording)
+            .map(|p| {
+                voices::found(p)
+                    .into_iter()
+                    .map(|(voice, speaker)| FoundVoice { voice, speaker })
+                    .collect()
+            })
+            .unwrap_or_default(),
         sources,
         error: window_error(
             recording || last,
@@ -319,17 +355,113 @@ fn copy_text(lines: &[Line]) -> String {
         .join("\n")
 }
 
-/// The transcript as a Markdown file: the folder name as the title, then
-/// `**[1:05] Them:** text` paragraphs.
+/// The colored circle that marks a speaker in the Markdown export, as the
+/// window colors them: Me blue, Voice 1 orange, 2 green, 3 yellow, 4 purple;
+/// Them, before voices are found, white. A named voice keeps its number's
+/// color. (A smaller dot would need inline HTML, which not every viewer
+/// draws.)
+fn dot(line: &Line) -> &'static str {
+    match (line.track, line.voice) {
+        (Track::Me, _) => "\u{1F535}",
+        (_, Some(1)) => "\u{1F7E0}",
+        (_, Some(2)) => "\u{1F7E2}",
+        (_, Some(3)) => "\u{1F7E1}",
+        (_, Some(4)) => "\u{1F7E3}",
+        _ => "\u{26AA}",
+    }
+}
+
+/// Whether `rest` (what follows an `&`) is the rest of an HTML entity:
+/// `copy;`, `#65;` or `#x41;`. Markdown shows the character for those.
+fn entity(rest: &str) -> bool {
+    let (body, valid): (&str, fn(char) -> bool) = match rest.strip_prefix('#') {
+        Some(num) => match num.strip_prefix(['x', 'X']) {
+            Some(hex) => (hex, |c| c.is_ascii_hexdigit()),
+            None => (num, |c| c.is_ascii_digit()),
+        },
+        None => (rest, |c| c.is_ascii_alphanumeric()),
+    };
+    // The longest HTML entity name is 31 characters.
+    let len = body.chars().take(32).take_while(|&c| valid(c)).count();
+    len > 0 && body[len..].starts_with(';')
+}
+
+/// `text` as plain text in Markdown: on one line, with what Markdown reads
+/// as markup (`*`, `_` outside a word, backticks, brackets, `<`, `>`, `~`,
+/// `|`, `\`, and an `&` that opens an HTML entity) escaped, and a line that
+/// would open a heading, quote or list (`#`, `-`, `+`, `=`, `1.` or `1)`
+/// and a space) kept from doing it.
+fn plain(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = flat.chars().collect();
+    let mut out = String::with_capacity(flat.len());
+    for (i, (at, c)) in flat.char_indices().enumerate() {
+        let word = |at: Option<&char>| at.is_some_and(|c| c.is_alphanumeric());
+        let escape = match c {
+            '_' => !(i > 0 && word(chars.get(i - 1)) && word(chars.get(i + 1))),
+            // `&` is one byte long: the entity would start right after it.
+            '&' => entity(&flat[at + 1..]),
+            _ => "\\`*[]<>~|".contains(c),
+        };
+        if escape {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    let digits = out.chars().take_while(char::is_ascii_digit).count();
+    let mut after = out[digits..].chars();
+    let list_number = (1..=9).contains(&digits)
+        && matches!(after.next(), Some('.' | ')'))
+        && matches!(after.next(), None | Some(' '));
+    if list_number {
+        out.insert(digits, '\\');
+    } else if out.starts_with(['#', '-', '+', '=']) {
+        out.insert(0, '\\');
+    }
+    out
+}
+
+/// `text` as the text of a `#` heading: plain, and with trailing `#`s, which
+/// Markdown takes for the heading's closing marker, kept as text.
+fn heading(text: &str) -> String {
+    let mut out = plain(text);
+    let hashes = out.chars().rev().take_while(|&c| c == '#').count();
+    let start = out.len() - hashes;
+    if hashes > 0 && out[..start].ends_with(' ') {
+        out.insert(start, '\\');
+    }
+    out
+}
+
+/// The transcript as a Markdown file: the folder name as the title, then a
+/// turn per stretch of one speaker's lines, headed by their circle, their
+/// name in bold and the time the turn starts (`🟠 **Voice 1** · 1:05`),
+/// with the lines run together under it. A speaker is a track and a name:
+/// two voices given one name are one speaker (the first one's circle), a
+/// voice named `Me` is not the microphone.
 fn export_text(folder: &str, lines: &[Line]) -> String {
-    let mut out = format!("# {folder}\n");
+    let mut out = format!("# {}\n", heading(folder));
+    let mut turn: Option<(Track, &str)> = None;
     for l in journal::shown(lines) {
-        out.push_str(&format!(
-            "\n**[{}] {}:** {}\n",
-            elapsed_label(l.start_ms),
-            l.speaker,
-            l.text
-        ));
+        let who = (l.track, l.speaker.as_str());
+        if turn == Some(who) {
+            out.push(' ');
+        } else {
+            // A blank line between turns; two spaces end the header's line
+            // without starting a paragraph.
+            out.push_str(if turn.is_some() { "\n\n" } else { "\n" });
+            out.push_str(&format!(
+                "{} **{}** \u{B7} {}  \n",
+                dot(l),
+                plain(&l.speaker),
+                elapsed_label(l.start_ms)
+            ));
+            turn = Some(who);
+        }
+        out.push_str(&plain(&l.text));
+    }
+    if turn.is_some() {
+        out.push('\n');
     }
     out
 }
@@ -337,20 +469,33 @@ fn export_text(folder: &str, lines: &[Line]) -> String {
 #[tauri::command]
 pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnapshot, String> {
     let (dir, status) = current(&app);
-    let (source, lines, translations, translating) = match dir {
+    let (source, lines, translations, translating, corrections, correcting) = match dir {
         Some(dir) => {
             let (source, file) = source_file(&dir, source.as_deref())?;
             let to = app.state::<AppState>().settings().meeting_translate_to;
             let lines = voices::read_lines(&dir, file).map_err(|e| e.to_string())?;
             let shown = translation::read(&dir, file, to, &lines).map_err(|e| e.to_string())?;
+            // Corrections are bound to the journal's own lines, not to the
+            // voice labels the window shows.
+            let raw = journal::read_file(&dir, file).map_err(|e| e.to_string())?;
+            let fixes = correction::read(&dir, file, &raw).map_err(|e| e.to_string())?;
             (
                 source,
                 lines,
                 shown,
                 app.state::<Translations>().pending(&dir, file, to),
+                fixes,
+                app.state::<Corrections>().status(&dir),
             )
         }
-        None => ("live", Vec::new(), BTreeMap::new(), Vec::new()),
+        None => (
+            "live",
+            Vec::new(),
+            BTreeMap::new(),
+            Vec::new(),
+            BTreeMap::new(),
+            None,
+        ),
     };
     Ok(LiveSnapshot {
         lines,
@@ -358,6 +503,8 @@ pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnaps
         source: source.into(),
         translations,
         translating,
+        corrections,
+        correcting,
     })
 }
 
@@ -415,20 +562,46 @@ fn shown_dir(root: &Path, folder: &str) -> Result<Option<PathBuf>, String> {
 }
 
 #[tauri::command]
-pub fn live_copy_all(app: AppHandle, folder: String, source: Option<String>) -> Result<(), String> {
+pub fn live_copy_all(
+    app: AppHandle,
+    folder: String,
+    source: Option<String>,
+    corrected: Option<bool>,
+) -> Result<(), String> {
     match shown_dir(app.state::<Meetings>().root(), &folder)? {
-        Some(dir) => copy_source(&app, &dir, source.as_deref()),
+        Some(dir) => copy_source(&app, &dir, source.as_deref(), corrected.unwrap_or(false)),
         None => copy_meeting_lines(&app, &[]),
     }
 }
 
 /// Copies `dir`'s transcript as `[1:05] Them: text` lines.
 pub fn copy_meeting(app: &AppHandle, dir: &Path) -> Result<(), String> {
-    copy_source(app, dir, None)
+    copy_source(app, dir, None, false)
 }
 
-fn copy_source(app: &AppHandle, dir: &Path, source: Option<&str>) -> Result<(), String> {
-    let lines = voices::read_lines(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
+/// The lines of a transcript file as the window shows them: voice labels
+/// and, when `corrected`, the corrected text where there is one.
+fn read_shown(dir: &Path, file: &str, corrected: bool) -> Result<Vec<Line>, String> {
+    let mut lines = voices::read_lines(dir, file).map_err(|e| e.to_string())?;
+    if corrected {
+        let raw = journal::read_file(dir, file).map_err(|e| e.to_string())?;
+        let fixes = correction::read(dir, file, &raw).map_err(|e| e.to_string())?;
+        for line in &mut lines {
+            if let Some(text) = fixes.get(&line.n) {
+                line.text.clone_from(text);
+            }
+        }
+    }
+    Ok(lines)
+}
+
+fn copy_source(
+    app: &AppHandle,
+    dir: &Path,
+    source: Option<&str>,
+    corrected: bool,
+) -> Result<(), String> {
+    let lines = read_shown(dir, source_file(dir, source)?.1, corrected)?;
     copy_meeting_lines(app, &lines)
 }
 
@@ -446,27 +619,35 @@ pub async fn live_export(
     app: AppHandle,
     folder: String,
     source: Option<String>,
+    corrected: Option<bool>,
 ) -> Result<bool, String> {
     let Some(dir) = shown_dir(app.state::<Meetings>().root(), &folder)? else {
         return Err("no live transcript to export".into());
     };
-    export_source(&app, &dir, LIVE, source.as_deref())
+    export_source(
+        &app,
+        &dir,
+        LIVE,
+        source.as_deref(),
+        corrected.unwrap_or(false),
+    )
 }
 
 /// Save panel over the window `parent`, then `dir`'s transcript as
 /// Markdown; `false` when cancelled. Blocks: call it off the main thread.
 pub fn export_meeting(app: &AppHandle, dir: &Path, parent: &str) -> Result<bool, String> {
-    export_source(app, dir, parent, None)
+    export_source(app, dir, parent, None, false)
 }
 fn export_source(
     app: &AppHandle,
     dir: &Path,
     parent: &str,
     source: Option<&str>,
+    corrected: bool,
 ) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
     let folder = folder_name(dir);
-    let lines = voices::read_lines(dir, source_file(dir, source)?.1).map_err(|e| e.to_string())?;
+    let lines = read_shown(dir, source_file(dir, source)?.1, corrected)?;
     let mut panel = app
         .dialog()
         .file()
@@ -492,6 +673,9 @@ fn export_source(
 pub fn live_set_name(app: AppHandle, folder: String, name: String) -> Result<(), String> {
     let meetings = app.state::<Meetings>();
     let dir = crate::meeting_history::folder_in(meetings.root(), &folder)?;
+    if app.state::<Corrections>().status(&dir).is_some() {
+        return Err("Wait for Correct to finish, or cancel it, before renaming".into());
+    }
     let jobs = app.state::<crate::transcriptions::Transcriptions>();
     let moved = jobs.while_idle(&dir, || meetings.set_name(&dir, &name))?;
     let viewing = app.state::<Viewing>();
@@ -593,6 +777,30 @@ pub fn meeting_translate_auto(
             false,
         );
     }
+    Ok(())
+}
+
+/// Starts the LLM correction of the shown text of a finished meeting.
+#[tauri::command]
+pub fn meeting_correct(app: AppHandle, folder: String, source: String) -> Result<(), String> {
+    let (dir, source_file) = translation_target(&app, &folder, &source)?;
+    if app.state::<Meetings>().status().dir.as_deref() == Some(dir.as_path()) {
+        return Err("Stop the recording first".into());
+    }
+    if app.state::<AppState>().settings().api_key.trim().is_empty() {
+        return Err(crate::llm_text::NO_KEY.into());
+    }
+    if app.state::<Transcriptions>().is_transcribing(&dir) {
+        return Err("Wait for Transcribe to finish: it replaces the text".into());
+    }
+    app.state::<Corrections>().start(dir, source_file)
+}
+
+/// Stops the meeting's correction; what was corrected stays.
+#[tauri::command]
+pub fn meeting_correct_cancel(app: AppHandle, folder: String) -> Result<(), String> {
+    let dir = crate::meeting_history::folder_in(app.state::<Meetings>().root(), &folder)?;
+    app.state::<Corrections>().cancel(&dir);
     Ok(())
 }
 
@@ -705,6 +913,7 @@ pub async fn meeting_delete(app: AppHandle, folder: String) -> Result<(), String
         return Ok(());
     }
     let shown = current(&app).0.as_deref() == Some(dir.as_path());
+    app.state::<Corrections>().cancel(&dir);
     let jobs = app.state::<Transcriptions>();
     jobs.while_idle(&dir, || meetings.delete(&dir, move_to_trash))?;
     let translations = app.state::<Translations>();
@@ -744,7 +953,6 @@ pub fn live_reveal(app: AppHandle, folder: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meeting::protocol::Track;
 
     fn line(n: u64, start_ms: u64, track: Track, text: &str, echo: bool) -> Line {
         Line {
@@ -819,7 +1027,7 @@ mod tests {
         for file in [journal::FILE, meeting::transcribe::FILE] {
             let rows = voices::read_lines(dir, file).unwrap();
             assert_eq!(copy_text(&rows), "[0:00] Аня: Hello\n[0:01] Me: Hi");
-            assert!(export_text("Sync", &rows).contains("**[0:00] Аня:** Hello"));
+            assert!(export_text("Sync", &rows).contains("**Аня** · 0:00  \nHello"));
             assert!(
                 translation::user_text(&rows, 2, None)
                     .unwrap()
@@ -902,7 +1110,151 @@ mod tests {
         ];
         assert_eq!(
             export_text("2026-11-29_1907_2", &lines),
-            "# 2026-11-29_1907_2\n\n**[1:01] Me:** Да, но миграцию раньше\n\n**[1:05] Them:** Can you share the plan?\n"
+            format!(
+                "# 2026-11-29_1907_2\n\n{} **Me** \u{B7} 1:01  \nДа, но миграцию раньше\n\n{} **Them** \u{B7} 1:05  \nCan you share the plan?\n",
+                "\u{1F535}", "\u{26AA}"
+            )
         );
+    }
+
+    #[test]
+    fn export_runs_a_speakers_lines_into_one_turn_with_their_circle() {
+        let mut lines = [
+            line(1, 1_000, Track::Them, "Hello.", false),
+            line(2, 3_000, Track::Them, "How are you?", false),
+            line(3, 5_000, Track::Me, "Fine.", false),
+            line(4, 7_000, Track::Them, "Good.", false),
+            line(5, 9_000, Track::Them, "Bye.", false),
+        ];
+        lines[0].voice = Some(1);
+        lines[0].speaker = "Voice 1".into();
+        lines[1].voice = Some(1);
+        lines[1].speaker = "Voice 1".into();
+        lines[3].voice = Some(2);
+        lines[3].speaker = "Аня".into();
+        lines[4].voice = Some(2);
+        lines[4].speaker = "Аня".into();
+        assert_eq!(
+            export_text("M", &lines),
+            format!(
+                "# M\n\n{} **Voice 1** \u{B7} 0:01  \nHello. How are you?\n\n{} **Me** \u{B7} 0:05  \nFine.\n\n{} **Аня** \u{B7} 0:07  \nGood. Bye.\n",
+                "\u{1F7E0}", "\u{1F535}", "\u{1F7E2}"
+            )
+        );
+        // Voices 3 and 4.
+        assert_eq!(
+            [3, 4].map(|v| dot(&Line {
+                voice: Some(v),
+                ..line(1, 0, Track::Them, "x", false)
+            })),
+            ["\u{1F7E1}", "\u{1F7E3}"]
+        );
+    }
+
+    #[test]
+    fn export_gives_two_voices_with_one_name_one_turn() {
+        let mut lines = [
+            line(1, 1_000, Track::Them, "One.", false),
+            line(2, 3_000, Track::Them, "Two.", false),
+            line(3, 5_000, Track::Me, "Three.", false),
+        ];
+        for (i, voice) in [(0, 1), (1, 2)] {
+            lines[i].voice = Some(voice);
+            lines[i].speaker = "Анна".into();
+        }
+        // A person named like the microphone is still another speaker.
+        lines[2].speaker = "Анна".into();
+        assert_eq!(
+            export_text("M", &lines),
+            format!(
+                "# M\n\n{} **Анна** \u{B7} 0:01  \nOne. Two.\n\n{} **Анна** \u{B7} 0:05  \nThree.\n",
+                "\u{1F7E0}", "\u{1F535}"
+            )
+        );
+    }
+
+    #[test]
+    fn export_keeps_spoken_text_from_turning_into_markup() {
+        let mut lines = [
+            line(1, 1_000, Track::Them, "# Plan\n\n> quote", false),
+            line(2, 3_000, Track::Me, "1. one", false),
+            line(
+                3,
+                5_000,
+                Track::Them,
+                "- dash and *star* and _under_ [link](x)",
+                false,
+            ),
+            line(4, 7_000, Track::Me, "```code```", false),
+        ];
+        lines[0].speaker = "A**B".into();
+        let md = export_text("M", &lines);
+        assert!(
+            md.contains("**A\\*\\*B** \u{B7} 0:01  \n\\# Plan \\> quote\n"),
+            "{md}"
+        );
+        assert!(md.contains("  \n1\\. one\n"), "{md}");
+        assert!(
+            md.contains("  \n\\- dash and \\*star\\* and \\_under\\_ \\[link\\](x)\n"),
+            "{md}"
+        );
+        assert!(md.contains("  \n\\`\\`\\`code\\`\\`\\`\n"), "{md}");
+        assert_eq!(plain("2) b"), "2\\) b");
+        assert_eq!(plain("3 apples. ok"), "3 apples. ok");
+        assert_eq!(plain("  a \t b\n c "), "a b c");
+    }
+
+    #[test]
+    fn export_keeps_numbers_words_and_ampersands_as_they_were_said() {
+        // Only a real list marker (digits, a dot or bracket, a space or the
+        // end) is escaped.
+        assert_eq!(plain("1.5 million"), "1.5 million");
+        assert_eq!(plain("2)вариант"), "2)вариант");
+        assert_eq!(plain("1234567890. x"), "1234567890. x");
+        assert_eq!(plain("12."), "12\\.");
+        assert_eq!(plain("3) b"), "3\\) b");
+        // An underscore inside a word is not emphasis.
+        assert_eq!(plain("snake_case _on_ a_"), "snake_case \\_on\\_ a\\_");
+        // An entity would show its character; other ampersands are plain.
+        assert_eq!(plain("&copy; &#65; &#x41;"), "\\&copy; \\&#65; \\&#x41;");
+        assert_eq!(plain("R&D &amp &; &# &x;"), "R&D &amp &; &# \\&x;");
+    }
+
+    #[test]
+    fn export_title_keeps_its_trailing_hashes() {
+        assert_eq!(heading("Review ###"), "Review \\###");
+        assert_eq!(heading("C#"), "C#");
+        assert_eq!(heading("Issue #12"), "Issue #12");
+        assert_eq!(heading("###"), "\\###");
+        assert_eq!(export_text("Review ##", &[]), "# Review \\##\n");
+    }
+
+    #[test]
+    fn a_text_full_of_ampersands_is_escaped_in_linear_time() {
+        let text = "&".repeat(200_000) + &"&a".repeat(1000);
+        let started = std::time::Instant::now();
+        assert_eq!(plain(&text), text);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            plain(&format!("&{};", "a".repeat(40))),
+            format!("&{};", "a".repeat(40))
+        );
+    }
+
+    #[test]
+    fn export_title_is_plain_text_too() {
+        let md = export_text("Разбор [API](draft.md) &copy;", &[]);
+        assert_eq!(md, "# Разбор \\[API\\](draft.md) \\&copy;\n");
+        let mut lines = [line(1, 1_000, Track::Them, "&copy; and &#65;", false)];
+        lines[0].speaker = "A&amp;B".into();
+        let md = export_text("2026-12-08_1100_olivia-1", &lines);
+        assert!(md.starts_with("# 2026-12-08_1100_olivia-1\n"), "{md}");
+        assert!(md.contains("**A\\&amp;B**"), "{md}");
+        assert!(md.contains("\\&copy; and \\&#65;"), "{md}");
+    }
+
+    #[test]
+    fn export_without_lines_is_only_the_title() {
+        assert_eq!(export_text("M", &[]), "# M\n");
     }
 }

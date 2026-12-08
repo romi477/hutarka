@@ -303,7 +303,17 @@ pub fn set_meeting_language(
     save_settings(&app, |s| {
         s.meeting_language = language;
         Ok(())
-    })
+    })?;
+    // A recording keeps the language it ends with, for Transcribe after Stop.
+    if status.state != crate::meeting::State::Idle
+        && let Some(dir) = &status.dir
+        && let Err(e) = crate::meeting::name::set_language(dir, language)
+    {
+        log::warn!("cannot save the meeting language in {}: {e}", dir.display());
+    }
+    // The menu checks the last choice.
+    crate::tray::refresh(&app);
+    Ok(())
 }
 
 /// The live transcript's longest piece of continuous speech, in seconds

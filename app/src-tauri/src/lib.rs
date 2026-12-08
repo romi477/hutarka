@@ -3,6 +3,7 @@
 mod activation;
 mod clipboard_lock;
 mod commands;
+mod corrections;
 mod dictation;
 mod dictionary;
 mod hotkeys;
@@ -128,10 +129,13 @@ pub fn run() {
             live_window::live_reveal,
             live_window::meeting_translate,
             live_window::meeting_translate_auto,
+            live_window::meeting_correct,
+            live_window::meeting_correct_cancel,
             live_window::live_set_translate,
             transcriptions::meeting_transcribe,
             transcriptions::meeting_transcribe_cancel,
             transcriptions::meeting_find_voices,
+            transcriptions::meeting_merge_voice,
             transcriptions::meeting_set_voice_name,
             live_window::live_set_pinned,
             live_window::live_copy_all,
@@ -166,9 +170,16 @@ pub fn run() {
                 dictionary.clone(),
             ));
             app.manage(translations::Translations::new(handle.clone()));
+            app.manage(corrections::Corrections::new(
+                handle.clone(),
+                models_dir.clone(),
+            ));
             let on_change = handle.clone();
             let on_line = handle.clone();
             let language = handle.clone();
+            let finished = handle.clone();
+            let language_get = handle.clone();
+            let language_set = handle.clone();
             let moved = handle.clone();
             let levels = handle.clone();
             let after_stop = app
@@ -192,12 +203,25 @@ pub fn run() {
                     let _ = on_line.emit_to(windows::LIVE, "live:line", line);
                 }),
             )
+            .with_language(
+                Box::new(move || language_get.state::<AppState>().settings().meeting_language),
+                Box::new(move |language| {
+                    lookup::save_settings(&language_set, |s| {
+                        s.meeting_language = language;
+                        Ok(())
+                    })
+                }),
+            )
             .with_level(std::sync::Arc::new(move |me, them, at, folder| {
                 live_window::emit_level(&levels, me, them, at, folder);
             }))
             .with_finished(std::sync::Arc::new(move |dir| {
-                if let Err(e) = after_stop.find_voices(dir.to_owned()) {
-                    log::info!("meeting voices skipped in {}: {e}", dir.display());
+                // The text, in the language chosen at the start. Voices are
+                // found only by the Find voices button.
+                let chosen = meeting::name::language(dir)
+                    .unwrap_or_else(|| finished.state::<AppState>().settings().meeting_language);
+                if let Err(e) = after_stop.transcribe_after_stop(dir.to_owned(), chosen) {
+                    log::info!("meeting transcript skipped in {}: {e}", dir.display());
                 }
             }))
             .with_moved(std::sync::Arc::new(move |from, to| {
@@ -233,14 +257,28 @@ pub fn run() {
     }
 }
 
-/// Starts a meeting recording, live or audio only; the menu follows.
-pub fn start_meeting(app: &AppHandle, live: bool) -> Result<(), String> {
+/// Starts a meeting recording, live or audio only; the menu follows. A
+/// `language` (the menu's choice) becomes the Meeting language before the
+/// recording starts, so a live transcript uses it from its first phrase,
+/// and the meeting keeps it for Transcribe after Stop; `None` (the hotkeys)
+/// keeps the last one.
+pub fn start_meeting(
+    app: &AppHandle,
+    live: bool,
+    language: Option<settings::MeetingLanguage>,
+) -> Result<(), String> {
     let mode = if live {
         meeting::Mode::Live
     } else {
         meeting::Mode::AudioOnly
     };
-    let result = app.state::<meeting::Meetings>().start_with(mode);
+    // One recording at a time: a start during one changes nothing (the
+    // Meeting language included), though the live hotkey still brings up
+    // the window.
+    let result = app
+        .state::<meeting::Meetings>()
+        .start_in(mode, language)
+        .map(|_| ());
     tray::refresh(app);
     if live && result.is_ok() {
         let handle = app.clone();

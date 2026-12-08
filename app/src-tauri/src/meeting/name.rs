@@ -3,7 +3,10 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
+
+use crate::settings::MeetingLanguage;
 
 pub const FILE: &str = "meeting.json";
 
@@ -15,10 +18,35 @@ struct Metadata {
     voices: BTreeMap<u8, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     topic: String,
+    /// Voices joined into another by hand: `{"4": 1}` is Voice 4 being Voice
+    /// 1. Flat: a target is never itself merged into another.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    merged: BTreeMap<u8, u8>,
+    /// `auto` or `russian`; kept as text so a value this version does not
+    /// know loses the language only, not the name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    language: String,
 }
+
+/// The number the voice-keyed fields (`voices`, `merged`) give the other
+/// side's lines that belong to no found voice: `Them`, which can be named
+/// and merged like a voice.
+pub const THEM: u8 = 0;
 
 /// The longest topic kept, in characters.
 pub const TOPIC_MAX: usize = 300;
+
+/// Every change reads the file, edits and writes it back; one at a time, so
+/// two of them (a topic typed while the language changes) keep both edits.
+/// `rename` takes it too: the folder must not move under a change.
+static CHANGE: Mutex<()> = Mutex::new(());
+
+fn update(dir: &Path, change: impl FnOnce(&mut Metadata) -> io::Result<()>) -> io::Result<()> {
+    let _one_at_a_time = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut meta = metadata(dir);
+    change(&mut meta)?;
+    save(dir, &meta)
+}
 
 fn metadata(dir: &Path) -> Metadata {
     fs::read(dir.join(FILE))
@@ -37,14 +65,64 @@ pub fn topic(dir: &Path) -> Option<String> {
     Some(metadata(dir).topic).filter(|s| !s.trim().is_empty())
 }
 
+/// The language chosen for the meeting (when it started, or in the window
+/// since), if any.
+pub fn language(dir: &Path) -> Option<MeetingLanguage> {
+    serde_json::from_value(serde_json::Value::String(metadata(dir).language)).ok()
+}
+
+pub fn set_language(dir: &Path, language: MeetingLanguage) -> io::Result<()> {
+    update(dir, |meta| {
+        meta.language = language.id().to_owned();
+        Ok(())
+    })
+}
+
 pub fn set_topic(dir: &Path, topic: &str) -> io::Result<()> {
-    let mut meta = metadata(dir);
-    let spaced: String = topic
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    meta.topic = spaced.trim().chars().take(TOPIC_MAX).collect();
-    save(dir, &meta)
+    update(dir, |meta| {
+        let spaced: String = topic
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        meta.topic = spaced.trim().chars().take(TOPIC_MAX).collect();
+        Ok(())
+    })
+}
+
+/// Voices joined by hand: each merged voice and the one it became.
+pub fn voice_merges(dir: &Path) -> BTreeMap<u8, u8> {
+    metadata(dir).merged
+}
+
+/// Makes `voice` the same person as `into` (what was merged into `voice`
+/// goes along). Not a voice into itself, and not a voice into one that is
+/// merged into it.
+pub fn merge_voice(dir: &Path, voice: u8, into: u8) -> io::Result<()> {
+    let bad = |message| Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+    if !(THEM..=4).contains(&voice) || !(1..=4).contains(&into) {
+        return bad("Unknown voice");
+    }
+    update(dir, |meta| {
+        let target = meta.merged.get(&into).copied().unwrap_or(into);
+        if target == voice {
+            return bad("A voice cannot be merged into itself");
+        }
+        for to in meta.merged.values_mut() {
+            if *to == voice {
+                *to = target;
+            }
+        }
+        meta.merged.insert(voice, target);
+        Ok(())
+    })
+}
+
+/// Gives a merged voice its own label again.
+pub fn split_voice(dir: &Path, voice: u8) -> io::Result<()> {
+    update(dir, |meta| {
+        meta.merged.remove(&voice);
+        Ok(())
+    })
 }
 
 pub fn voice_names(dir: &Path) -> BTreeMap<u8, String> {
@@ -52,27 +130,34 @@ pub fn voice_names(dir: &Path) -> BTreeMap<u8, String> {
 }
 
 pub fn write(dir: &Path, name: &str) -> io::Result<()> {
-    let mut meta = metadata(dir);
-    meta.name = name.trim().to_owned();
-    save(dir, &meta)
+    update(dir, |meta| {
+        meta.name = name.trim().to_owned();
+        Ok(())
+    })
 }
 
 pub fn set_voice_name(dir: &Path, voice: u8, name: &str) -> io::Result<()> {
-    if !(1..=4).contains(&voice) {
+    if !(THEM..=4).contains(&voice) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Unknown voice"));
     }
-    let mut meta = metadata(dir);
-    let name = name.trim();
-    if name.is_empty() {
-        meta.voices.remove(&voice);
-    } else {
-        meta.voices.insert(voice, name.to_owned());
-    }
-    save(dir, &meta)
+    update(dir, |meta| {
+        let name = name.trim();
+        if name.is_empty() {
+            meta.voices.remove(&voice);
+        } else {
+            meta.voices.insert(voice, name.to_owned());
+        }
+        Ok(())
+    })
 }
 
 fn save(dir: &Path, meta: &Metadata) -> io::Result<()> {
-    if meta.name.is_empty() && meta.voices.is_empty() && meta.topic.is_empty() {
+    if meta.name.is_empty()
+        && meta.voices.is_empty()
+        && meta.topic.is_empty()
+        && meta.merged.is_empty()
+        && meta.language.is_empty()
+    {
         return match fs::remove_file(dir.join(FILE)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
@@ -120,6 +205,7 @@ pub fn target(dir: &Path, name: Option<&str>) -> PathBuf {
 }
 
 pub fn rename(dir: &Path) -> io::Result<PathBuf> {
+    let _one_at_a_time = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
     let base = target(dir, read(dir).as_deref());
     for n in 1u64.. {
         let candidate = if n == 1 {
@@ -174,6 +260,75 @@ mod tests {
         assert!(dir.join(FILE).is_file());
         set_voice_name(dir, 2, "").unwrap();
         assert!(!dir.join(FILE).exists());
+    }
+
+    #[test]
+    fn the_language_is_kept_with_the_name_and_an_unknown_one_is_ignored() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        assert_eq!(language(dir), None);
+        set_language(dir, MeetingLanguage::Russian).unwrap();
+        assert_eq!(language(dir), Some(MeetingLanguage::Russian));
+        write(dir, "Sync").unwrap();
+        assert_eq!(language(dir), Some(MeetingLanguage::Russian));
+        assert_eq!(read(dir).as_deref(), Some("Sync"));
+        fs::write(dir.join(FILE), br#"{"name":"Sync","language":"klingon"}"#).unwrap();
+        assert_eq!(language(dir), None);
+        assert_eq!(read(dir).as_deref(), Some("Sync"));
+        set_language(dir, MeetingLanguage::Auto).unwrap();
+        write(dir, "").unwrap();
+        assert!(
+            dir.join(FILE).is_file(),
+            "the language alone keeps the file"
+        );
+    }
+
+    #[test]
+    fn merged_voices_stay_flat_and_can_be_split_again() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        assert!(voice_merges(dir).is_empty());
+        merge_voice(dir, 4, 3).unwrap();
+        merge_voice(dir, 3, 1).unwrap();
+        // 4 went along with 3.
+        assert_eq!(voice_merges(dir), BTreeMap::from([(3, 1), (4, 1)]));
+        // Into a voice that is merged: into where that one went.
+        merge_voice(dir, 2, 4).unwrap();
+        assert_eq!(voice_merges(dir).get(&2), Some(&1));
+        // Them (0) can be merged like a voice.
+        merge_voice(dir, THEM, 2).unwrap();
+        // 2 is merged into 1, so Them goes there.
+        assert_eq!(voice_merges(dir).get(&THEM), Some(&1));
+        split_voice(dir, THEM).unwrap();
+        // Not into itself, directly or through a merge.
+        assert!(merge_voice(dir, 1, 1).is_err());
+        assert!(merge_voice(dir, 1, 3).is_err());
+        assert!(merge_voice(dir, 5, 1).is_err() && merge_voice(dir, 1, 0).is_err());
+        split_voice(dir, 3).unwrap();
+        assert_eq!(voice_merges(dir), BTreeMap::from([(2, 1), (4, 1)]));
+        split_voice(dir, 2).unwrap();
+        split_voice(dir, 4).unwrap();
+        assert!(!dir.join(FILE).exists());
+    }
+
+    #[test]
+    fn changes_made_at_once_all_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        std::thread::scope(|scope| {
+            for i in 0..40 {
+                scope.spawn(move || {
+                    set_language(dir, MeetingLanguage::Russian).unwrap();
+                    set_topic(dir, "Sinek").unwrap();
+                    set_voice_name(dir, 1 + (i % 4) as u8, &format!("V{i}")).unwrap();
+                    write(dir, "Sync").unwrap();
+                });
+            }
+        });
+        assert_eq!(language(dir), Some(MeetingLanguage::Russian));
+        assert_eq!(topic(dir).as_deref(), Some("Sinek"));
+        assert_eq!(read(dir).as_deref(), Some("Sync"));
+        assert_eq!(voice_names(dir).len(), 4);
     }
 
     #[test]

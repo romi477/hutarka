@@ -69,7 +69,7 @@ fn register(app: &AppHandle, id: HotkeyId, hotkey: &str) -> Result<(), String> {
                     let handle = app.clone();
                     std::thread::spawn(move || {
                         let live = id == HotkeyId::RecordLive;
-                        if let Err(e) = crate::start_meeting(&handle, live) {
+                        if let Err(e) = crate::start_meeting(&handle, live, None) {
                             log::info!("{} hotkey: {e}", id.label());
                         }
                     });

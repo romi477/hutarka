@@ -43,6 +43,8 @@ pub struct Prompts {
     pub explain: PromptSpec,
     /// Translates one line of a meeting transcript into Russian.
     pub meeting: PromptSpec,
+    /// Corrects the recognition errors of a batch of meeting lines.
+    pub correction: PromptSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +128,30 @@ pub enum MeetingLanguage {
     #[default]
     Auto,
     Russian,
+}
+
+impl MeetingLanguage {
+    pub const ALL: [Self; 2] = [Self::Auto, Self::Russian];
+
+    /// As the menu and the windows name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Russian => "Russian",
+        }
+    }
+
+    /// The same word as in `settings.json` and `meeting.json`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Russian => "russian",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.id() == id)
+    }
 }
 
 impl Default for Settings {
@@ -271,13 +297,15 @@ pub fn normalize(targets: Vec<Target>) -> Vec<Target> {
     out
 }
 
-/// One editable prompt: `"translate:ru"`, `"word"`, `"explain"` or `"meeting"`.
+/// One editable prompt: `"translate:ru"`, `"word"`, `"explain"`, `"meeting"`
+/// or `"correction"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptId {
     Translate(Lang),
     Word,
     Explain,
     Meeting,
+    Correction,
 }
 
 impl Serialize for PromptId {
@@ -286,6 +314,7 @@ impl Serialize for PromptId {
             PromptId::Word => s.serialize_str("word"),
             PromptId::Explain => s.serialize_str("explain"),
             PromptId::Meeting => s.serialize_str("meeting"),
+            PromptId::Correction => s.serialize_str("correction"),
             PromptId::Translate(lang) => {
                 let code = serde_json::to_value(lang).map_err(serde::ser::Error::custom)?;
                 s.serialize_str(&format!("translate:{}", code.as_str().unwrap_or_default()))
@@ -301,6 +330,7 @@ impl<'de> Deserialize<'de> for PromptId {
             "word" => Ok(PromptId::Word),
             "explain" => Ok(PromptId::Explain),
             "meeting" => Ok(PromptId::Meeting),
+            "correction" => Ok(PromptId::Correction),
             other => {
                 let code = other
                     .strip_prefix("translate:")
@@ -335,6 +365,7 @@ impl Settings {
             PromptId::Word => self.prompts.word.clone(),
             PromptId::Explain => self.prompts.explain.clone(),
             PromptId::Meeting => self.prompts.meeting.clone(),
+            PromptId::Correction => self.prompts.correction.clone(),
         }
     }
 
@@ -349,6 +380,7 @@ impl Settings {
             PromptId::Word => self.prompts.word = spec,
             PromptId::Explain => self.prompts.explain = spec,
             PromptId::Meeting => self.prompts.meeting = spec,
+            PromptId::Correction => self.prompts.correction = spec,
         }
     }
 
@@ -508,6 +540,7 @@ pub fn default_prompt(id: PromptId) -> PromptSpec {
         PromptId::Word => defaults().prompts.word.clone(),
         PromptId::Explain => defaults().prompts.explain.clone(),
         PromptId::Meeting => defaults().prompts.meeting.clone(),
+        PromptId::Correction => defaults().prompts.correction.clone(),
     }
 }
 
@@ -742,6 +775,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
                 &mut s.prompts.meeting,
                 &mut bad,
             );
+            take(
+                prompts.get("correction"),
+                "prompts.correction",
+                &mut s.prompts.correction,
+                &mut bad,
+            );
         }
         Some(_) => bad.push("prompts".into()),
     }
@@ -842,6 +881,18 @@ mod tests {
         let (s, bad) = from_stored(json!({"live_cut_s": "fast"}));
         assert_eq!(s.live_cut_s, 6);
         assert_eq!(bad, vec!["live_cut_s".to_string()]);
+    }
+
+    #[test]
+    fn meeting_language_ids_match_the_stored_words() {
+        for language in MeetingLanguage::ALL {
+            assert_eq!(MeetingLanguage::from_id(language.id()), Some(language));
+            assert_eq!(
+                serde_json::to_value(language).unwrap(),
+                json!(language.id())
+            );
+        }
+        assert_eq!(MeetingLanguage::from_id("klingon"), None);
     }
 
     #[test]
@@ -985,10 +1036,46 @@ mod tests {
         assert!(bad.is_empty(), "{bad:?}");
         assert_eq!(s.api_key, "sk-old");
         assert_eq!(s.prompts.meeting, defaults().prompts.meeting);
+        assert_eq!(s.prompts.correction, defaults().prompts.correction);
         assert!(!s.meeting_translate);
         assert!(!s.meeting_translate_auto);
         assert_eq!(s.meeting_translate_to, Lang::Ru);
         assert_eq!(s.meeting_translate_selection, Selection::Essential);
+    }
+
+    #[test]
+    fn correction_prompt_id_round_trips_and_resets() {
+        assert_eq!(
+            serde_json::to_string(&PromptId::Correction).unwrap(),
+            "\"correction\""
+        );
+        let id: PromptId = serde_json::from_str("\"correction\"").unwrap();
+        assert_eq!(id, PromptId::Correction);
+        let mut s = defaults().clone();
+        let mut mine = s.prompt(PromptId::Correction);
+        mine.system = "mine".into();
+        s.set_prompt(PromptId::Correction, mine);
+        assert_eq!(s.prompts.correction.system, "mine");
+        assert_eq!(
+            default_prompt(PromptId::Correction),
+            defaults().prompts.correction
+        );
+    }
+
+    #[test]
+    fn shipped_correction_prompt_names_the_blocks_and_the_answer_shape() {
+        let p = defaults().prompts.correction.clone();
+        for needle in [
+            "<lines>",
+            "<topic>",
+            "<terms>",
+            "<second>",
+            "<context>",
+            "JSON array",
+        ] {
+            assert!(p.system.contains(needle), "missing {needle}");
+        }
+        assert_eq!(p.model, "claude-haiku-5-5");
     }
 
     #[test]

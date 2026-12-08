@@ -82,7 +82,7 @@ export const popup = {
   openAccessibility: () => invoke("open_accessibility"),
 };
 
-export type PromptId = `translate:${Lang}` | "word" | "explain" | "meeting";
+export type PromptId = `translate:${Lang}` | "word" | "explain" | "meeting" | "correction";
 
 export interface PromptSpec {
   system: string;
@@ -118,6 +118,7 @@ export interface SettingsView {
     word: PromptSpec;
     explain: PromptSpec;
     meeting: PromptSpec;
+    correction: PromptSpec;
   };
   /** Every language a card can have, in list order. */
   languages: Lang[];
@@ -435,6 +436,9 @@ export const transcribe = {
   findVoices: (folder: string) => invoke<void>("meeting_find_voices", { folder }),
   setVoiceName: (folder: string, voice: number, name: string) =>
     invoke<void>("meeting_set_voice_name", { folder, voice, name }),
+  /** Joins a voice into another; without `into`, splits it off again. */
+  mergeVoice: (folder: string, voice: number, into?: number) =>
+    invoke<void>("meeting_merge_voice", { folder, voice, into: into ?? null }),
   onStatus: (cb: (job: JobStatus) => void) =>
     listen<JobStatus>("meeting:transcribe", (e) => cb(e.payload)),
 };
@@ -443,12 +447,18 @@ export type LiveStatus = {
   name: string | null;
   /** What the meeting is about; sent to translation as context. */
   topic: string | null;
+  /** The language chosen when the meeting started, or changed since. */
+  language: MeetingLanguage | null;
   mode: "audio" | "live";
   sources: TranscriptSource[];
   durationMs: number | null;
   job: JobStatus | null;
   voices: "found" | "none" | "no_model" | "parts" | "n/a";
   voiceError: string | null;
+  /** Voices joined by hand: the voice (as text) and the one it became. */
+  merged: Record<string, number>;
+  /** Every voice of the meeting, whichever text is shown: what a voice can be merged into. */
+  foundVoices: { voice: number; speaker: string }[];
   state: "recording" | "paused" | "ended";
   elapsedMs: number;
   /** Stop asked (from the window or the menu), the files not final yet. */
@@ -472,6 +482,30 @@ export type LiveSnapshot = {
   translations: Record<number, string>;
   /** Lines waiting or being translated. */
   translating: number[];
+  /** Saved corrections of the shown source, by line number. */
+  corrections: Record<number, string>;
+  /** The meeting's correction, while one waits or runs. */
+  correcting: CorrectionStatus | null;
+};
+
+export interface CorrectionStatus {
+  folder: string;
+  source: TranscriptSource;
+  state: "waiting" | "running" | "done" | "failed" | "cancelled";
+  /** Batches done of the total; the total is 0 until the lines are counted. */
+  done: number;
+  total: number;
+  changed: number | null;
+  error: string | null;
+}
+
+/** The LLM correction of a finished meeting's text. */
+export const correct = {
+  start: (folder: string, source: TranscriptSource) =>
+    invoke<void>("meeting_correct", { folder, source }),
+  cancel: (folder: string) => invoke<void>("meeting_correct_cancel", { folder }),
+  onEvent: (f: (s: CorrectionStatus) => void): Promise<UnlistenFn> =>
+    listen<CorrectionStatus>("meeting:correction", (e) => f(e.payload)),
 };
 
 export interface TranslationEvent {
@@ -523,11 +557,11 @@ export const live = {
   /** Asks, then moves a finished meeting to the Trash and closes the window. */
   deleteMeeting: (folder: string) => invoke<void>("meeting_delete", { folder }),
   setPinned: (pinned: boolean) => invoke("live_set_pinned", { pinned }),
-  copyAll: (folder: string, source: TranscriptSource) =>
-    invoke("live_copy_all", { folder, source }),
+  copyAll: (folder: string, source: TranscriptSource, corrected: boolean) =>
+    invoke("live_copy_all", { folder, source, corrected }),
   /** Save panel, then a Markdown file; false when cancelled. */
-  exportMd: (folder: string, source: TranscriptSource) =>
-    invoke<boolean>("live_export", { folder, source }),
+  exportMd: (folder: string, source: TranscriptSource, corrected: boolean) =>
+    invoke<boolean>("live_export", { folder, source, corrected }),
   /** Pause or Resume the meeting, as in the menu. */
   pause: (paused: boolean) => invoke("live_pause", { paused }),
   /** Mute or unmute the microphone alone. */

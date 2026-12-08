@@ -135,6 +135,18 @@ impl Dictionary {
         self.entries.is_empty()
     }
 
+    /// The spellings the rules write (hints included: they are real words that
+    /// may be meant), each once, in file order. For a model that reads a
+    /// transcript and should know the user's vocabulary.
+    pub fn terms(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        self.entries
+            .iter()
+            .filter(|e| seen.insert(e.written.as_str()))
+            .map(|e| e.written.clone())
+            .collect()
+    }
+
     /// Whether `word` is how a (non-hint) rule writes something: the written
     /// form itself, or a word that starts with it when the rule keeps the
     /// heard ending (`Хутарк*`). Case counts: that is the point.
@@ -712,6 +724,14 @@ broken line
         assert!(!d.writes("claude"));
         assert!(d.writes("Хутарке"));
         assert!(!d.writes("Денис"), "a hint is not a written form");
+    }
+
+    #[test]
+    fn terms_lists_each_written_form_once_in_file_order() {
+        let (d, _) = Dictionary::parse(
+            "клод → Claude\nзенит → Денис ?\nклоуд → Claude\nодо → Odoo\nнет справа →\n",
+        );
+        assert_eq!(d.terms(), ["Claude", "Денис", "Odoo"]);
     }
 
     #[test]

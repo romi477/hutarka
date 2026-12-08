@@ -189,10 +189,47 @@ impl Transcriptions {
         self.queue.lock().ok()?.voice_errors.get(dir).cloned()
     }
 
+    /// The Transcribe job for `dir` in `language`, or why it cannot run: the
+    /// recording parts are not joined, or the model is not downloaded.
+    fn transcribe_kind(&self, dir: &Path, language: MeetingLanguage) -> Result<JobKind, String> {
+        if folders::has_parts(dir) {
+            return Err(transcribe::PARTS.into());
+        }
+        let model = live_model(language);
+        if !catalog::path_of(&self.models, model).is_file() {
+            return Err(format!(
+                "Transcribe needs {}: download it in Settings › Speech",
+                catalog::entry(model).name
+            ));
+        }
+        Ok(JobKind::Transcribe(model))
+    }
+
+    /// Transcribe as soon as a recording is finished (or its left-over parts
+    /// joined), in the language chosen for the meeting. A meeting with no
+    /// audio, or one already transcribed (a recovered one), is left alone;
+    /// what is already queued for it too.
+    pub fn transcribe_after_stop(
+        &self,
+        dir: PathBuf,
+        language: MeetingLanguage,
+    ) -> Result<(), String> {
+        let _submission = self.submission.lock().map_err(|e| e.to_string())?;
+        let audio = ["me.m4a", "them.m4a"]
+            .iter()
+            .any(|track| dir.join(track).is_file());
+        if (!audio && !folders::has_parts(&dir)) || dir.join(transcribe::FILE).is_file() {
+            return Ok(());
+        }
+        let kind = self.transcribe_kind(&dir, language)?;
+        self.enqueue(dir, kind)
+    }
+
     fn speakers_ready(&self) -> bool {
         catalog::path_of(&self.models, catalog::SPEAKERS).is_file()
     }
 
+    #[cfg(test)]
     pub fn find_voices(&self, dir: PathBuf) -> Result<(), String> {
         let _submission = self.submission.lock().map_err(|e| e.to_string())?;
         self.enqueue_voices(dir)
@@ -388,6 +425,24 @@ pub fn meeting_set_voice_name(
         .map_err(|e| e.to_string())
 }
 
+/// Joins a voice into another (`into`), or gives it its own label again
+/// (`into` missing).
+#[tauri::command]
+pub fn meeting_merge_voice(
+    app: AppHandle,
+    folder: String,
+    voice: u8,
+    into: Option<u8>,
+    jobs: State<'_, Transcriptions>,
+    meetings: State<'_, Meetings>,
+) -> Result<(), String> {
+    let _submission = jobs.submission.lock().map_err(|e| e.to_string())?;
+    let dir = folder_in(meetings.root(), &folder)?;
+    meetings.set_voice_merge(&dir, voice, into)?;
+    app.emit_to(crate::windows::LIVE, "live:reload", folder)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn meeting_transcribe(
     folder: String,
@@ -395,23 +450,14 @@ pub fn meeting_transcribe(
     jobs: State<'_, Transcriptions>,
     meetings: State<'_, Meetings>,
     translations: State<'_, crate::translations::Translations>,
+    corrections: State<'_, crate::corrections::Corrections>,
 ) -> Result<(), String> {
     let _submission = jobs.submission.lock().map_err(|e| e.to_string())?;
     let dir = folder_in(meetings.root(), &folder)?;
     if meetings.status().dir.as_deref() == Some(&dir) {
         return Err("Stop the recording first".into());
     }
-    if folders::has_parts(&dir) {
-        return Err(transcribe::PARTS.into());
-    }
-    let model = live_model(language);
-    if !catalog::path_of(&jobs.models, model).is_file() {
-        return Err(format!(
-            "Transcribe needs {}: download it in Settings › Speech",
-            catalog::entry(model).name
-        ));
-    }
-    let kind = JobKind::Transcribe(model);
+    let kind = jobs.transcribe_kind(&dir, language)?;
     if jobs
         .queue
         .lock()
@@ -421,6 +467,8 @@ pub fn meeting_transcribe(
         return Ok(());
     }
     translations.forget(&dir, transcribe::FILE);
+    // The text is about to be replaced: a pass over the old one is moot.
+    corrections.cancel(&dir);
     jobs.enqueue(dir, kind)
 }
 
@@ -601,5 +649,70 @@ mod tests {
         tx.send(()).unwrap();
         event(&events, "A", "cancelled");
         assert!(jobs.status(Path::new("A")).is_none());
+    }
+
+    #[test]
+    fn transcribing_after_stop_uses_the_meetings_language_and_its_model() {
+        let models = tempfile::tempdir().unwrap();
+        let meeting = tempfile::tempdir().unwrap();
+        let (tx, seen) = mpsc::channel();
+        let (tx_event, events) = mpsc::channel();
+        let jobs = Transcriptions::with_runner(
+            models.path().into(),
+            Arc::new(move |_, kind, _, _| {
+                tx.send(*kind).unwrap();
+                Ok(0)
+            }),
+            Arc::new(move |s| tx_event.send(s).unwrap()),
+        );
+        let dir = meeting.path().to_owned();
+
+        // No audio files: nothing to transcribe, and no complaint.
+        jobs.transcribe_after_stop(dir.clone(), MeetingLanguage::Russian)
+            .unwrap();
+        assert!(events.recv_timeout(Duration::from_millis(100)).is_err());
+
+        // Already transcribed: left alone, with or without the model.
+        std::fs::write(dir.join(transcribe::FILE), []).unwrap();
+        std::fs::write(dir.join("me.m4a"), []).unwrap();
+        jobs.transcribe_after_stop(dir.clone(), MeetingLanguage::Russian)
+            .unwrap();
+        std::fs::remove_file(dir.join(transcribe::FILE)).unwrap();
+
+        // Audio, but the model is not downloaded: the reason comes back.
+        let err = jobs
+            .transcribe_after_stop(dir.clone(), MeetingLanguage::Russian)
+            .unwrap_err();
+        assert!(
+            err.contains("GigaAM") && err.contains("Settings › Speech"),
+            "{err}"
+        );
+
+        // Downloaded: it runs with that language's model.
+        std::fs::write(catalog::path_of(models.path(), ModelId::GigaamV3E2eCtc), []).unwrap();
+        jobs.transcribe_after_stop(dir.clone(), MeetingLanguage::Russian)
+            .unwrap();
+        assert_eq!(
+            seen.recv_timeout(TIMEOUT).unwrap(),
+            JobKind::Transcribe(ModelId::GigaamV3E2eCtc)
+        );
+    }
+
+    #[test]
+    fn transcribing_after_stop_waits_for_the_parts_to_be_joined() {
+        let models = tempfile::tempdir().unwrap();
+        let meeting = tempfile::tempdir().unwrap();
+        std::fs::write(catalog::path_of(models.path(), ModelId::ParakeetUltra), []).unwrap();
+        // Only a part left, no joined file: still the reason, not silence.
+        std::fs::write(meeting.path().join("me.2.m4a"), []).unwrap();
+        let jobs = Transcriptions::with_runner(
+            models.path().into(),
+            Arc::new(|_, _, _, _| panic!("must not run")),
+            Arc::new(|_| {}),
+        );
+        let err = jobs
+            .transcribe_after_stop(meeting.path().into(), MeetingLanguage::Auto)
+            .unwrap_err();
+        assert_eq!(err, transcribe::PARTS);
     }
 }

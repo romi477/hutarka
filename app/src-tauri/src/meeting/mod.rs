@@ -1,6 +1,7 @@
 //! Meeting recording: runs the `yogurt-audio` helper into a folder under
 //! `~/Hutarka/meetings`, with a live transcript when asked.
 
+pub mod correction;
 pub mod folders;
 pub mod live;
 pub mod name;

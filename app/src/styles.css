@@ -27,10 +27,12 @@
   /* A track switched off (the strike through its name). */
   --off: #d70015;
   /* Voices on the other side of a meeting: muted, apart from the cyan of Me. */
-  --voice-1: #a8559c;
-  --voice-2: #9a7a12;
-  --voice-3: #6a6cbf;
-  --voice-4: #3d8c58;
+  /* In order: orange, green, yellow, purple (blue is Me, so purple, next to
+     it, comes last). */
+  --voice-1: #995700;
+  --voice-2: #2a7544;
+  --voice-3: #7d6100;
+  --voice-4: #994b8d;
   color-scheme: light dark;
 }
 
@@ -57,10 +59,10 @@
     --accent-ring: rgba(100, 210, 255, 0.4);
     --warn: #ff9f0a;
     --off: #ff453a;
-    --voice-1: #df9ad3;
-    --voice-2: #e2c463;
-    --voice-3: #a9abef;
-    --voice-4: #7cc595;
+    --voice-1: #f2a66b;
+    --voice-2: #7cc595;
+    --voice-3: #e2c463;
+    --voice-4: #df9ad3;
   }
 }
 

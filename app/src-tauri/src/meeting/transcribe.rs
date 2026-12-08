@@ -65,13 +65,16 @@ fn without_echo(
     cancel_echo(them, me, cancelled)
 }
 
-pub fn run(
+/// Recognizes both tracks of a finished meeting (the mic without the call
+/// heard from the speakers) and returns the segments in meeting time, with
+/// the dictionary applied. Writes nothing.
+pub fn recognize_rows(
     dir: &Path,
     recognizer: &dyn Recognize,
     dictionary: &Dictionary,
     cancelled: &dyn Fn() -> bool,
     on_progress: &dyn Fn(Progress),
-) -> Result<usize, String> {
+) -> Result<Vec<(Track, Segment)>, String> {
     let check = || {
         if cancelled() {
             Err("cancelled".to_owned())
@@ -118,6 +121,24 @@ pub fn run(
         rows.extend(segments.into_iter().map(|s| (track, s)));
     }
     rows.sort_by_key(|(track, s)| (s.start_ms, *track == Track::Them));
+    Ok(rows)
+}
+
+pub fn run(
+    dir: &Path,
+    recognizer: &dyn Recognize,
+    dictionary: &Dictionary,
+    cancelled: &dyn Fn() -> bool,
+    on_progress: &dyn Fn(Progress),
+) -> Result<usize, String> {
+    let check = || {
+        if cancelled() {
+            Err("cancelled".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    let rows = recognize_rows(dir, recognizer, dictionary, cancelled, on_progress)?;
     let tmp = dir.join("transcript.jsonl.tmp");
     let write = || -> Result<(), String> {
         let mut writer = BufWriter::new(fs::File::create(&tmp).map_err(|e| e.to_string())?);
@@ -133,6 +154,9 @@ pub fn run(
         // Line numbers of the old transcript no longer match.
         if let Err(e) = super::translation::remove_all(dir, FILE) {
             log::warn!("cannot remove old translations: {e}");
+        }
+        if let Err(e) = super::correction::remove_all(dir, FILE) {
+            log::warn!("cannot remove old corrections: {e}");
         }
         Ok(())
     };
@@ -267,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn transcribing_again_removes_old_translations() {
+    fn transcribing_again_removes_old_translations_and_corrections() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         audio(dir, "them.m4a");
@@ -277,6 +301,12 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("live.ru.jsonl"), "{\"n\":1,\"text\":\"живое\"}\n").unwrap();
+        fs::write(
+            dir.join("transcript.fix.jsonl"),
+            "{\"n\":1,\"text\":\"а\"}\n",
+        )
+        .unwrap();
+        fs::write(dir.join("live.fix.jsonl"), "{\"n\":1,\"text\":\"б\"}\n").unwrap();
         run(
             dir,
             &fake(&[&[(0, "b")]]),
@@ -287,6 +317,8 @@ mod tests {
         .unwrap();
         assert!(!dir.join("transcript.ru.jsonl").exists());
         assert!(dir.join("live.ru.jsonl").exists());
+        assert!(!dir.join("transcript.fix.jsonl").exists());
+        assert!(dir.join("live.fix.jsonl").exists());
     }
 
     #[test]

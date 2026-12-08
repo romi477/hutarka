@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { meetings, transcribe, type MeetingRow } from "@/lib/api";
 import { IconButton, type IconName } from "@/lib/icons";
 import { dayLabel, timeLabel } from "./dates";
+
+/** Shown in the brand color while a meeting is being transcribed. */
+const TRANSCRIBING = "Transcribing…";
 
 /** A folder's start time from its name (`2026-11-29_1430…`, local time). */
 function started(folder: string): Date | null {
@@ -67,7 +70,7 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
         ? length(m.durationMs)
         : null,
     m.transcribing
-      ? "Transcribing…"
+      ? TRANSCRIBING
       : m.transcribed || m.live
         ? `${detail}, ${count} ${count === 1 ? "line" : "lines"}`
         : "Audio only",
@@ -86,7 +89,16 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
           className="min-w-0 flex-1 truncate text-[11px]"
           style={{ color: "var(--muted)" }}
         >
-          {facts.join(" · ")}
+          {facts.map((fact, i) => (
+            <Fragment key={i}>
+              {i > 0 && " · "}
+              {fact === TRANSCRIBING ? (
+                <span style={{ color: "var(--accent)" }}>{fact}</span>
+              ) : (
+                fact
+              )}
+            </Fragment>
+          ))}
         </div>
         <ActionButton
           label="Manage"

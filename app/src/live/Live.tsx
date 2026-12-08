@@ -6,6 +6,8 @@ import {
   useState,
 } from "react";
 import {
+  correct,
+  type CorrectionStatus,
   transcribe,
   translate,
   type TranscriptSource,
@@ -23,6 +25,7 @@ import {
 } from "@/lib/api";
 import { Icon, IconButton, ToggleButton } from "@/lib/icons";
 import { Player, type PlayerHandle } from "./Player";
+import { paragraphs } from "./paragraphs";
 
 /** Meeting language choices and their models (Rust `meeting::live_model`). */
 /** "Chunk every": the longest piece of nonstop speech read at once. */
@@ -71,7 +74,9 @@ function TranslationCell({
               ? "var(--fg)"
               : failed
                 ? "var(--warn)"
-                : "var(--muted)",
+                : cell?.state === "queued"
+                  ? "var(--accent)"
+                  : "var(--muted)",
           fontSize: failed ? 12 : undefined,
         }}
       >
@@ -99,18 +104,32 @@ function TranslationCell({
   );
 }
 
+/** A voice the lines show, with the label they give it. */
+type VoiceChoice = { voice: number; speaker: string };
+
 function VoiceLabel({
   folder,
   voice,
   speaker,
+  others,
+  joined,
+  editable,
 }: {
   folder: string;
   voice: number;
   speaker: string;
+  /** False while the meeting records: names and merges are saved after Stop. */
+  editable: boolean;
+  /** The other voices of the meeting: this one can be merged into them. */
+  others: VoiceChoice[];
+  /** Voices merged into this one by hand: they can be split off again. */
+  joined: number[];
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // Voice 0 is Them: the other side's lines no found voice claims.
+  const plain = voice === 0 ? "Them" : `Voice ${voice}`;
   const save = (name: string) => {
     setSaving(true);
     setError("");
@@ -119,14 +138,25 @@ function VoiceLabel({
       .catch((e) => setError(String(e)))
       .finally(() => setSaving(false));
   };
+  const merge = (into?: number, from = voice) => {
+    setSaving(true);
+    setError("");
+    transcribe
+      .mergeVoice(folder, from, into)
+      .then(() => setDraft(null))
+      .catch((e) => setError(String(e)))
+      .finally(() => setSaving(false));
+  };
+  const pick = "w-full rounded border px-1 font-normal";
+  const pickStyle = { background: "var(--field)", borderColor: "var(--border)" };
   if (draft !== null)
     return (
       <form onSubmit={(e) => { e.preventDefault(); save(draft); }}>
         <input
           autoFocus
-          aria-label={`Name for Voice ${voice}`}
+          aria-label={`Name for ${plain}`}
           title="Enter to save, Esc to cancel"
-          placeholder={`Voice ${voice}`}
+          placeholder={plain}
           className="w-full rounded border px-1 font-normal"
           style={{ background: "var(--field)", borderColor: "var(--border)" }}
           value={draft}
@@ -140,15 +170,52 @@ function VoiceLabel({
             }
           }}
         />
+        {others.length > 0 && (
+          <select
+            aria-label={`Merge ${speaker} into another voice`}
+            title="Same person as another voice: its lines move there"
+            className={`${pick} mt-1`}
+            style={pickStyle}
+            disabled={saving}
+            value=""
+            onChange={(e) => e.target.value && merge(Number(e.target.value))}
+          >
+            <option value="">Merge into…</option>
+            {others.map((o) => (
+              <option key={o.voice} value={o.voice}>
+                {o.speaker}
+              </option>
+            ))}
+          </select>
+        )}
+        {joined.length > 0 && (
+          <select
+            aria-label={`Split a voice off ${speaker}`}
+            title="Give a merged voice its own label again"
+            className={`${pick} mt-1`}
+            style={pickStyle}
+            disabled={saving}
+            value=""
+            onChange={(e) => e.target.value && merge(undefined, Number(e.target.value))}
+          >
+            <option value="">Split off…</option>
+            {joined.map((v) => (
+              <option key={v} value={v}>
+                {v === 0 ? "Them" : `Voice ${v}`}
+              </option>
+            ))}
+          </select>
+        )}
         {error && <span role="alert" style={{ color: "var(--warn)" }}>{error}</span>}
       </form>
     );
+  if (!editable) return <span>{speaker}</span>;
   return (
     <button
       type="button"
       title={`Rename ${speaker}`}
       aria-label={`Rename ${speaker}`}
-      onClick={() => setDraft(speaker === `Voice ${voice}` ? "" : speaker)}
+      onClick={() => setDraft(speaker === plain ? "" : speaker)}
       className="max-w-full break-words text-left hover:underline"
     >
       {speaker}
@@ -159,20 +226,40 @@ function VoiceLabel({
 function Row({
   line,
   folder,
-  playing,
+  voices,
+  merged,
+  editable,
+  mark,
   onPlay,
 }: {
   line: LiveLine;
   folder: string;
-  playing: boolean;
+  /** Every voice the lines show. */
+  voices: VoiceChoice[];
+  /** Voices merged by hand: the voice (as text) and the one it became. */
+  merged: Record<string, number>;
+  /** Voices can be renamed and merged: not while the meeting records. */
+  editable: boolean;
+  /** The sound's cursor is on this line: playing, or resting there. */
+  mark: "playing" | "cursor" | null;
   /** Missing while the meeting records: nothing plays then. */
   onPlay?: (ms: number) => void;
 }) {
   const me = line.track === "me";
+  const playing = mark === "playing";
   return (
     <div
+      data-row={line.n}
       className="flex min-w-0 gap-2 px-4 py-1.5 leading-snug"
-      style={playing ? { background: "var(--accent-soft)" } : undefined}
+      style={
+        mark
+          ? {
+              background: playing
+                ? "var(--accent-soft)"
+                : "color-mix(in srgb, var(--accent-soft) 45%, transparent)",
+            }
+          : undefined
+      }
     >
       {onPlay ? (
         <button
@@ -203,8 +290,18 @@ function Row({
               : `var(--voice-${((line.voice - 1) % 4) + 1})`,
         }}
       >
-        {line.voice === undefined ? line.speaker : (
-          <VoiceLabel key={`${folder}:${line.voice}:${line.speaker}`} folder={folder} voice={line.voice} speaker={line.speaker} />
+        {me ? line.speaker : (
+          <VoiceLabel
+            key={`${folder}:${line.voice ?? 0}:${line.speaker}`}
+            folder={folder}
+            voice={line.voice ?? 0}
+            speaker={line.speaker}
+            editable={editable}
+            others={voices.filter((v) => v.voice !== line.voice)}
+            joined={Object.entries(merged)
+              .filter(([, into]) => into === line.voice)
+              .map(([from]) => Number(from))}
+          />
         )}
       </div>
       <div
@@ -335,6 +432,13 @@ export function Live() {
   const [lines, setLines] = useState<LiveLine[]>([]);
   const [status, setStatus] = useState<LiveStatus | null>(null);
   const [error, setError] = useState("");
+  // The corrections of the shown text, the pass running now, and whether the
+  // lines show the corrected text.
+  const [corrections, setCorrections] = useState<Record<number, string>>({});
+  const [correction, setCorrection] = useState<CorrectionStatus | null>(null);
+  const [showFixed, setShowFixed] = useState(true);
+  // Batches of the running pass already shown.
+  const fixedBatches = useRef(0);
   const [pinned, setPinned] = useState(false);
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
@@ -348,17 +452,19 @@ export function Live() {
     shown: boolean;
   } | null>(null);
   const player = useRef<PlayerHandle>(null);
-  // The line being played, when playing.
-  const [playingLine, setPlayingLine] = useState<number | null>(null);
-  const shownLines = useRef<LiveLine[]>([]);
-  const onCursor = useCallback((ms: number, playing: boolean) => {
-    let n: number | null = null;
-    if (playing) {
-      for (const l of shownLines.current) {
-        if (l.start_ms <= ms) n = l.n;
-      }
-    }
-    setPlayingLine(n);
+  // The sound's cursor: where it is (the line is found in the text shown, so
+  // another source or a regrouping cannot leave a stale one), whether the
+  // sound plays (else it just rests there), and how many times the user moved
+  // it or pressed play.
+  const [cursor, setCursor] = useState({ ms: 0, playing: false, jumps: 0 });
+  // Follow the cursor by scrolling, until the user scrolls by hand; a seek or
+  // a play brings it back at once.
+  const follow = useRef(true);
+  // Until when a scroll is the window's own (the following), not the user's.
+  const ownScroll = useRef(0);
+  const onCursor = useCallback((ms: number, playing: boolean, jump: boolean) => {
+    if (jump) follow.current = true;
+    setCursor((c) => ({ ms, playing, jumps: c.jumps + (jump ? 1 : 0) }));
   }, []);
   // Whether the sound strips show. Unless the user chose, they are folded
   // while a live transcript records and shown everywhere else.
@@ -423,6 +529,15 @@ export function Live() {
           known[Number(n)] = { state: "done", text };
         for (const n of s.translating) known[n] = { state: "queued" };
         setTranslations(known);
+        setCorrections(s.corrections);
+        // A pass that failed keeps its message through the reload that shows
+        // what it did save.
+        setCorrection((prev) =>
+          s.correcting ??
+          (prev?.state === "failed" && prev.folder === s.status.folder
+            ? prev
+            : null),
+        );
         const early = pending.current ?? [];
         pending.current = null;
         folder.current = s.status.folder;
@@ -519,8 +634,31 @@ export function Live() {
       else if (e.state === "done")
         setError((m) => (m.startsWith("Translation stopped.") ? "" : m));
     });
+    const offCorrection = correct.onEvent((c) => {
+      if (c.folder !== (incomingFolder.current ?? folder.current)) return;
+      setCorrection(c);
+      // What was corrected, also by a pass that failed or was cancelled; and
+      // after every batch, so the window says what Copy and Export will.
+      const batchDone = c.state === "running" && c.done > fixedBatches.current;
+      fixedBatches.current = c.state === "running" ? c.done : 0;
+      if (
+        c.state === "done" ||
+        c.state === "failed" ||
+        c.state === "cancelled" ||
+        (batchDone && c.source === shownSource.current)
+      )
+        load(requested.current);
+    });
     let active = true;
-    Promise.all([offJob, offLine, offStatus, offReload, offTranslation, offModels]).then(
+    Promise.all([
+      offJob,
+      offLine,
+      offStatus,
+      offReload,
+      offTranslation,
+      offModels,
+      offCorrection,
+    ]).then(
       () => {
         if (active) load();
       },
@@ -534,6 +672,7 @@ export function Live() {
       offReload.then((f) => f());
       offModels.then((f) => f());
       offTranslation.then((f) => f());
+      offCorrection.then((f) => f());
     };
   }, [load]);
 
@@ -572,7 +711,36 @@ export function Live() {
   const shown = lines
     .filter((l) => !l.echo)
     .sort((a, b) => a.start_ms - b.start_ms || a.n - b.n);
-  shownLines.current = shown;
+  const hasFixes = Object.keys(corrections).length > 0;
+  // What the lines say: corrected where there is a correction and it is on.
+  const view =
+    showFixed && hasFixes
+      ? shown.map((l) =>
+          corrections[l.n] === undefined ? l : { ...l, text: corrections[l.n] },
+        )
+      : shown;
+  // Every voice of the meeting, whichever text is shown, for Merge into.
+  const voiceChoices: VoiceChoice[] = status?.foundVoices ?? [];
+  // Corrected text reads better as paragraphs: one speaker's consecutive
+  // lines run together (not with translation, which goes line by line).
+  const rows: (LiveLine & {
+    members?: number[];
+    parts?: { at: number; ms: number }[];
+  })[] =
+    showFixed && hasFixes && !translateOn ? paragraphs(view) : view;
+  // The line at the cursor: none at the very start of a meeting.
+  let cursorLine: number | null = null;
+  if (cursor.playing || cursor.ms > 0) {
+    for (const l of shown) {
+      if (l.start_ms <= cursor.ms) cursorLine = l.n;
+    }
+  }
+  const markOf = (l: { n: number; members?: number[] }) =>
+    cursorLine !== null && (l.members ?? [l.n]).includes(cursorLine)
+      ? cursor.playing
+        ? "playing"
+        : "cursor"
+      : null;
   const playLine = (ms: number) => player.current?.playFrom(ms);
 
   // Auto: Rust picks the lines; asked again as lines come (debounced).
@@ -621,11 +789,60 @@ export function Live() {
   // New lines keep the view at the end, unless scrolled up to read.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && atEnd) el.scrollTop = el.scrollHeight;
+    if (el && atEnd) {
+      ownScroll.current = Date.now() + 200;
+      el.scrollTop = el.scrollHeight;
+    }
   }, [shown.length, atEnd]);
+
+  // The line at the cursor comes into view, unless the user scrolled away.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || cursorLine === null || !follow.current) return;
+    const row = rows.find((r) => (r.members ?? [r.n]).includes(cursorLine));
+    const node = row && el.querySelector<HTMLElement>(`[data-row="${row.n}"]`);
+    if (!node) return;
+    const at = node.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const outside =
+      at.top < box.top + box.height * 0.1 ||
+      at.bottom > box.bottom - box.height * 0.25;
+    if (outside) {
+      ownScroll.current = Date.now() + 1500;
+      el.scrollBy({
+        top: at.top - box.top - box.height * 0.35,
+        behavior: "smooth",
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursorLine, cursor.jumps]);
+
+  // Select words in the text and the sound's cursor moves to where they were
+  // said (the line, or the line of the paragraph, the selection starts in).
+  const selectToCursor = () => {
+    if (liveNow) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    const { startContainer, startOffset } = sel.getRangeAt(0);
+    const node =
+      startContainer instanceof Element ? startContainer : startContainer.parentElement;
+    const text = node?.closest(".selectable");
+    const holder = text?.closest<HTMLElement>("[data-row]");
+    const row = rows.find((r) => String(r.n) === holder?.dataset.row);
+    if (!text || !row) return;
+    // The offset is within a text node, which holds the whole line's text.
+    const at = startContainer.nodeType === Node.TEXT_NODE ? startOffset : 0;
+    const part = (row.parts ?? []).filter((p) => p.at <= at).pop();
+    player.current?.seekTo(part?.ms ?? row.start_ms);
+  };
+
+  const leaveFollow = () => {
+    follow.current = false;
+  };
 
   const onScroll = () => {
     const el = scroller.current;
+    if (Date.now() > ownScroll.current) leaveFollow();
     if (el)
       setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX);
   };
@@ -641,7 +858,7 @@ export function Live() {
   const copyAll = () => {
     // The folder of the lines on screen, not of a meeting still loading.
     live
-      .copyAll(folder.current ?? "", source)
+      .copyAll(folder.current ?? "", source, showFixed && hasFixes)
       .then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1200);
@@ -651,7 +868,7 @@ export function Live() {
 
   const exportMd = () => {
     live
-      .exportMd(folder.current ?? "", source)
+      .exportMd(folder.current ?? "", source, showFixed && hasFixes)
       .then((saved) => {
         if (!saved) return;
         setExported(true);
@@ -695,7 +912,6 @@ export function Live() {
     ? status.elapsedMs +
       (status.state === "recording" ? Math.max(0, now - statusAt.current) : 0)
     : status?.durationMs;
-  // "+ Sound" brings the strips back; the cross on them folds them.
   const contextOpen =
     contextPref && contextPref.folder === status?.folder
       ? contextPref.shown
@@ -718,12 +934,25 @@ export function Live() {
   ]
     .filter(Boolean)
     .join(" · ");
+  // A pass runs on one text: its button and its Cancel are that text's.
+  const passRuns =
+    correction?.state === "running" || correction?.state === "waiting";
+  const correcting = passRuns && correction?.source === source;
+  const correctionText =
+    correction?.state === "waiting"
+      ? "Waiting…"
+      : correction && correction.total > 0
+        ? `Correcting ${correction.source === "live" ? "Live" : "Transcribed"} ${correction.done} / ${correction.total}`
+        : "Correcting…";
   const job = status?.job;
   const busy = job?.state === "running" || job?.state === "waiting";
-  const chosen =
-    !liveNow && runChoice?.folder === status?.folder
+  // A finished meeting starts with the language chosen for it, not the
+  // Meeting language of the day.
+  const chosen = liveNow
+    ? language
+    : runChoice?.folder === status?.folder
       ? runChoice?.language
-      : language;
+      : (status?.language ?? language);
   const progress = job?.progress;
   // Short in the row, which must not wrap; the tooltip says it in full.
   const progressText =
@@ -742,6 +971,7 @@ export function Live() {
   const problem = [
     error || job?.error || status?.error,
     status?.voiceError,
+    correction?.state === "failed" ? correction.error : null,
   ].filter((message, index, all) => message && all.indexOf(message) === index).join("\n");
   const button = "btn h-6 rounded-md px-2 text-[12px]";
   // Audio only has no controls of its own while it records.
@@ -954,6 +1184,41 @@ export function Live() {
             />
           </div>
         )}
+        {!liveNow && status?.folder && status.sources.length > 0 && (
+          <div className="tool">
+            <ToggleButton
+              icon="correct"
+              label={
+                correcting
+                  ? "Correcting: click to cancel"
+                  : "Correct: an AI model fixes misheard words and terms in the shown text; the original stays"
+              }
+              on={correcting}
+              disabled={!correcting && (busy || shown.length === 0)}
+              onToggle={() => {
+                setError("");
+                setCorrection(null);
+                if (correcting) {
+                  correct
+                    .cancel(status.folder)
+                    .catch((e) => setError(String(e)));
+                } else {
+                  correct
+                    .start(status.folder, source)
+                    .catch((e) => setError(String(e)));
+                }
+              }}
+            />
+            {hasFixes && (
+              <ToggleButton
+                icon="corrected"
+                label="Corrected: show the corrected text (off: the recognized text)"
+                on={showFixed}
+                onToggle={() => setShowFixed(!showFixed)}
+              />
+            )}
+          </div>
+        )}
         {!liveNow && status?.voices === "none" && (
           <div className="tool">
             <button
@@ -968,11 +1233,22 @@ export function Live() {
             </button>
           </div>
         )}
+        {!liveNow && status?.folder && passRuns && !busy && (
+          <div className="tool min-w-0 flex-1 basis-0">
+            <span
+              className="min-w-0 truncate text-[12px] tabular-nums"
+              style={{ color: "var(--accent)" }}
+              role="status"
+            >
+              {correctionText}
+            </span>
+          </div>
+        )}
         {!liveNow && status?.folder && busy && (
           <div className="tool min-w-0 flex-1 basis-0">
             <span
               className="min-w-0 truncate text-[12px] tabular-nums"
-              style={{ color: "var(--muted)" }}
+              style={{ color: "var(--accent)" }}
               role="status"
               title={progressText}
             >
@@ -1089,7 +1365,6 @@ export function Live() {
           muted={!!status.muted}
           durationMs={status.durationMs}
           hidden={soundFolded}
-          onClose={() => toggleSound(false)}
           onCursor={onCursor}
         />
       )}
@@ -1114,6 +1389,9 @@ export function Live() {
         <div
           ref={scroller}
           onScroll={onScroll}
+          onMouseUp={selectToCursor}
+          onWheel={leaveFollow}
+          onTouchMove={leaveFollow}
           className="h-full overflow-y-auto py-2"
         >
           {shown.length === 0 && (
@@ -1130,7 +1408,7 @@ export function Live() {
                   : "Start one from the menu bar: Record meeting."}
             </div>
           )}
-          {shown.map((l) =>
+          {rows.map((l) =>
             translateOn ? (
               <div
                 key={l.n}
@@ -1140,7 +1418,10 @@ export function Live() {
                 <Row
                   line={l}
                   folder={status?.folder ?? ""}
-                  playing={l.n === playingLine}
+                  voices={voiceChoices}
+                  merged={status?.merged ?? {}}
+                  editable={!liveNow}
+                  mark={markOf(l)}
                   onPlay={liveNow ? undefined : playLine}
                 />
                 <div
@@ -1158,7 +1439,10 @@ export function Live() {
                 key={l.n}
                 line={l}
                 folder={status?.folder ?? ""}
-                playing={l.n === playingLine}
+                voices={voiceChoices}
+                merged={status?.merged ?? {}}
+                editable={!liveNow}
+                mark={markOf(l)}
                 onPlay={liveNow ? undefined : playLine}
               />
             ),

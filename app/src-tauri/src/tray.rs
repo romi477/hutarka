@@ -11,6 +11,7 @@ use crate::dictation::coordinator::Dictation;
 use crate::lookup::AppState;
 use crate::meeting::{self, Meetings, State};
 use crate::microphone;
+use crate::settings::MeetingLanguage;
 use crate::windows;
 
 /// The menu's `Recording · 12:34` line, updated every second without
@@ -240,21 +241,24 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
     // the main thread.
     let mut time_item = None;
     if status.state == State::Idle {
+        // Each kind asks for the language first; the last one chosen is
+        // checked (the hotkeys use it too).
+        let last = app.state::<AppState>().settings().meeting_language;
         let record = Submenu::with_id(app, "meeting-record", "Record meeting", true)?;
-        record.append(&MenuItem::with_id(
-            app,
-            "meeting-record-audio",
-            action(PLAY, "Audio only"),
-            true,
-            None::<&str>,
-        )?)?;
-        record.append(&MenuItem::with_id(
-            app,
-            "meeting-record-live",
-            action(PLAY, "Live transcript"),
-            true,
-            None::<&str>,
-        )?)?;
+        for (kind, label) in [("audio", "Audio only"), ("live", "Live transcript")] {
+            let submenu = Submenu::with_id(app, format!("meeting-record-{kind}"), label, true)?;
+            for language in MeetingLanguage::ALL {
+                submenu.append(&CheckMenuItem::with_id(
+                    app,
+                    format!("meeting-record-{kind}-{}", language.id()),
+                    language.label(),
+                    true,
+                    language == last,
+                    None::<&str>,
+                )?)?;
+            }
+            record.append(&submenu)?;
+        }
         menu.append(&record)?;
     } else {
         menu.append(&MenuItem::with_id(
@@ -443,17 +447,29 @@ pub fn start_clock(app: &AppHandle) {
     });
 }
 
+/// `meeting-record-live-russian`: whether it is a live transcript, and the
+/// language chosen.
+fn record_choice(id: &str) -> Option<(bool, MeetingLanguage)> {
+    let (kind, language) = id.strip_prefix("meeting-record-")?.split_once('-')?;
+    let live = match kind {
+        "audio" => false,
+        "live" => true,
+        _ => return None,
+    };
+    Some((live, MeetingLanguage::from_id(language)?))
+}
+
 /// The menu's meeting actions; Record and Stop block (Stop up to 30 s and
 /// the join), so they run off the main thread.
 fn meeting_action(app: &AppHandle, id: &str) -> bool {
     let handle = app.clone();
+    if let Some((live, language)) = record_choice(id) {
+        std::thread::spawn(move || {
+            let _ = crate::start_meeting(&handle, live, Some(language));
+        });
+        return true;
+    }
     match id {
-        "meeting-record-audio" | "meeting-record-live" => {
-            let live = id == "meeting-record-live";
-            std::thread::spawn(move || {
-                let _ = crate::start_meeting(&handle, live);
-            });
-        }
         "meeting-show" => crate::live_window::open(app),
         "meeting-pause" => {
             app.state::<Meetings>().pause();
@@ -635,6 +651,27 @@ mod tests {
         assert_eq!(time_line(&status), "Recording · Ales · 12:34");
         status.name = None;
         assert_eq!(time_line(&status), "Recording · 12:34");
+    }
+
+    #[test]
+    fn a_record_item_names_its_kind_and_language() {
+        assert_eq!(
+            record_choice("meeting-record-audio-russian"),
+            Some((false, MeetingLanguage::Russian))
+        );
+        assert_eq!(
+            record_choice("meeting-record-live-auto"),
+            Some((true, MeetingLanguage::Auto))
+        );
+        for id in [
+            "meeting-record-audio",
+            "meeting-record-live",
+            "meeting-record-live-klingon",
+            "meeting-record-both-auto",
+            "meeting-stop",
+        ] {
+            assert_eq!(record_choice(id), None, "{id}");
+        }
     }
 
     #[test]

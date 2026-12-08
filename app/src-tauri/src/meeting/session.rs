@@ -16,6 +16,7 @@ use super::live::journal::Line;
 use super::live::{Live, LiveWarning, MaxPiece, Transcriber};
 use super::protocol::{Event, Warning, read_events};
 use super::{folders, name};
+use crate::settings::MeetingLanguage;
 
 use crate::dictionary::DictionaryFile;
 
@@ -196,6 +197,13 @@ type OnFinished = Arc<dyn Fn(&Path) + Send + Sync>;
 type OnLevel = Arc<dyn Fn(f32, f32, u64, &str) + Send + Sync>;
 type OnMoved = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
 
+/// Where the Meeting language is kept (Settings), so a recording can start
+/// in a language chosen for it.
+struct LanguageStore {
+    get: Box<dyn Fn() -> MeetingLanguage + Send + Sync>,
+    set: Box<dyn Fn(MeetingLanguage) -> Result<(), String> + Send + Sync>,
+}
+
 struct LiveConfig {
     factory: LiveFactory,
     dictionary: Arc<DictionaryFile>,
@@ -214,6 +222,7 @@ pub struct Meetings {
     on_moved: Option<OnMoved>,
     on_level: Option<OnLevel>,
     live: Option<Arc<LiveConfig>>,
+    language: Option<Arc<LanguageStore>>,
     max_piece: MaxPiece,
     /// A new recording starts with Auto-stop on (Settings).
     autostop_default: Arc<AtomicBool>,
@@ -236,6 +245,7 @@ impl Meetings {
             on_moved: None,
             on_level: None,
             live: None,
+            language: None,
             max_piece: MaxPiece::default(),
             autostop_default: Arc::default(),
             silence_stop: SILENCE_STOP,
@@ -268,6 +278,17 @@ impl Meetings {
 
     pub fn with_finished(mut self, on_finished: OnFinished) -> Self {
         self.on_finished = Some(on_finished);
+        self
+    }
+
+    /// The Meeting language: read to save with every new meeting, and set by
+    /// [`Meetings::start_in`] before a live transcript starts recognizing.
+    pub fn with_language(
+        mut self,
+        get: Box<dyn Fn() -> MeetingLanguage + Send + Sync>,
+        set: Box<dyn Fn(MeetingLanguage) -> Result<(), String> + Send + Sync>,
+    ) -> Self {
+        self.language = Some(Arc::new(LanguageStore { get, set }));
         self
     }
 
@@ -417,6 +438,20 @@ impl Meetings {
         name::set_topic(dir, value).map_err(|e| format!("Cannot save the topic: {e}"))
     }
 
+    /// Joins `voice` into `into`, or with `None` gives it its own label
+    /// again.
+    pub fn set_voice_merge(&self, dir: &Path, voice: u8, into: Option<u8>) -> Result<(), String> {
+        let inner = self.lock();
+        if inner.state.as_ref().is_some_and(|m| m.dir == dir) {
+            return Err("Stop the recording first".into());
+        }
+        match into {
+            Some(into) => name::merge_voice(dir, voice, into),
+            None => name::split_voice(dir, voice),
+        }
+        .map_err(|e| format!("Cannot merge voices: {e}"))
+    }
+
     pub fn set_voice_name(&self, dir: &Path, voice: u8, value: &str) -> Result<(), String> {
         let inner = self.lock();
         if inner.state.as_ref().is_some_and(|m| m.dir == dir) {
@@ -466,17 +501,48 @@ impl Meetings {
     /// Starts a recording in a new folder; does nothing while one is on.
     /// A live transcript that cannot start leaves an audio-only recording
     /// and says why in `live_error`.
+    #[cfg(test)]
     pub fn start_with(&self, mode: Mode) -> Result<(), String> {
+        self.start_in(mode, None).map(|_| ())
+    }
+
+    /// [`Meetings::start_with`] in `language` (`None`: the Meeting language
+    /// as it is). The language is chosen and the recording begun under one
+    /// lock, so a start that finds one recording changes nothing, and one
+    /// that fails leaves the language as it was; a recording keeps its
+    /// language in `meeting.json`. `Ok(true)` when a new recording started.
+    pub fn start_in(&self, mode: Mode, language: Option<MeetingLanguage>) -> Result<bool, String> {
         let mut inner = self.lock();
         if inner.state.is_some() {
-            return Ok(());
+            return Ok(false);
         }
         inner.error = None;
         inner.live_error = None;
+        let before = self.language.as_ref().map(|l| (l.get)());
+        let chosen = language.or(before);
+        // A language other than the Meeting language as it is.
+        let switch = match (&self.language, language, before) {
+            (Some(store), Some(new), Some(old)) if new != old => Some((store, new, old)),
+            _ => None,
+        };
+        if let Some((store, new, _)) = switch
+            && let Err(e) = (store.set)(new)
+        {
+            inner.error = Some(e.clone());
+            return Err(e);
+        }
+        let revert = || {
+            if let Some((store, _, old)) = switch
+                && let Err(e) = (store.set)(old)
+            {
+                log::warn!("cannot put the Meeting language back: {e}");
+            }
+        };
         let now = chrono::Local::now().naive_local();
         let dir = folders::new_folder(&self.root, now).map_err(|e| {
             let msg = format!("Cannot create the meeting folder: {e}");
             inner.error = Some(msg.clone());
+            revert();
             msg
         })?;
         inner.generation += 1;
@@ -503,6 +569,11 @@ impl Meetings {
         ) {
             Ok(run) => {
                 log::info!("meeting recording started in {}", dir.display());
+                if let Some(chosen) = chosen
+                    && let Err(e) = name::set_language(&dir, chosen)
+                {
+                    log::warn!("cannot save the meeting language in {}: {e}", dir.display());
+                }
                 inner.last_dir = Some(dir.clone());
                 inner.last_live = live.is_some();
                 inner.state = Some(Meeting {
@@ -524,12 +595,13 @@ impl Meetings {
                     last_sound: Instant::now(),
                     autostopping: false,
                 });
-                Ok(())
+                Ok(true)
             }
             Err(e) => {
                 let msg = format!("Cannot start the recorder: {e}");
                 log::error!("{msg}");
                 inner.error = Some(msg.clone());
+                revert();
                 // Its callbacks take this lock.
                 drop(inner);
                 if let Some(live) = live {
@@ -828,7 +900,13 @@ impl Meetings {
             if folders::has_parts(&dir) {
                 log::info!("joining left-over parts in {}", dir.display());
                 match join(&self.helper, &dir) {
-                    Ok(()) => (self.on_change)(),
+                    Ok(()) => {
+                        (self.on_change)();
+                        // Like a Stop: the text and the voices follow.
+                        if let Some(finished) = &self.on_finished {
+                            finished(&dir);
+                        }
+                    }
                     Err(e) => {
                         let mut inner = self.lock();
                         if inner.state.is_none() {
@@ -909,6 +987,7 @@ impl Meetings {
             on_moved: self.on_moved.clone(),
             on_level: self.on_level.clone(),
             live: self.live.clone(),
+            language: self.language.clone(),
             max_piece: self.max_piece.clone(),
             autostop_default: self.autostop_default.clone(),
             silence_stop: self.silence_stop,
@@ -1836,6 +1915,134 @@ exit 0
         let error = f.meetings.status().error.unwrap_or_default();
         assert!(error.contains("in parts"), "{error}");
         assert!(dir.join("me.1.m4a").exists());
+    }
+
+    /// `f` with its `Meetings` changed by `edit`.
+    fn rebuilt(f: Fake, edit: impl FnOnce(Meetings) -> Meetings) -> Fake {
+        let Fake {
+            _dir,
+            root,
+            log,
+            meetings,
+            changes,
+            lines,
+        } = f;
+        Fake {
+            _dir,
+            root,
+            log,
+            meetings: edit(meetings),
+            changes,
+            lines,
+        }
+    }
+
+    /// A Meeting language kept in memory: the store and a way to read it.
+    fn language_store(
+        start: MeetingLanguage,
+    ) -> (
+        Arc<Mutex<MeetingLanguage>>,
+        impl FnOnce(Meetings) -> Meetings,
+    ) {
+        let value = Arc::new(Mutex::new(start));
+        let (get, set) = (value.clone(), value.clone());
+        (value, move |m: Meetings| {
+            m.with_language(
+                Box::new(move || *get.lock().unwrap()),
+                Box::new(move |l| {
+                    *set.lock().unwrap() = l;
+                    Ok(())
+                }),
+            )
+        })
+    }
+
+    #[test]
+    fn a_recording_keeps_the_language_it_started_in() {
+        let (store, add) = language_store(MeetingLanguage::Auto);
+        let f = rebuilt(fake(Opts::default()), add);
+        assert_eq!(
+            f.meetings
+                .start_in(Mode::AudioOnly, Some(MeetingLanguage::Russian)),
+            Ok(true)
+        );
+        let dir = f.meetings.status().dir.unwrap();
+        assert_eq!(*store.lock().unwrap(), MeetingLanguage::Russian);
+        assert_eq!(name::language(&dir), Some(MeetingLanguage::Russian));
+        // A second start changes neither the language nor the meeting.
+        assert_eq!(
+            f.meetings.start_in(Mode::Live, Some(MeetingLanguage::Auto)),
+            Ok(false)
+        );
+        assert_eq!(*store.lock().unwrap(), MeetingLanguage::Russian);
+        assert_eq!(name::language(&dir), Some(MeetingLanguage::Russian));
+        f.meetings.stop();
+
+        // Without a choice (a hotkey) the language of the day is saved.
+        f.meetings.start_in(Mode::AudioOnly, None).unwrap();
+        let dir = f.meetings.status().dir.unwrap();
+        assert_eq!(name::language(&dir), Some(MeetingLanguage::Russian));
+        f.meetings.stop();
+    }
+
+    #[test]
+    fn two_starts_at_once_make_one_recording_with_the_winners_language() {
+        for _ in 0..5 {
+            let (store, add) = language_store(MeetingLanguage::Auto);
+            let f = rebuilt(fake(Opts::default()), add);
+            let barrier = std::sync::Barrier::new(2);
+            let started: Vec<(MeetingLanguage, bool)> = std::thread::scope(|scope| {
+                let go = |language| {
+                    let (meetings, barrier) = (&f.meetings, &barrier);
+                    scope.spawn(move || {
+                        barrier.wait();
+                        (
+                            language,
+                            meetings.start_in(Mode::AudioOnly, Some(language)).unwrap(),
+                        )
+                    })
+                };
+                let (a, b) = (go(MeetingLanguage::Auto), go(MeetingLanguage::Russian));
+                vec![a.join().unwrap(), b.join().unwrap()]
+            });
+            assert_eq!(started.iter().filter(|(_, new)| *new).count(), 1);
+            let (winner, _) = started.into_iter().find(|(_, new)| *new).unwrap();
+            let dir = f.meetings.status().dir.unwrap();
+            assert_eq!(name::language(&dir), Some(winner));
+            assert_eq!(*store.lock().unwrap(), winner);
+            f.meetings.stop();
+        }
+    }
+
+    #[test]
+    fn a_start_that_fails_leaves_the_language_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, add) = language_store(MeetingLanguage::Auto);
+        let meetings = add(Meetings::new(
+            root.path().join("no-such-helper"),
+            root.path().join("meetings"),
+            Box::new(|| {}),
+        ));
+        let err = meetings
+            .start_in(Mode::AudioOnly, Some(MeetingLanguage::Russian))
+            .unwrap_err();
+        assert!(err.contains("Cannot start the recorder"), "{err}");
+        assert_eq!(*store.lock().unwrap(), MeetingLanguage::Auto);
+        assert!(folders::recent(&root.path().join("meetings"), 5).is_empty());
+    }
+
+    #[test]
+    fn left_over_parts_joined_at_start_up_count_as_a_finished_recording() {
+        let f = fake(Opts::default());
+        let (tx, finished) = std::sync::mpsc::channel();
+        let f = rebuilt(f, |m| {
+            m.with_finished(Arc::new(move |dir| tx.send(dir.to_owned()).unwrap()))
+        });
+        let dir = f.root.join("2026-12-08_1100");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("me.2.m4a"), []).unwrap();
+        f.meetings.rejoin_interrupted();
+        assert_eq!(finished.recv_timeout(Duration::from_secs(2)).unwrap(), dir);
     }
 
     #[test]

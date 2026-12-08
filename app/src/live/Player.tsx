@@ -34,6 +34,8 @@ const TICKS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 export type PlayerHandle = {
   /** Moves the cursor to `ms` and plays from there. */
   playFrom: (ms: number) => void;
+  /** Puts the cursor at `ms` (the strip shows it), without playing. */
+  seekTo: (ms: number) => void;
 };
 
 type Track = "me" | "them";
@@ -59,12 +61,12 @@ export const Player = forwardRef<
     durationMs: number | null;
     /** Folded: levels are still kept, nothing is drawn and no controls show. */
     hidden: boolean;
-    onClose?: () => void;
-    /** Called as the cursor moves (about ten times a second while playing). */
-    onCursor: (ms: number, playing: boolean) => void;
+    /** Called as the cursor moves (about ten times a second while playing);
+     * `jump` when the user moved it or started playing, not as the sound runs. */
+    onCursor: (ms: number, playing: boolean, jump: boolean) => void;
   }
 >(function Player(
-  { folder, recording, muted, durationMs, hidden, onClose, onCursor },
+  { folder, recording, muted, durationMs, hidden, onCursor },
   ref,
 ) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -191,10 +193,10 @@ export const Player = forwardRef<
   }, [clampView]);
 
   const setCursor = useCallback(
-    (ms: number) => {
+    (ms: number, jump = false) => {
       cursor.current = Math.max(0, ms);
       setTime(cursor.current);
-      props.current.onCursor(cursor.current, playingRef.current);
+      props.current.onCursor(cursor.current, playingRef.current, jump);
       draw();
     },
     [draw],
@@ -234,7 +236,7 @@ export const Player = forwardRef<
     a?.them.pause();
     playingRef.current = false;
     setPlaying(false);
-    props.current.onCursor(cursor.current, false);
+    props.current.onCursor(cursor.current, false, false);
   }, []);
 
   const seekAudio = useCallback((ms: number) => {
@@ -276,11 +278,25 @@ export const Player = forwardRef<
       }
       playingRef.current = true;
       setPlaying(true);
+      props.current.onCursor(cursor.current, true, true);
     },
     [load, total],
   );
 
-  useImperativeHandle(ref, () => ({ playFrom: (ms) => play(ms) }), [play]);
+  const seekRef = useRef((_ms: number) => {});
+  useImperativeHandle(
+    ref,
+    () => ({
+      playFrom: (ms) => play(ms),
+      seekTo: (ms) => {
+        const v = view.current;
+        if (ms < v.start || ms > v.start + v.span)
+          v.start = Math.max(0, ms - v.span * 0.1);
+        seekRef.current(ms);
+      },
+    }),
+    [play],
+  );
 
   // While playing: the cursor follows the audio, the strip follows the cursor.
   useEffect(() => {
@@ -298,6 +314,13 @@ export const Player = forwardRef<
         );
         if (keys.length === 0) {
           pause();
+          return;
+        }
+        // The first play after opening a meeting: the files are still
+        // loading and read 0:00. Wait for them, or the cursor is pulled to
+        // the start before the play from the cursor begins.
+        if (keys.some((k) => a[k].readyState < 1)) {
+          frame = requestAnimationFrame(tick);
           return;
         }
         const lead = keys.reduce(
@@ -393,7 +416,7 @@ export const Player = forwardRef<
     cursor.current = 0;
     setTime(0);
     setAvailable(false);
-    props.current.onCursor(0, false);
+    props.current.onCursor(0, false, true);
     view.current = { start: 0, span: LIVE_SPAN_MS, follow: true };
     setFollowing(true);
     readToken.current += 1;
@@ -488,8 +511,9 @@ export const Player = forwardRef<
   const seek = (ms: number) => {
     const to = Math.min(Math.max(ms, 0), Math.max(0, total()));
     seekAudio(to);
-    setCursor(to);
+    setCursor(to, true);
   };
+  seekRef.current = seek;
 
   const zoom = useCallback(
     (factor: number, anchorMs?: number) => {
@@ -601,17 +625,6 @@ export const Player = forwardRef<
         >
           +
         </button>
-        {onClose && (
-          <button
-            type="button"
-            className="btn-quiet h-5 w-5 rounded"
-            title="Hide the sound"
-            aria-label="Hide the sound"
-            onClick={onClose}
-          >
-            ×
-          </button>
-        )}
       </div>
       <div className="flex items-stretch gap-2">
         <div

@@ -355,7 +355,7 @@ export function Popup() {
               <span
                 data-drag
                 className="flex items-center gap-1.5 text-[11px]"
-                style={{ color: "var(--muted)" }}
+                style={{ color: streaming ? "var(--accent)" : "var(--muted)" }}
               >
                 {streaming ? (
                   <>
