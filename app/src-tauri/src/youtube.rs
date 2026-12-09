@@ -249,6 +249,16 @@ impl Imports {
         Ok(())
     }
 
+    /// On quit: cancels the download and waits up to `wait` for its folder
+    /// to be removed (what is left is removed at the next start).
+    pub fn stop(&self, wait: Duration) {
+        self.cancel();
+        let until = std::time::Instant::now() + wait;
+        while self.status().is_some() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Stops the download (yt-dlp and the ffmpeg it may run).
     pub fn cancel(&self) {
         if let Some(job) = lock(&self.job).as_mut() {
@@ -329,19 +339,30 @@ fn run(
     }
     let exit = loop {
         let mut slot = lock(&job);
-        match slot
-            .as_mut()
-            .and_then(|j| j.child.as_mut())
-            .map(Child::try_wait)
-        {
-            Some(Ok(None)) => {}
-            Some(Ok(Some(status))) => break status.code(),
-            _ => break None,
+        let Some(j) = slot.as_mut() else {
+            return;
+        };
+        let exit = match j.child.as_mut().map(Child::try_wait) {
+            Some(Ok(None)) => None,
+            Some(Ok(Some(status))) => Some(status.code()),
+            _ => Some(None),
+        };
+        if let Some(exit) = exit {
+            // Exited: its process group id is free for another process now.
+            j.child = None;
+            break exit;
         }
         drop(slot);
         std::thread::sleep(Duration::from_millis(50));
     };
-    let Some(done) = lock(&job).take() else {
+    // The job stays until its folder is cleaned up, so a quit waiting in
+    // `stop` sees the end of that too.
+    let Some(done) = lock(&job).as_ref().map(|j| Job {
+        status: j.status.clone(),
+        child: None,
+        cancelled: j.cancelled,
+        error: j.error.clone(),
+    }) else {
         return;
     };
     let event = if done.cancelled {
@@ -366,6 +387,7 @@ fn run(
     if !matches!(event, ImportEvent::Done { .. }) {
         let _ = std::fs::remove_dir_all(&tmp);
     }
+    lock(&job).take();
     on(event);
 }
 
@@ -702,6 +724,20 @@ mod tests {
         imports.cancel();
         assert_eq!(last(&rx).last(), Some(&ImportEvent::Cancelled));
         assert!(begun.elapsed() < Duration::from_secs(2));
+        assert_eq!(imports_left(root.path()), 0);
+    }
+
+    #[test]
+    fn stop_on_quit_waits_for_the_cleanup() {
+        let bin = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ytdlp = fake(bin.path(), "sleep 30 & wait");
+        let imports = Imports::default();
+        let (started, _rx) = start(&imports, ytdlp, root.path());
+        started.unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        imports.stop(Duration::from_secs(2));
+        assert!(imports.status().is_none());
         assert_eq!(imports_left(root.path()), 0);
     }
 }

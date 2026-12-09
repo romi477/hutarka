@@ -256,7 +256,11 @@ pub fn run() {
             tauri::RunEvent::ExitRequested {
                 api, code: None, ..
             } => api.prevent_exit(),
-            tauri::RunEvent::Exit => finish_meeting(app),
+            tauri::RunEvent::Exit => {
+                app.state::<youtube::Imports>()
+                    .stop(std::time::Duration::from_secs(1));
+                finish_meeting(app)
+            }
             _ => {}
         }),
         Err(e) => eprintln!("hutarka: cannot start: {e}"),
