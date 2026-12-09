@@ -4,7 +4,7 @@ Guidance for AI coding assistants working in this repository. See `README.md` fo
 
 ## Status
 
-Step 01 done: the `hutarka` CLI and the `hutarka-llm` crate (`crates/`). Step 02 done: the app (`app/`) with the selection translator: menu bar icon, popup, Settings (General with hotkey and key, Translation with target languages and prompts, empty Audio capture), lookup journal. Step 04 done: dictation (`app/src-tauri/src/dictation/`): double-tap key listener, GigaAM via the transcribe-cpp worker, mode prompts, paste with a target check, status panel, tray recent dictations, History window, Settings › Speech. Step 05a done: `crates/hutarka-speech` (the transcribe-cpp worker, local engine, model catalog, audio file decoding, timed segments) shared by dictation and `hutarka transcribe <file|meeting folder>`; Parakeet Ultra is the English model (about 190x real time on this Mac, Whisper Turbo 72x). Step 05b done: audio-only meeting recording (`app/src-tauri/src/meeting/`, Yogurt's `yogurt-audio` as a sidecar in `app/native/yogurt-audio`): menu bar Record/Pause/Stop, `~/Hutarka/meetings/<date>_<time>/me.m4a` + `them.m4a`, crash restart and part join, Settings › Audio capture. Step 06 done: live transcript (`app/src-tauri/src/meeting/live/`): per-track pause chunker, echo marking, `live.jsonl`, a second recognition worker (Meeting language: Parakeet Ultra or GigaAM), Live window (Pin, Copy all, Export, Pause/Stop, Chunk every), History › Meetings. Step 07 done: meeting names (`meeting.json`, folder renamed `<date>_<time>_<name>` after Stop), one window for any meeting (Show meeting, Open Meeting), Transcribe of a finished meeting into `transcript.jsonl` (own worker, one job at a time, Cancel), menu action glyphs. Step 09 implemented: local Sortformer speaker detection, started by the Find voices button (not by Stop), using the finished-meeting transcription queue, speaker labels and names in the meeting window, Copy all, Export and translation context. Step 10 done: personal dictionary (`~/Hutarka/dictionary.txt`), local replacements for dictation and meeting transcripts, matched hints for dictation prompts, and opt-in `--dictionary FILE` for CLI transcription. Step 11 done: **Correct** in the meeting window (`app/src-tauri/src/corrections.rs`, `meeting/correction.rs`): an LLM pass over a finished meeting's text in batches, with the topic, the dictionary's spellings and a Parakeet Ultra second opinion as hints, saved in `*.fix.jsonl`. Step 12 done: the language is chosen at the start (Record meeting › Audio only / Live transcript › Auto / Russian, saved in `meeting.json`), Transcribe starts by itself after Stop with that language, and the Markdown export is a dialogue of turns with a colored circle per voice. Correct stays manual. Voices: **Them** can be named and merged too, **Merge into…** / **Split off…** in the voice label and automatic merging of minor voices (`meeting/voices.rs::merge_minor`). No MCP yet.
+Step 01 done: the `hutarka` CLI and the `hutarka-llm` crate (`crates/`). Step 02 done: the app (`app/`) with the selection translator: menu bar icon, popup, Settings (General with hotkey and key, Translation with target languages and prompts, empty Audio capture), lookup journal. Step 04 done: dictation (`app/src-tauri/src/dictation/`): double-tap key listener, GigaAM via the transcribe-cpp worker, mode prompts, paste with a target check, status panel, tray recent dictations, History window, Settings › Speech. Step 05a done: `crates/hutarka-speech` (the transcribe-cpp worker, local engine, model catalog, audio file decoding, timed segments) shared by dictation and `hutarka transcribe <file|meeting folder>`; Parakeet Ultra is the English model (about 190x real time on this Mac, Whisper Turbo 72x). Step 05b done: audio-only meeting recording (`app/src-tauri/src/meeting/`, Yogurt's `yogurt-audio` as a sidecar in `app/native/yogurt-audio`): menu bar Record/Pause/Stop, `~/Hutarka/meetings/<date>_<time>/me.m4a` + `them.m4a`, crash restart and part join, Settings › Audio capture. Step 06 done: live transcript (`app/src-tauri/src/meeting/live/`): per-track pause chunker, echo marking, `live.jsonl`, a second recognition worker (Meeting language: Parakeet Ultra or GigaAM), Live window (Pin, Copy all, Export, Pause/Stop, Chunk every), History › Meetings. Step 07 done: meeting names (`meeting.json`, folder renamed `<date>_<time>_<name>` after Stop), one window for any meeting (Show meeting, Open Meeting), Transcribe of a finished meeting into `transcript.jsonl` (own worker, one job at a time, Cancel), menu action glyphs. Step 08 done: translation of meeting lines in the meeting window (Translate, Auto with None / Essential / Full, the Meeting lines prompt, `live.<lang>.jsonl` and `transcript.<lang>.jsonl`). Step 09 done: local Sortformer speaker detection, started by the Find voices button (not by Stop), using the finished-meeting transcription queue, speaker labels and names in the meeting window, Copy all, Export and translation context. Step 10 done: personal dictionary (`~/Hutarka/dictionary.txt`), local replacements for dictation and meeting transcripts, matched hints for dictation prompts, and opt-in `--dictionary FILE` for CLI transcription. Step 11 done: **Correct** in the meeting window (`app/src-tauri/src/corrections.rs`, `meeting/correction.rs`): an LLM pass over a finished meeting's text in batches, with the topic, the dictionary's spellings and a Parakeet Ultra second opinion as hints, saved in `*.fix.jsonl`. Step 12 done: the language is chosen at the start (Record meeting › Audio only / Live transcript › Auto / Russian, saved in `meeting.json`), Transcribe starts by itself after Stop with that language, and the Markdown export is a dialogue of turns with a colored circle per voice. Correct stays manual. Voices: **Them** can be named and merged too, **Merge into…** / **Split off…** in the voice label and automatic merging of minor voices (`meeting/voices.rs::merge_minor`). Version 0.12.0 is the first release published on GitHub (tag `v0.12.0`). Not built yet: the MCP server, Transcribe file in the app, a cloud speech engine, OpenAI-compatible endpoints, `kind: dictation` in meeting journals.
 
 ```bash
 cargo test --workspace
@@ -104,7 +104,7 @@ Implications for the shortcut layer:
 - Clean dictation: one call, prompt "fix recognition errors, endings, punctuation; do not rephrase or add anything".
 - Translation modes: one call that corrects and translates together (no separate cleanup call, to keep latency and cost down).
 - The prompt receives context that helps correction: the speech language, the user's vocabulary (names, terms; Handy's custom words list), and optionally the focused app's name.
-- Meetings: live lines stay raw (speed matters, and they are rewritten later); correction runs in the after-meeting "better pass", in batches of lines, and writes its own journal file.
+- Meetings: live lines and `transcript.jsonl` stay raw (speed matters, and a lecture may be wanted word for word); correction is **Correct** in the meeting window, started by hand only, in batches of lines, written to its own file (`live.fix.jsonl`, `transcript.fix.jsonl`).
 
 Translation goes through an LLM API with the author's own key, **Anthropic API by default** (Handy's `llm_client.rs` already speaks the Messages format). Model is per mode, Claude Haiku 5.5 (`claude-haiku-5-5`) is the expected default for translation: cheap and fast. Keep the request minimal for latency (short system prompt, low effort or thinking off where the model allows it). OpenAI-compatible endpoints (Ollama, etc.) stay supported for fully offline use.
 
@@ -150,6 +150,8 @@ A replacement for Reverso Context: select text anywhere, press a hotkey, a popup
 
 ## App surfaces
 
+This section is the original design target; `docs/app.md` describes what is built. Built so far: the menu bar menu (Record meeting / Open Meeting, Dictate / Open Dictation, Translate / Open Translation, History, Dictionary of misheard words, Microphone, Settings, Quit), History with three tabs (Meetings, Dictations, Translations), the meeting window and Settings. Not built from the list below: Copy last text, the mode list in the menu, Transcribe file, filter chips and search in History, star and re-transcribe, the recording overlay with live text.
+
 - **Menu bar icon** (Handy's `tray.rs`), the main entry point. Shows state (idle / dictating / recording a meeting). Quick menu:
   - Copy last text (last result after LLM; a submenu offers the raw ASR text too). Handy already has "copy last transcript".
   - Recent results: the last few dictations/translations, click to copy.
@@ -182,8 +184,8 @@ Two recording modes, chosen when a recording starts (default set in Settings):
 
 - **Audio only**: records mic and system audio to files (`me.m4a`, `them.m4a`), no ASR runs during the call. Near-zero CPU/GPU load. After the call Transcribe starts by itself (no setting), in the language chosen when the recording started; Correct is never automatic.
 - **Live transcript**: same audio files, plus ASR while the call runs, journal lines appear live and are readable over MCP.
-- **Switching mid-call** from audio only to live is allowed: live transcription starts from now, and the part already recorded is transcribed from the file in the background (Yogurt calls this backfill).
-- Either way the audio file is the source of truth; the after-meeting "better pass" (full transcription plus LLM correction) runs from the files.
+- **Switching mid-call** from audio only to live (not built yet) is allowed: live transcription starts from now, and the part already recorded is transcribed from the file in the background (Yogurt calls this backfill).
+- Either way the audio file is the source of truth; Transcribe (whole audio, local) and Correct (LLM) run from the files.
 - `yogurt-audio` already writes the files and streams PCM at the same time; in audio-only mode the PCM stream is simply not consumed.
 - MCP for an audio-only meeting reports it as recording / not transcribed instead of returning empty lines.
 
@@ -195,20 +197,21 @@ Plain files, no database, in an **open folder `~/Hutarka`** so they are easy to 
 ~/Hutarka/
   meetings/2026-11-21_1430_<title>/   one folder per meeting
     me.m4a, them.m4a                  audio (Yogurt's format)
-    meeting.json                      the meeting's name and assigned voice names
+    meeting.json                      name, topic, language, voice names and merges
     voices.jsonl                      Sortformer speaker spans on the system-audio track
     live.jsonl                        lines written during the call (live mode)
     transcript.jsonl                  Transcribe: whole audio recognized, no LLM
-    final.jsonl                       after-meeting pass: full transcription + LLM correction
+    live.ru.jsonl, transcript.ru.jsonl  translations of lines, one file per language
+    live.fix.jsonl, transcript.fix.jsonl  Correct: LLM corrections of lines
   dictionary.txt                     optional personal speech dictionary
   dictations/2026-11-21.jsonl         one file per day: dictations and translations
   lookups/2026-11-21.jsonl            one file per day: selection translator results
-  files/<date>_<name>/transcript.jsonl  results of "Transcribe file"
+  files/<date>_<name>/transcript.jsonl  results of "Transcribe file" (not built yet)
 ```
 
 A meeting's audio stays next to its transcripts (one folder = one meeting, easy to move or delete). The layout is a starting point; change it here first if it changes.
 
-- **Transcripts are append-only JSONL journals**. One line = one transcript segment (`start_ms`, `end_ms`, `track`, `speaker`, `text`, `kind`: speech | dictation). The recorder appends; nothing rewrites a journal in place (a later "better pass" writes a separate file).
+- **Transcripts are append-only JSONL journals**. One line = one transcript segment (`start_ms`, `end_ms`, `track`, `speaker`, `text`, `kind`: speech | dictation). The recorder appends; nothing rewrites a journal in place (translations and corrections go to separate files keyed by line number and a fingerprint of the line).
 - **Live MCP reads the journal directly**: `get_lines_since(meeting, cursor)` returns lines after a cursor (line number or byte offset) and the new cursor. Same code path for live and finished meetings.
 - **Search**: scan the files (personal scale, ripgrep-style); add an index only if it gets slow.
 - **Dictation during a meeting**: the mic track picks it up; Hutarka knows the hotkey intervals, so those lines get `kind: dictation` in the meeting journal.

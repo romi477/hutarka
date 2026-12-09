@@ -1,6 +1,6 @@
 # Hutarka documentation
 
-Hutarka is a private, local-first voice and translation tool for the Mac (Apple Silicon). See the [project README](../README.md) for what it is meant to become.
+Hutarka is a private, local-first voice and translation tool for the Mac (Apple Silicon). Version 0.12.0. See the [project README](../README.md) for an overview and what is planned.
 
 This folder documents what exists and works today. Plans and design notes are not here.
 
@@ -18,6 +18,8 @@ This folder documents what exists and works today. Plans and design notes are no
 | Hutarka app: live transcript (text while the call goes on) | available | [app.md](app.md#live-transcript) |
 | Hutarka app: translation of meeting lines (Translate, Auto) | available | [app.md](app.md#meeting-window) |
 | Hutarka app: voices of the other side after Stop (Sortformer, voice names) | available | [app.md](app.md#meeting-window) |
+| Hutarka app: Correct (LLM correction of a finished meeting's text, saved apart from it) | available | [app.md](app.md#meeting-window) |
+| Hutarka app: Auto-stop and Mute of a meeting recording | available | [app.md](app.md#auto-stop-and-mute) |
 
 ## Requirements
 

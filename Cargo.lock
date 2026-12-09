@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "hutarka-cli"
-version = "0.10.0"
+version = "0.12.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "hutarka-llm"
-version = "0.10.0"
+version = "0.12.0"
 dependencies = [
  "futures-util",
  "reqwest 0.12.28",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "hutarka-speech"
-version = "0.10.0"
+version = "0.12.0"
 dependencies = [
  "aec3",
  "hound",

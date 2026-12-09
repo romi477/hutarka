@@ -1,6 +1,6 @@
 # Hutarka app
 
-A menu bar app with three features:
+A menu bar app with four features:
 
 - the **selection translator**: select text in any app, press the hotkey, and a small popup under the selection shows the translation, streamed as it arrives;
 - **dictation**: double-tap a key, speak, tap it again, and the text is recognized on this Mac, corrected or translated by the mode's prompt, and pasted where the cursor is;
@@ -251,7 +251,7 @@ Menu bar › Settings (⌘,).
 
 **Save and Close** at the bottom right saves what is still unsaved on the open pane and closes the window: a typed API key or hotkey, the mode being edited (a new mode you have not touched is not added), the prompt being edited. If something cannot be saved (a hotkey another app holds, a mode with no name), the window stays open and the message shows next to the button. Settings that apply at once (the toggles, the model pickers) need nothing.
 
-- **General**: the **Hotkeys**, each a key combination (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) saved with its own Save: **Translate** (`Ctrl+Alt+T`), **Record audio only** (`Ctrl+Cmd+A`) and **Record live transcript** (`Ctrl+Cmd+L`). Keys already used by another of the three are refused; one another app holds shows as not active. Then the [Microphone](#microphone) for dictation and meetings, the Anthropic API key, and at the bottom the app's version (`Hutarka 0.10.0`), which the menu bar menu also shows above **Quit Hutarka**.
+- **General**: the **Hotkeys**, each a key combination (for example `Ctrl+Alt+T`, `Cmd+Shift+Y`) saved with its own Save: **Translate** (`Ctrl+Alt+T`), **Record audio only** (`Ctrl+Cmd+A`) and **Record live transcript** (`Ctrl+Cmd+L`). Keys already used by another of the three are refused; one another app holds shows as not active. Then the [Microphone](#microphone) for dictation and meetings, the Anthropic API key, and at the bottom the app's version (`Hutarka 0.12.0`), which the menu bar menu also shows above **Quit Hutarka**.
 - **Translation** (also the popup's language menu › Edit prompts): the languages you translate into and every prompt the translator sends.
   - **Translate into** lists your languages (shipped: English, Russian, Polish). **Add language** adds one of English, Russian, Belarusian, Polish, German, Spanish, Greek, Italian, French, with a ready translation prompt. Each language has its own prompt, model and effort. **Make default** (star) makes every lookup start with that language; **Delete** (orange trash) removes a language (not the default one); both are icon buttons named in their tooltips. The order here is the order of the popup menu and of ⌘1 … ⌘9.
   - **Word lookup** and **Explain** are shared by all languages; `{to}` in them is the language chosen in the popup.
@@ -300,4 +300,4 @@ Updating from the version with four fixed directions (EN → RU, EN → PL, PL �
 - Dictation recognizes speech with GigaAM v3, which knows Russian only; the Belarusian mode recognizes Russian and lets the prompt restore Belarusian. Whisper Large v3 Turbo or Parakeet Ultra can be downloaded and chosen per mode for other languages.
 - GigaAM v3 CTC, chosen per mode, drops whole phrases less often than GigaAM v3 but misspells more words (a letter or two missing, Latin letters inside a Russian word), which the mode's prompt usually puts right. Russian meetings use it too.
 - Only Anthropic models.
-- Meeting transcripts are the local recognizer's own words: no speaker names beyond Me and Them, and no correction unless you run **Correct**, which asks an AI model with your API key.
+- Meeting transcripts are the local recognizer's own words: no correction unless you run **Correct**, which asks an AI model with your API key. Voices on the other side are told apart only by **Find voices**, up to four, and the model can split one person into several.
