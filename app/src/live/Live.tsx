@@ -1323,6 +1323,11 @@ export function Live() {
           <div className="-mx-1.5">
               <div className="tools-clip tools-centered min-w-0">
               <div className="tools" ref={lineStarts}>
+        {/* As wide as the progress text at the end, so the buttons stay
+            centered while it shows. */}
+        {!liveNow && status?.folder && (busy || passRuns) && (
+          <div className="min-w-0 flex-1 basis-0" aria-hidden />
+        )}
         {!liveNow && status?.sources.length === 2 && (
           <label
             className="tool text-[12px]"
