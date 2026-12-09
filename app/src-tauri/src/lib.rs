@@ -31,6 +31,7 @@ mod translator;
 mod tray;
 mod waveform;
 mod windows;
+mod youtube;
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{ActivationPolicy, AppHandle, Emitter, Manager};
