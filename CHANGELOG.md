@@ -8,7 +8,7 @@ The core is done: selection translator, dictation, personal dictionary, meetings
 
 ### Added
 
-- **From YouTube link…** under **Record meeting**: paste a link to one video, pick **Auto** or **Russian**, and its sound becomes an ordinary meeting (`them.m4a` only, the video's title as the name, the link as `source` in `meeting.json`). Transcribe starts by itself; Find voices, voice names, Correct, Translate, the player, Copy and Export work as for a recorded meeting. Progress and **Cancel** in the **Import from YouTube** window. Needs `brew install yt-dlp`.
+- **From YouTube link…** under **Record meeting**: paste a link to one video, pick **Auto** or **Russian**, and its sound becomes an ordinary meeting (`them.m4a` only, the video's title as the name, the link as `source` in `meeting.json`). Transcribe starts by itself; Find voices, voice names, Correct, Translate, the player, Copy and Export work as for a recorded meeting. Progress and **Cancel** in the **Import from YouTube** window. Needs `brew install yt-dlp`; a video without an M4A audio track is converted with FFmpeg, so the import fails without it (`brew install ffmpeg`).
 
 ### Fixed
 

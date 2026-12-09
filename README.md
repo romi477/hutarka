@@ -61,7 +61,7 @@ Exact matches are replaced locally, with no LLM, in dictation, live transcripts,
 - **Translate** shows a translation next to every line, line by line or automatically for the other side's lines, with the meeting's topic as context.
 - **Correct** (by hand only) asks Claude Haiku to fix misheard words, English terms written in Cyrillic, endings and punctuation, in batches, with the topic, the dictionary and a second recognizer's opinion as hints. The recognized text is never overwritten; corrections go to `*.fix.jsonl` and **Corrected** switches between the two.
 - The meeting window has a sound strip per track with a player (Space plays, the text follows the sound), **Paragraphs**, **Copy** and **Export as Markdown** as a dialogue with a colored circle per speaker.
-- **From YouTube link…** turns one video's sound into a meeting, with all of the above (needs `brew install yt-dlp`).
+- **From YouTube link…** turns one video's sound into a finished meeting with a single track, `them.m4a`. Transcribe starts automatically. You can then identify speakers, correct or translate the transcript, play the audio, copy the text, and export it. Needs `brew install yt-dlp`; a video without an M4A audio track is converted with FFmpeg (`brew install ffmpeg`).
 - History › Meetings lists every meeting with its state, Copy, Export, Show in Finder and Delete (to the Trash).
 
 ### Command line
