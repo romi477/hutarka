@@ -605,3 +605,26 @@ export function activateOnClick() {
     { capture: true },
   );
 }
+
+/** From YouTube link… (Rust `youtube::ImportEvent`). */
+export type ImportEvent =
+  | { kind: "progress"; percent: number; title: string | null }
+  | { kind: "done"; folder: string }
+  | { kind: "failed"; error: string }
+  | { kind: "cancelled" };
+
+/** The import running now (Rust `youtube::ImportStatus`). */
+export interface ImportStatus {
+  url: string;
+  title: string | null;
+  percent: number;
+}
+
+export const youtube = {
+  start: (url: string, language: MeetingLanguage) =>
+    invoke("youtube_import", { url, language }),
+  cancel: () => invoke("youtube_cancel"),
+  status: () => invoke<ImportStatus | null>("youtube_status"),
+  onEvent: (cb: (e: ImportEvent) => void): Promise<UnlistenFn> =>
+    listen<ImportEvent>("import:event", (e) => cb(e.payload)),
+};

@@ -134,6 +134,9 @@ pub fn run() {
             live_window::meeting_correct_cancel,
             live_window::live_set_translate,
             transcriptions::meeting_transcribe,
+            youtube::youtube_import,
+            youtube::youtube_cancel,
+            youtube::youtube_status,
             transcriptions::meeting_transcribe_cancel,
             transcriptions::meeting_find_voices,
             transcriptions::meeting_merge_voice,
@@ -231,7 +234,9 @@ pub fn run() {
             meetings.set_mic(app.state::<AppState>().settings().microphone);
             meetings.set_max_piece_ms(app.state::<AppState>().settings().live_cut_s * 1000);
             meetings.set_autostop_default(app.state::<AppState>().settings().stop_on_silence);
+            youtube::clean_stale(meetings.root());
             app.manage(meetings);
+            app.manage(youtube::Imports::default());
             quit_on_sigterm(handle);
             microphone::watch(handle);
             popup::create(handle)?;

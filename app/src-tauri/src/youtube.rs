@@ -8,9 +8,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::meeting::{folders, name};
+use crate::meeting::{Meetings, folders, name};
 use crate::settings::MeetingLanguage;
+use crate::transcriptions::Transcriptions;
+use crate::windows;
 
 /// Downloads run in `<meetings>/.import-<ms>`: the dot keeps a half-done one
 /// out of History (only folders starting with a date count).
@@ -366,6 +369,65 @@ fn run(
     on(event);
 }
 
+/// The video link and the yt-dlp to fetch it with, or what is wrong.
+pub fn check(url: &str, candidates: &[PathBuf]) -> Result<(String, PathBuf), String> {
+    let url = video_url(url).ok_or("Not a YouTube video link")?;
+    let ytdlp = find_ytdlp(candidates).ok_or("Needs yt-dlp: run brew install yt-dlp")?;
+    Ok((url, ytdlp))
+}
+
+/// Starts importing `url`; the Import window hears `import:event`. When it
+/// is done, Transcribe is queued in `language` (as after Stop) and the
+/// meeting window opens on it.
+#[tauri::command]
+pub fn youtube_import(
+    url: String,
+    language: MeetingLanguage,
+    app: AppHandle,
+    imports: State<'_, Imports>,
+    meetings: State<'_, Meetings>,
+) -> Result<(), String> {
+    let (url, ytdlp) = check(&url, &default_candidates())?;
+    let handle = app.clone();
+    imports.start(
+        ytdlp,
+        url,
+        language,
+        meetings.root().to_owned(),
+        Arc::new(move |event| imported(&handle, language, event)),
+    )
+}
+
+fn imported(app: &AppHandle, language: MeetingLanguage, event: ImportEvent) {
+    if let ImportEvent::Done { folder } = &event {
+        let jobs = app.state::<Transcriptions>();
+        if let Err(e) = jobs.transcribe_after_stop(folder.clone(), language) {
+            log::info!("imported meeting not transcribed: {e}");
+        }
+        let (handle, dir) = (app.clone(), folder.clone());
+        let opened = app.run_on_main_thread(move || {
+            crate::live_window::open_folder(&handle, dir);
+            if let Some(window) = handle.get_webview_window(windows::IMPORT) {
+                let _ = window.close();
+            }
+        });
+        if let Err(e) = opened {
+            log::error!("cannot open the imported meeting: {e}");
+        }
+    }
+    let _ = app.emit_to(windows::IMPORT, "import:event", event);
+}
+
+#[tauri::command]
+pub fn youtube_cancel(imports: State<'_, Imports>) {
+    imports.cancel();
+}
+
+#[tauri::command]
+pub fn youtube_status(imports: State<'_, Imports>) -> Option<ImportStatus> {
+    imports.status()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,6 +481,29 @@ mod tests {
             Some(Event::Error("[youtube] abc: Private video".into()))
         );
         assert_eq!(parse_line("[youtube] Extracting URL"), None);
+    }
+
+    #[test]
+    fn import_refuses_a_playlist_link() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("yt-dlp");
+        std::fs::write(&bin, "").unwrap();
+        let err = check(
+            "https://www.youtube.com/playlist?list=PL1",
+            std::slice::from_ref(&bin),
+        );
+        assert_eq!(err, Err("Not a YouTube video link".into()));
+        assert_eq!(
+            check("youtu.be/abc", std::slice::from_ref(&bin)),
+            Ok(("https://youtu.be/abc".into(), bin))
+        );
+    }
+
+    #[test]
+    fn import_explains_missing_ytdlp() {
+        let d = tempfile::tempdir().unwrap();
+        let err = check("https://youtu.be/abc", &[d.path().join("yt-dlp")]);
+        assert_eq!(err, Err("Needs yt-dlp: run brew install yt-dlp".into()));
     }
 
     #[test]

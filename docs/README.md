@@ -20,6 +20,7 @@ This folder documents what exists and works today. Plans and design notes are no
 | Hutarka app: voices of the other side after Stop (Sortformer, voice names) | available | [app.md](app.md#meeting-window) |
 | Hutarka app: Correct (LLM correction of a finished meeting's text, saved apart from it) | available | [app.md](app.md#meeting-window) |
 | Hutarka app: Auto-stop and Mute of a meeting recording | available | [app.md](app.md#auto-stop-and-mute) |
+| Hutarka app: a YouTube video's sound as a meeting (From YouTube link…, needs yt-dlp) | available | [app.md](app.md#meeting-recording) |
 
 ## Requirements
 

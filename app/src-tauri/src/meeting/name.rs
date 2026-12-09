@@ -81,7 +81,9 @@ pub fn set_language(dir: &Path, language: MeetingLanguage) -> io::Result<()> {
     })
 }
 
-/// The link the audio was imported from, if any.
+/// The link the audio was imported from, if any. Only the tests read it
+/// so far; the meeting window does not show it yet.
+#[cfg(test)]
 pub fn source(dir: &Path) -> Option<String> {
     Some(metadata(dir).source).filter(|s| !s.trim().is_empty())
 }

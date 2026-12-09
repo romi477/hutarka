@@ -7,6 +7,7 @@ pub const SETTINGS: &str = "settings";
 pub const HISTORY: &str = "history";
 /// The live transcript window.
 pub const LIVE: &str = "live";
+pub const IMPORT: &str = "import";
 
 /// Save and Close: the page has saved everything, the window goes.
 #[tauri::command]
@@ -69,5 +70,27 @@ pub fn open_history(app: &AppHandle) {
             let _ = window.set_focus();
         }
         Err(e) => log::error!("cannot open History: {e}"),
+    }
+}
+
+/// Shows the Import window (From YouTube link…), creating it on first use.
+pub fn open_import(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(IMPORT) {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let built =
+        WebviewWindowBuilder::new(app, IMPORT, WebviewUrl::App("src/import/index.html".into()))
+            .title("Import from YouTube")
+            .inner_size(480.0, 200.0)
+            .resizable(false)
+            .accept_first_mouse(true)
+            .build();
+    match built {
+        Ok(window) => {
+            let _ = window.set_focus();
+        }
+        Err(e) => log::error!("cannot open Import: {e}"),
     }
 }

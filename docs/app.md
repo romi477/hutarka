@@ -150,7 +150,7 @@ Each recording is one folder, named by its start time, with the meeting's name a
 ~/Hutarka/meetings/2026-11-29_1614/
   me.m4a               your microphone (the one chosen in Microphone)
   them.m4a             the computer's sound: everyone else in the call
-  meeting.json         the meeting name, topic, language and assigned voice names
+  meeting.json         the meeting name, topic, language, assigned voice names and, for an imported video, its link (`source`)
   voices.jsonl         speaker time spans for them.m4a
   live.jsonl           live transcript (Live transcript recordings with speech)
   transcript.jsonl     the whole audio recognized, after Transcribe
@@ -167,6 +167,8 @@ Transcribe a meeting in the [meeting window](#meeting-window), or from a termina
 ```bash
 hutarka transcribe ~/Hutarka/meetings/2026-11-29_1614 > transcript.md
 ```
+
+**From a YouTube video.** **Record meeting** › **From YouTube link…** (after a rule, under the two kinds) opens the **Import from YouTube** window: paste a link to one video (`youtube.com/watch?v=…`, `youtu.be/…`, `shorts/…`, `live/…`; extra parts such as `&t=` or `&list=` are fine, only that video is taken), pick **Auto** or **Russian** (the Meeting language at first) and press **Import**. The window shows the video's title, a progress bar and **Cancel**. The sound is downloaded by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which is not part of Hutarka: install it once with `brew install yt-dlp` (without it the window says `Needs yt-dlp: run brew install yt-dlp`). When the download ends it becomes an ordinary meeting: a folder `<date>_<time>_<video title>` (the time of the import) holding only `them.m4a`, with the title as its name and the link as `source` in `meeting.json`; **Transcribe** starts by itself in the chosen language, the window closes and the [meeting window](#meeting-window) opens on it. Everything else works as for a recorded meeting: Find voices, voice names, Correct, Translate, the player, Copy and Export (all lines are **Them**). A playlist or channel link is refused (`Not a YouTube video link`); a failed download shows yt-dlp's error. Until it is finished the download sits in a hidden `.import-…` folder in the meetings folder, so History never shows half a video; Cancel, a failure or quitting Hutarka removes it. One import runs at a time, also while a meeting records.
 
 **Permissions.** The first recording asks for **System Audio Recording** (System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only). Without it `them.m4a` stays silent and the menu says so. The microphone permission is the one dictation already uses.
 

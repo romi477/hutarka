@@ -187,6 +187,7 @@ Two recording modes, chosen when a recording starts (default set in Settings):
 - **Switching mid-call** from audio only to live (not built yet) is allowed: live transcription starts from now, and the part already recorded is transcribed from the file in the background (Yogurt calls this backfill).
 - Either way the audio file is the source of truth; Transcribe (whole audio, local) and Correct (LLM) run from the files.
 - `yogurt-audio` already writes the files and streams PCM at the same time; in audio-only mode the PCM stream is simply not consumed.
+- **From YouTube link…** (Record meeting submenu) downloads one video's sound with `yt-dlp` (installed by hand, `brew install yt-dlp`; `app/src-tauri/src/youtube.rs`) into a hidden `.import-*` folder, then makes it a meeting folder with only `them.m4a` and Transcribe queued as after Stop.
 - MCP for an audio-only meeting reports it as recording / not transcribed instead of returning empty lines.
 
 ## Storage
@@ -197,7 +198,7 @@ Plain files, no database, in an **open folder `~/Hutarka`** so they are easy to 
 ~/Hutarka/
   meetings/2026-11-21_1430_<title>/   one folder per meeting
     me.m4a, them.m4a                  audio (Yogurt's format)
-    meeting.json                      name, topic, language, voice names and merges
+    meeting.json                      name, topic, language, voice names and merges, source link of an import
     voices.jsonl                      Sortformer speaker spans on the system-audio track
     live.jsonl                        lines written during the call (live mode)
     transcript.jsonl                  Transcribe: whole audio recognized, no LLM

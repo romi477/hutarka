@@ -15,6 +15,7 @@ export default defineConfig({
         settings: resolve(__dirname, "src/settings/index.html"),
         history: resolve(__dirname, "src/history/index.html"),
         live: resolve(__dirname, "src/live/index.html"),
+        import: resolve(__dirname, "src/import/index.html"),
       },
     },
   },

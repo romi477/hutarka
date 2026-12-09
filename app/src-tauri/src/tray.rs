@@ -259,6 +259,14 @@ fn append_meeting(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
             }
             record.append(&submenu)?;
         }
+        record.append(&PredefinedMenuItem::separator(app)?)?;
+        record.append(&MenuItem::with_id(
+            app,
+            "meeting-youtube",
+            "From YouTube link…",
+            true,
+            None::<&str>,
+        )?)?;
         menu.append(&record)?;
     } else {
         menu.append(&MenuItem::with_id(
@@ -471,6 +479,7 @@ fn meeting_action(app: &AppHandle, id: &str) -> bool {
     }
     match id {
         "meeting-show" => crate::live_window::open(app),
+        "meeting-youtube" => crate::windows::open_import(app),
         "meeting-pause" => {
             app.state::<Meetings>().pause();
         }
