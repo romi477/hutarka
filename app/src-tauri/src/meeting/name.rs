@@ -26,6 +26,9 @@ struct Metadata {
     /// know loses the language only, not the name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     language: String,
+    /// Where the audio came from: the link of an imported video.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    source: String,
 }
 
 /// The number the voice-keyed fields (`voices`, `merged`) give the other
@@ -74,6 +77,18 @@ pub fn language(dir: &Path) -> Option<MeetingLanguage> {
 pub fn set_language(dir: &Path, language: MeetingLanguage) -> io::Result<()> {
     update(dir, |meta| {
         meta.language = language.id().to_owned();
+        Ok(())
+    })
+}
+
+/// The link the audio was imported from, if any.
+pub fn source(dir: &Path) -> Option<String> {
+    Some(metadata(dir).source).filter(|s| !s.trim().is_empty())
+}
+
+pub fn set_source(dir: &Path, url: &str) -> io::Result<()> {
+    update(dir, |meta| {
+        meta.source = url.trim().to_owned();
         Ok(())
     })
 }
@@ -157,6 +172,7 @@ fn save(dir: &Path, meta: &Metadata) -> io::Result<()> {
         && meta.topic.is_empty()
         && meta.merged.is_empty()
         && meta.language.is_empty()
+        && meta.source.is_empty()
     {
         return match fs::remove_file(dir.join(FILE)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -245,6 +261,25 @@ pub fn label(dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_is_kept_with_the_name() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        assert_eq!(source(dir), None);
+        write(dir, "Lecture").unwrap();
+        set_source(dir, "https://youtu.be/x").unwrap();
+        assert_eq!(source(dir).as_deref(), Some("https://youtu.be/x"));
+        assert_eq!(read(dir).as_deref(), Some("Lecture"));
+    }
+
+    #[test]
+    fn source_alone_keeps_the_file() {
+        let d = tempfile::tempdir().unwrap();
+        set_source(d.path(), "https://youtu.be/x").unwrap();
+        assert!(d.path().join(FILE).is_file());
+    }
+
     #[test]
     fn meeting_name_and_voice_names_share_the_file() {
         let dir = tempfile::tempdir().unwrap();
