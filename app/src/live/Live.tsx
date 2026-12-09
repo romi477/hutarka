@@ -118,6 +118,8 @@ function TranslateButton({
   /** Show the translation in a popover on hover (the column is hidden). */
   tip: boolean;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [hover, setHover] = useState(false);
   const [at, setAt] = useState<{ right: number; top: number; up: boolean } | null>(
     null,
   );
@@ -133,21 +135,28 @@ function TranslateButton({
         : "Translate this line";
   const shows = tip && (done || failed);
   const text = done ? cell.text : failed ? cell.error : null;
+  // The pointer may already rest on the button when the translation lands
+  // (the click started it): the popover then appears at that moment.
+  useLayoutEffect(() => {
+    const r = button.current?.getBoundingClientRect();
+    if (!hover || !shows || !r) {
+      setAt(null);
+      return;
+    }
+    setAt({
+      right: Math.max(8, window.innerWidth - r.right),
+      top: r.bottom + 4,
+      up: r.bottom > window.innerHeight * 0.6,
+    });
+  }, [hover, shows, text]);
   return (
     <>
       <button
+        ref={button}
         type="button"
         onClick={onTranslate}
-        onMouseEnter={(e) => {
-          if (!shows) return;
-          const r = e.currentTarget.getBoundingClientRect();
-          setAt({
-            right: Math.max(8, window.innerWidth - r.right),
-            top: r.bottom + 4,
-            up: r.bottom > window.innerHeight * 0.6,
-          });
-        }}
-        onMouseLeave={() => setAt(null)}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
         className={`flex h-5 w-5 shrink-0 items-center justify-center self-start rounded hover:opacity-100 ${
           done || queued || failed ? "" : "opacity-60"
         } ${queued ? "animate-pulse" : ""}`}
@@ -953,8 +962,11 @@ export function Live() {
   // A paragraph holds several lines: its translation is theirs together.
   const translationOf = (l: { n: number; members?: number[] }) =>
     combine((l.members ?? [l.n]).map((n) => translations[n]));
-  const translateRow = (l: { n: number; members?: number[] }) =>
+  const translateRow = (l: { n: number; members?: number[] }) => {
+    // The line is the one in focus now: outlined, as after a click on it.
+    setPickedKey(pickKey(l.n));
     (l.members ?? [l.n]).forEach(translateLine);
+  };
 
   // New lines keep the view at the end, unless scrolled up to read.
   useLayoutEffect(() => {
@@ -989,8 +1001,15 @@ export function Live() {
 
   // Select words in the text and the sound's cursor moves to where they were
   // said (the line, or the line of the paragraph, the selection starts in).
-  const selectToCursor = () => {
+  const selectToCursor = (e: React.MouseEvent) => {
     if (liveNow) return;
+    // A click on a control is not a selection: an old selection must not move
+    // the sound, and the view with it.
+    if (
+      e.target instanceof Element &&
+      e.target.closest("button, input, select, textarea, a, [role=menu]")
+    )
+      return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
     const { startContainer, startOffset } = sel.getRangeAt(0);
