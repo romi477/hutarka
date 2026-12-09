@@ -1,0 +1,26 @@
+# Changelog
+
+Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
+
+## 1.0.0 — 2026-12-09
+
+The core is done: selection translator, dictation, personal dictionary, meetings and the CLI cover what Hutarka was built for. From here on, fixes.
+
+### Added
+
+- **From YouTube link…** under **Record meeting**: paste a link to one video, pick **Auto** or **Russian**, and its sound becomes an ordinary meeting (`them.m4a` only, the video's title as the name, the link as `source` in `meeting.json`). Transcribe starts by itself; Find voices, voice names, Correct, Translate, the player, Copy and Export work as for a recorded meeting. Progress and **Cancel** in the **Import from YouTube** window. Needs `brew install yt-dlp`.
+
+### Fixed
+
+- Quitting Hutarka during an import stops the download and removes its temporary folder.
+- The meeting window keeps the second row of buttons (Text, Language, Transcribe, Correct, Paragraphs, Find voices) centered while Transcribe or Correct shows its progress.
+
+## 0.12.0 — 2026-12-09
+
+First published release.
+
+- **Selection translator**: ⌃⌥T on selected text, popup with a translation or a dictionary entry, Explain, Replace, Pin, a prompt per target language, history.
+- **Dictation**: double-tap Right ⌘ / Right ⌥ / Fn, local recognition (GigaAM v3, Parakeet Ultra, Whisper Turbo), the mode's prompt on Claude Haiku, paste with a target check, history.
+- **Personal dictionary**: `~/Hutarka/dictionary.txt`, local replacements of misheard words, hints for dictation prompts.
+- **Meetings**: microphone and system sound to two files, no bot; live transcript with echo cancelling; language chosen at the start; Transcribe after Stop; Find voices (Sortformer); Translate per line or automatically; Correct with Claude Haiku into separate files; Auto-stop, Mute; meeting window with player, Paragraphs, Copy and Markdown export.
+- **CLI** `hutarka`: `--to`, `--prompt`, `transcribe <file|meeting folder>` with `--dictionary`.

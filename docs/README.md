@@ -1,6 +1,6 @@
 # Hutarka documentation
 
-Hutarka is a private, local-first voice and translation tool for the Mac (Apple Silicon). Version 0.12.0. See the [project README](../README.md) for an overview and what is planned.
+Hutarka is a private, local-first voice and translation tool for the Mac (Apple Silicon). See the [project README](../README.md) for an overview and what is planned, and [CHANGELOG.md](../CHANGELOG.md) for the releases.
 
 This folder documents what exists and works today. Plans and design notes are not here.
 
