@@ -1,7 +1,20 @@
 //! From YouTube link…: a video's audio, downloaded with `yt-dlp`, becomes
 //! a meeting folder holding only `them.m4a`.
 
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::meeting::{folders, name};
+use crate::settings::MeetingLanguage;
+
+/// Downloads run in `<meetings>/.import-<ms>`: the dot keeps a half-done one
+/// out of History (only folders starting with a date count).
+const TMP_PREFIX: &str = ".import-";
 
 /// The link, trimmed and with a scheme, when it names one YouTube video
 /// (`watch?v=`, `youtu.be/`, `shorts/`, `live/`); playlists, channels and
@@ -118,6 +131,241 @@ pub fn parse_line(line: &str) -> Option<Event> {
         .map(|e| Event::Error(e.trim().to_owned()))
 }
 
+/// Moves the downloaded `tmp/them.m4a` into a new meeting folder for `now`,
+/// named after the video, with the language and link in `meeting.json`.
+/// Returns the final folder; `tmp` is removed.
+pub fn finish(
+    tmp: &Path,
+    root: &Path,
+    now: chrono::NaiveDateTime,
+    title: &str,
+    url: &str,
+    language: MeetingLanguage,
+) -> io::Result<PathBuf> {
+    let dir = folders::new_folder(root, now)?;
+    if let Err(e) = std::fs::rename(tmp.join("them.m4a"), dir.join("them.m4a")) {
+        folders::remove_if_empty(&dir);
+        return Err(e);
+    }
+    name::write(&dir, title)?;
+    name::set_language(&dir, language)?;
+    name::set_source(&dir, url)?;
+    let dir = name::rename(&dir)?;
+    let _ = std::fs::remove_dir_all(tmp);
+    Ok(dir)
+}
+
+/// Removes downloads left by a quit or a crash mid-import.
+pub fn clean_stale(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if entry.file_name().to_string_lossy().starts_with(TMP_PREFIX) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// What the Import window is told.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImportEvent {
+    Progress { percent: f32, title: Option<String> },
+    Done { folder: PathBuf },
+    Failed { error: String },
+    Cancelled,
+}
+
+/// The import running now, as the Import window shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ImportStatus {
+    pub url: String,
+    pub title: Option<String>,
+    pub percent: f32,
+}
+
+struct Job {
+    status: ImportStatus,
+    child: Option<Child>,
+    cancelled: bool,
+    error: Option<String>,
+}
+
+type OnEvent = Arc<dyn Fn(ImportEvent) + Send + Sync>;
+
+/// One import at a time.
+#[derive(Default)]
+pub struct Imports {
+    job: Arc<Mutex<Option<Job>>>,
+}
+
+fn lock(job: &Mutex<Option<Job>>) -> MutexGuard<'_, Option<Job>> {
+    job.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Imports {
+    pub fn status(&self) -> Option<ImportStatus> {
+        lock(&self.job).as_ref().map(|j| j.status.clone())
+    }
+
+    /// Starts downloading `url` with `ytdlp` into a meeting under `root`;
+    /// `on` hears progress and the end.
+    pub fn start(
+        &self,
+        ytdlp: PathBuf,
+        url: String,
+        language: MeetingLanguage,
+        root: PathBuf,
+        on: OnEvent,
+    ) -> Result<(), String> {
+        let mut slot = lock(&self.job);
+        if slot.is_some() {
+            return Err("An import is already running".into());
+        }
+        let stamp = chrono::Utc::now().timestamp_millis();
+        let tmp = root.join(format!("{TMP_PREFIX}{stamp}"));
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let child = spawn(&ytdlp, &url, &tmp).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&tmp);
+            format!("Could not start yt-dlp: {e}")
+        })?;
+        *slot = Some(Job {
+            status: ImportStatus {
+                url: url.clone(),
+                title: None,
+                percent: 0.0,
+            },
+            child: Some(child),
+            cancelled: false,
+            error: None,
+        });
+        drop(slot);
+        let job = self.job.clone();
+        std::thread::spawn(move || run(job, tmp, root, url, language, on));
+        Ok(())
+    }
+
+    /// Stops the download (yt-dlp and the ffmpeg it may run).
+    pub fn cancel(&self) {
+        if let Some(job) = lock(&self.job).as_mut() {
+            job.cancelled = true;
+            if let Some(child) = &job.child {
+                // Its own process group: the kill reaches ffmpeg too.
+                unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
+            }
+        }
+    }
+}
+
+fn spawn(ytdlp: &Path, url: &str, tmp: &Path) -> io::Result<Child> {
+    use std::os::unix::process::CommandExt;
+    let path = std::env::var("PATH").unwrap_or_default();
+    Command::new(ytdlp)
+        .args(args(url, tmp))
+        .env("PATH", format!("/opt/homebrew/bin:/usr/local/bin:{path}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+}
+
+/// Reads one of yt-dlp's outputs into the job, telling `on` about progress.
+fn read_output(job: &Mutex<Option<Job>>, out: impl Read, on: &OnEvent) {
+    for line in BufReader::new(out).lines().map_while(Result::ok) {
+        let Some(event) = parse_line(&line) else {
+            continue;
+        };
+        let mut slot = lock(job);
+        let Some(j) = slot.as_mut() else {
+            return;
+        };
+        match event {
+            Event::Title(t) => j.status.title = Some(t),
+            Event::Progress(p) => j.status.percent = p,
+            Event::Error(e) => {
+                j.error = Some(e);
+                continue;
+            }
+        }
+        let progress = ImportEvent::Progress {
+            percent: j.status.percent,
+            title: j.status.title.clone(),
+        };
+        drop(slot);
+        on(progress);
+    }
+}
+
+fn run(
+    job: Arc<Mutex<Option<Job>>>,
+    tmp: PathBuf,
+    root: PathBuf,
+    url: String,
+    language: MeetingLanguage,
+    on: OnEvent,
+) {
+    let (stdout, stderr) = {
+        let mut slot = lock(&job);
+        let mut child = slot.as_mut().and_then(|j| j.child.as_mut());
+        (
+            child.as_mut().and_then(|c| c.stdout.take()),
+            child.and_then(|c| c.stderr.take()),
+        )
+    };
+    let errors = stderr.map(|err| {
+        let (job, on) = (job.clone(), on.clone());
+        std::thread::spawn(move || read_output(&job, err, &on))
+    });
+    if let Some(out) = stdout {
+        read_output(&job, out, &on);
+    }
+    if let Some(errors) = errors {
+        let _ = errors.join();
+    }
+    let exit = loop {
+        let mut slot = lock(&job);
+        match slot
+            .as_mut()
+            .and_then(|j| j.child.as_mut())
+            .map(Child::try_wait)
+        {
+            Some(Ok(None)) => {}
+            Some(Ok(Some(status))) => break status.code(),
+            _ => break None,
+        }
+        drop(slot);
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let Some(done) = lock(&job).take() else {
+        return;
+    };
+    let event = if done.cancelled {
+        ImportEvent::Cancelled
+    } else if exit == Some(0) && tmp.join("them.m4a").is_file() {
+        let title = done.status.title.unwrap_or_else(|| "YouTube".into());
+        let now = chrono::Local::now().naive_local();
+        match finish(&tmp, &root, now, &title, &url, language) {
+            Ok(folder) => ImportEvent::Done { folder },
+            Err(e) => ImportEvent::Failed {
+                error: format!("Could not save the audio: {e}"),
+            },
+        }
+    } else {
+        ImportEvent::Failed {
+            error: done.error.unwrap_or_else(|| match exit {
+                Some(code) => format!("yt-dlp failed (exit {code})"),
+                None => "yt-dlp stopped".into(),
+            }),
+        }
+    };
+    if !matches!(event, ImportEvent::Done { .. }) {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    on(event);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +441,182 @@ mod tests {
             args.last().map(String::as_str),
             Some("https://youtu.be/abc")
         );
+    }
+
+    use crate::settings::MeetingLanguage;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn at() -> chrono::NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 9)
+            .unwrap()
+            .and_hms_opt(10, 15, 0)
+            .unwrap()
+    }
+
+    fn tmp_with_audio(root: &Path) -> PathBuf {
+        let tmp = root.join(".import-1");
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("them.m4a"), "x").unwrap();
+        tmp
+    }
+
+    #[test]
+    fn finish_makes_a_named_meeting() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let tmp = tmp_with_audio(root);
+        let dir = finish(
+            &tmp,
+            root,
+            at(),
+            "Lecture one",
+            "https://youtu.be/x",
+            MeetingLanguage::Russian,
+        )
+        .unwrap();
+        assert_eq!(dir, root.join("2026-12-09_1015_Lecture one"));
+        assert!(dir.join("them.m4a").is_file());
+        assert!(!dir.join("me.m4a").exists());
+        let name = crate::meeting::name::read(&dir);
+        assert_eq!(name.as_deref(), Some("Lecture one"));
+        let source = crate::meeting::name::source(&dir);
+        assert_eq!(source.as_deref(), Some("https://youtu.be/x"));
+        let language = crate::meeting::name::language(&dir);
+        assert_eq!(language, Some(MeetingLanguage::Russian));
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn finish_cleans_a_slash_title() {
+        let d = tempfile::tempdir().unwrap();
+        let tmp = tmp_with_audio(d.path());
+        let dir = finish(&tmp, d.path(), at(), "a/b: c", "u", MeetingLanguage::Auto).unwrap();
+        assert_eq!(dir, d.path().join("2026-12-09_1015_a-b- c"));
+    }
+
+    #[test]
+    fn clean_stale_leaves_meetings() {
+        let d = tempfile::tempdir().unwrap();
+        tmp_with_audio(d.path());
+        std::fs::create_dir(d.path().join("2026-12-09_1015")).unwrap();
+        clean_stale(d.path());
+        assert!(!d.path().join(".import-1").exists());
+        assert!(d.path().join("2026-12-09_1015").is_dir());
+    }
+
+    /// A stand-in for yt-dlp: `body` runs with `$dir` set to the `-o` folder.
+    fn fake(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("yt-dlp");
+        let script = format!(
+            "#!/bin/sh\nout=\"\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = \"-o\" ] && out=\"$2\"; shift; done\ndir=$(dirname \"$out\")\n{body}\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn start(
+        imports: &Imports,
+        ytdlp: PathBuf,
+        root: &Path,
+    ) -> (Result<(), String>, mpsc::Receiver<ImportEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let started = imports.start(
+            ytdlp,
+            "https://youtu.be/x".into(),
+            MeetingLanguage::Auto,
+            root.to_owned(),
+            Arc::new(move |e| {
+                let _ = tx.send(e);
+            }),
+        );
+        (started, rx)
+    }
+
+    fn last(rx: &mpsc::Receiver<ImportEvent>) -> Vec<ImportEvent> {
+        let mut all = Vec::new();
+        while let Ok(e) = rx.recv_timeout(Duration::from_secs(5)) {
+            let end = !matches!(e, ImportEvent::Progress { .. });
+            all.push(e);
+            if end {
+                break;
+            }
+        }
+        all
+    }
+
+    fn imports_left(root: &Path) -> usize {
+        std::fs::read_dir(root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".import-"))
+            .count()
+    }
+
+    #[test]
+    fn import_reports_progress_then_done() {
+        let bin = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ytdlp = fake(
+            bin.path(),
+            "echo 'TITLE T'\necho 'PROGRESS  50.0%' >&2\nprintf x > \"$dir/them.m4a\"",
+        );
+        let imports = Imports::default();
+        let (started, rx) = start(&imports, ytdlp, root.path());
+        started.unwrap();
+        let events = last(&rx);
+        assert!(events.contains(&ImportEvent::Progress {
+            percent: 50.0,
+            title: Some("T".into())
+        }));
+        let Some(ImportEvent::Done { folder }) = events.last() else {
+            panic!("{events:?}");
+        };
+        assert!(folder.join("them.m4a").is_file());
+        assert!(
+            folder.to_string_lossy().ends_with("_T"),
+            "{}",
+            folder.display()
+        );
+        assert_eq!(imports_left(root.path()), 0);
+        assert!(imports.status().is_none());
+    }
+
+    #[test]
+    fn failed_import_leaves_nothing() {
+        let bin = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ytdlp = fake(bin.path(), "echo 'ERROR: Private video' >&2\nexit 1");
+        let imports = Imports::default();
+        let (started, rx) = start(&imports, ytdlp, root.path());
+        started.unwrap();
+        assert_eq!(
+            last(&rx).last(),
+            Some(&ImportEvent::Failed {
+                error: "Private video".into()
+            })
+        );
+        assert_eq!(imports_left(root.path()), 0);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn cancel_kills_the_download_and_a_second_is_refused() {
+        let bin = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ytdlp = fake(bin.path(), "echo 'TITLE T'\nsleep 30 & wait");
+        let imports = Imports::default();
+        let (started, rx) = start(&imports, ytdlp.clone(), root.path());
+        started.unwrap();
+        let (second, _rx2) = start(&imports, ytdlp, root.path());
+        assert_eq!(second, Err("An import is already running".into()));
+        std::thread::sleep(Duration::from_millis(300));
+        let begun = std::time::Instant::now();
+        imports.cancel();
+        assert_eq!(last(&rx).last(), Some(&ImportEvent::Cancelled));
+        assert!(begun.elapsed() < Duration::from_secs(2));
+        assert_eq!(imports_left(root.path()), 0);
     }
 }
