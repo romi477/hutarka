@@ -382,26 +382,60 @@ impl Meetings {
         status
     }
 
+    /// Saves the name; the folder moves to match it unless the meeting is
+    /// still recording or being handed to the queue.
     pub fn set_name(&self, dir: &Path, name: &str) -> Result<PathBuf, String> {
         let mut inner = self.lock();
-        if inner.finishing_jobs.contains(dir) {
-            return Err("Wait for the transcription to finish".into());
-        }
         name::write(dir, name).map_err(|e| format!("Cannot save meeting name: {e}"))?;
         let result = if let Some(m) = inner.state.as_mut().filter(|m| m.dir == dir) {
             let trimmed = name.trim();
             m.name = (!trimmed.is_empty()).then(|| trimmed.to_owned());
             Ok(dir.to_owned())
         } else {
-            name::rename(dir)
-                .inspect(|new_dir| {
-                    if inner.last_dir.as_deref() == Some(dir) {
-                        inner.last_dir = Some(new_dir.clone());
-                    }
-                })
-                .map_err(|e| format!("Cannot rename meeting folder: {e}"))
+            Self::move_to_name(&mut inner, dir)
         };
         drop(inner);
+        self.finish_rename(dir, result)
+    }
+
+    /// Saves the name and leaves the folder where it is: for a meeting a job
+    /// is reading or writing by path. `sync_folder` moves it later.
+    pub fn set_name_only(&self, dir: &Path, name: &str) -> Result<(), String> {
+        let inner = self.lock();
+        name::write(dir, name).map_err(|e| format!("Cannot save meeting name: {e}"))?;
+        drop(inner);
+        (self.on_change)();
+        Ok(())
+    }
+
+    /// Moves a finished meeting's folder to match its saved name. The caller
+    /// has made sure no job works in the folder.
+    pub fn sync_folder(&self, dir: &Path) -> Result<PathBuf, String> {
+        let mut inner = self.lock();
+        let result = Self::move_to_name(&mut inner, dir);
+        drop(inner);
+        self.finish_rename(dir, result)
+    }
+
+    fn move_to_name(inner: &mut Inner, dir: &Path) -> Result<PathBuf, String> {
+        if inner.state.as_ref().is_some_and(|m| m.dir == dir) || inner.finishing_jobs.contains(dir)
+        {
+            return Ok(dir.to_owned());
+        }
+        name::rename(dir)
+            .inspect(|new_dir| {
+                if inner.last_dir.as_deref() == Some(dir) {
+                    inner.last_dir = Some(new_dir.clone());
+                }
+            })
+            .map_err(|e| format!("Cannot rename meeting folder: {e}"))
+    }
+
+    fn finish_rename(
+        &self,
+        dir: &Path,
+        result: Result<PathBuf, String>,
+    ) -> Result<PathBuf, String> {
         if let Ok(new_dir) = &result {
             self.report_move(dir, new_dir);
         }
@@ -2149,8 +2183,26 @@ exit 0
         let rename = meetings.set_name(&dir, "Changed");
         release.send(()).unwrap();
         thread.join().unwrap();
-        assert_eq!(rename.unwrap_err(), "Wait for the transcription to finish");
+        // The name is saved, the folder stays until the queue owns it.
+        assert_eq!(rename.unwrap(), dir);
+        assert_eq!(name::read(&dir).as_deref(), Some("Changed"));
+        assert!(dir.is_dir());
         assert!(meetings.set_name(&dir, "Changed").unwrap().is_dir());
+    }
+
+    #[test]
+    fn a_name_saved_without_moving_moves_the_folder_later() {
+        let f = fake(Opts::default());
+        f.meetings.start().unwrap();
+        f.meetings.stop();
+        let dir = f.meetings.status().last_dir.unwrap();
+        f.meetings.set_name_only(&dir, "Later").unwrap();
+        assert_eq!(name::read(&dir).as_deref(), Some("Later"));
+        assert!(dir.is_dir());
+        let moved = f.meetings.sync_folder(&dir).unwrap();
+        assert!(moved.to_string_lossy().ends_with("_Later"));
+        assert!(moved.is_dir() && !dir.exists());
+        assert_eq!(f.meetings.status().last_dir, Some(moved));
     }
 
     #[test]

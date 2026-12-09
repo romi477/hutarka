@@ -55,18 +55,12 @@ type Translation = {
   error?: string | null;
 };
 
-function TranslationCell({
-  cell,
-  onTranslate,
-}: {
-  cell: Translation | undefined;
-  onTranslate: () => void;
-}) {
+function TranslationCell({ cell }: { cell: Translation | undefined }) {
   const failed = cell?.state === "error";
   return (
-    <div className="flex items-start gap-2 px-4 py-1.5 leading-snug">
+    <div className="px-4 py-1.5 leading-snug">
       <div
-        className="selectable min-w-0 flex-1 whitespace-pre-wrap text-[13px]"
+        className="selectable min-w-0 whitespace-pre-wrap text-[13px]"
         role={failed ? "alert" : undefined}
         style={{
           color:
@@ -88,19 +82,106 @@ function TranslationCell({
               ? cell.error
               : ""}
       </div>
-      {(!cell || failed) && (
-        <button
-          type="button"
-          onClick={onTranslate}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-60 hover:opacity-100"
-          style={{ color: "var(--fg-2)" }}
-          title={failed ? "Retry" : "Translate this line"}
-          aria-label={failed ? "Retry" : "Translate this line"}
-        >
-          <Icon name={failed ? "retry" : "translate"} />
-        </button>
-      )}
     </div>
+  );
+}
+
+/** One translation for a row that may hold several lines (a paragraph): done
+ * when every line is, else queued, failed or what is there so far. */
+function combine(cells: (Translation | undefined)[]): Translation | undefined {
+  const done = cells.filter((c) => c?.state === "done");
+  if (done.length === cells.length)
+    return {
+      state: "done",
+      text: done.map((c) => c?.text ?? "").join(" "),
+    };
+  if (cells.some((c) => c?.state === "queued")) return { state: "queued" };
+  const failed = cells.find((c) => c?.state === "error");
+  if (failed) return failed;
+  return done.length > 0
+    ? { state: "done", text: done.map((c) => c?.text ?? "").join(" ") }
+    : undefined;
+}
+
+/**
+ * The translate button of a line, in its own cell: it works with the
+ * translation column hidden too. In the brand color once the line has a
+ * translation; without the column, hovering it shows that translation.
+ */
+function TranslateButton({
+  cell,
+  onTranslate,
+  tip,
+}: {
+  cell: Translation | undefined;
+  onTranslate: () => void;
+  /** Show the translation in a popover on hover (the column is hidden). */
+  tip: boolean;
+}) {
+  const [at, setAt] = useState<{ right: number; top: number; up: boolean } | null>(
+    null,
+  );
+  const failed = cell?.state === "error";
+  const done = cell?.state === "done";
+  const queued = cell?.state === "queued";
+  const label = failed
+    ? "Retry"
+    : done
+      ? "Translate again"
+      : queued
+        ? "Translating…"
+        : "Translate this line";
+  const shows = tip && (done || failed);
+  const text = done ? cell.text : failed ? cell.error : null;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={onTranslate}
+        onMouseEnter={(e) => {
+          if (!shows) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt({
+            right: Math.max(8, window.innerWidth - r.right),
+            top: r.bottom + 4,
+            up: r.bottom > window.innerHeight * 0.6,
+          });
+        }}
+        onMouseLeave={() => setAt(null)}
+        className={`flex h-5 w-5 shrink-0 items-center justify-center self-start rounded hover:opacity-100 ${
+          done || queued || failed ? "" : "opacity-60"
+        } ${queued ? "animate-pulse" : ""}`}
+        style={{
+          color: failed
+            ? "var(--warn)"
+            : done || queued
+              ? "var(--accent)"
+              : "var(--fg-2)",
+        }}
+        title={shows ? undefined : label}
+        aria-label={label}
+      >
+        <Icon name={failed ? "retry" : "translate"} />
+      </button>
+      {shows && at && text && (
+        <div
+          role="tooltip"
+          className="selectable pointer-events-none fixed z-30 max-w-[22rem] whitespace-pre-wrap rounded-md border px-3 py-2 text-[13px] leading-snug shadow-lg"
+          style={{
+            right: at.right,
+            ...(at.up
+              ? { bottom: window.innerHeight - at.top + 28 }
+              : { top: at.top }),
+            background: "var(--bg-solid)",
+            borderColor: "var(--line)",
+            color: failed ? "var(--warn)" : "var(--fg)",
+            fontSize: failed ? 12 : undefined,
+          }}
+        >
+          {text}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -238,6 +319,9 @@ function Row({
   editable,
   mark,
   picked,
+  translation,
+  onTranslate,
+  tip,
   onPlay,
 }: {
   line: LiveLine;
@@ -252,6 +336,11 @@ function Row({
   mark: "playing" | "cursor" | null;
   /** The user clicked this line: a light outline. */
   picked: boolean;
+  /** The line's translation as the window knows it. */
+  translation: Translation | undefined;
+  onTranslate: () => void;
+  /** Hovering the translate button shows the translation (column hidden). */
+  tip: boolean;
   /** Missing while the meeting records: nothing plays then. */
   onPlay?: (ms: number) => void;
 }) {
@@ -321,6 +410,7 @@ function Row({
       >
         {line.text}
       </div>
+      <TranslateButton cell={translation} onTranslate={onTranslate} tip={tip} />
     </div>
   );
 }
@@ -366,122 +456,96 @@ function useLineStarts() {
   }, []);
 }
 
-function MeetingName({
+/**
+ * The meeting's own fields in one panel under the pencil: its name and its
+ * context (typed here) and whatever settings the window passes as children
+ * (language, Chunk every). `commit` is filled with "save what was typed, and
+ * close the panel when the saving worked": what Enter, the pencil and a click
+ * outside do; a refused value stays in its field with the reason.
+ */
+function MeetingPanel({
   folder,
   name,
-  onDone,
+  topic,
   commit,
+  onClose,
+  children,
 }: {
   folder: string;
   name: string | null;
-  /** The name was saved with Enter, or Esc left it: the window folds the field away. */
-  onDone: () => void;
-  /** Filled with "save, and fold the field away after a save that worked":
-   * what the Name button does, the way Enter does. */
+  topic: string | null;
   commit: React.MutableRefObject<(() => void) | null>;
+  onClose: () => void;
+  children: React.ReactNode;
 }) {
-  const [draft, setDraft] = useState(name ?? "");
+  const [nameDraft, setNameDraft] = useState(name ?? "");
+  const [topicDraft, setTopicDraft] = useState(topic ?? "");
   const [error, setError] = useState("");
-  // The name changed (saved here, or renamed elsewhere): the field says so.
-  useEffect(() => setDraft(name ?? ""), [name]);
-  const save = (done: boolean) => {
-    if (draft.trim() === (name ?? "")) {
-      setDraft(name ?? "");
-      if (done) onDone();
-      return;
+  // Saved here, or changed elsewhere: the fields say so.
+  useEffect(() => setNameDraft(name ?? ""), [name]);
+  useEffect(() => setTopicDraft(topic ?? ""), [topic]);
+  const save = async (): Promise<boolean> => {
+    try {
+      // The context first: a new name moves the meeting's folder.
+      if (topicDraft.trim() !== (topic ?? ""))
+        await live.setTopic(folder, topicDraft);
+      if (nameDraft.trim() !== (name ?? ""))
+        await live.setName(folder, nameDraft);
+      setError("");
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
     }
-    live
-      .setName(folder, draft)
-      .then(() => {
-        setDraft(draft.trim());
-        if (done) onDone();
-      })
-      .catch((e) => setError(String(e)));
   };
   useEffect(() => {
-    commit.current = () => save(true);
+    commit.current = () => {
+      void save().then((ok) => ok && onClose());
+    };
     return () => {
       commit.current = null;
     };
   });
-  return (
-    <>
-      <input
-        aria-label="Meeting name"
-        placeholder="Name this meeting"
-        value={draft}
-        autoFocus
-        className="inline-field w-full rounded px-2 py-1 text-[13px] font-semibold"
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setError("");
-        }}
-        onBlur={() => save(false)}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === "Enter") save(true);
-          else if (e.key === "Escape") onDone();
-        }}
-      />
-      {error && (
-        <div
-          role="alert"
-          className="text-[12px]"
-          style={{ color: "var(--warn)" }}
-        >
-          {error}
-        </div>
-      )}
-    </>
-  );
-}
-
-function MeetingTopic({
-  folder,
-  topic,
-  onEmpty,
-}: {
-  folder: string;
-  topic: string | null;
-  /** The field was left with nothing in it: the window folds it away again. */
-  onEmpty: () => void;
-}) {
-  const [draft, setDraft] = useState(topic ?? "");
-  const [error, setError] = useState("");
-  const save = () => {
-    if (draft.trim() === (topic ?? "")) {
-      setDraft(topic ?? "");
-      if (!draft.trim()) onEmpty();
-      return;
-    }
-    live
-      .setTopic(folder, draft)
-      .then(() => {
-        setDraft(draft.trim());
-        if (!draft.trim()) onEmpty();
-      })
-      .catch((e) => setError(String(e)));
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) commit.current?.();
   };
+  const field =
+    "inline-field w-full rounded px-2 py-1 text-[12px] disabled:opacity-50";
   return (
-    <>
-      <input
-        aria-label="Meeting context"
-        placeholder="What is it about? Helps translation with names and terms"
-        title="Sent with each line to the translation; lines already translated stay as they are"
-        maxLength={300}
-        value={draft}
-        autoFocus={!topic}
-        className="inline-field w-full rounded px-2 py-1 text-[12px]"
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setError("");
-        }}
-        onBlur={save}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing)
-            e.currentTarget.blur();
-        }}
-      />
+    <div className="flex flex-col gap-2 text-[12px]">
+      <label className="flex flex-col gap-0.5">
+        Name
+        <input
+          aria-label="Meeting name"
+          placeholder="Name this meeting"
+          title="Also the window's title and the meeting's folder"
+          value={nameDraft}
+          autoFocus
+          className={field}
+          onChange={(e) => {
+            setNameDraft(e.target.value);
+            setError("");
+          }}
+          onKeyDown={onKeyDown}
+        />
+      </label>
+      <label className="flex flex-col gap-0.5">
+        Context
+        <input
+          aria-label="Meeting context"
+          placeholder="What is it about? Helps translation with names and terms"
+          title="Sent with each line to the translation; lines already translated stay as they are"
+          maxLength={300}
+          value={topicDraft}
+          className={field}
+          onChange={(e) => {
+            setTopicDraft(e.target.value);
+            setError("");
+          }}
+          onKeyDown={onKeyDown}
+        />
+      </label>
+      {children}
       {error && (
         <div
           role="alert"
@@ -491,7 +555,7 @@ function MeetingTopic({
           {error}
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -521,18 +585,33 @@ export function Live() {
   const [atEnd, setAtEnd] = useState(true);
   const [language, setLanguage] = useState<MeetingLanguage | null>(null);
   const [cut, setCut] = useState<number | null>(null);
-  // The meeting's context field: shown while its button is pressed. Without
-  // a choice for this meeting it shows when the meeting has a context.
-  const [contextPref, setContextPref] = useState<{
-    folder: string;
-    shown: boolean;
-  } | null>(null);
   // The line the user clicked (meeting, text and line number), outlined in
   // its cell and in the translation's.
   const [pickedKey, setPickedKey] = useState<string | null>(null);
-  // The meeting's name field: shown while its button is pressed.
-  const [nameOpen, setNameOpen] = useState(false);
-  const commitName = useRef<(() => void) | null>(null);
+  // The pencil's panel (name, context, language, Chunk every): it floats over
+  // the window, so nothing moves. A click outside it saves and puts it away
+  // (it stays, with the reason, when a value is refused); Esc puts it away
+  // without saving.
+  const [panelOpen, setPanelOpen] = useState(false);
+  const panelBox = useRef<HTMLDivElement>(null);
+  const commitPanel = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!panelOpen) return;
+    const away = (e: MouseEvent) => {
+      if (panelBox.current?.contains(e.target as Node)) return;
+      if (commitPanel.current) commitPanel.current();
+      else setPanelOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPanelOpen(false);
+    };
+    window.addEventListener("mousedown", away);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("mousedown", away);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [panelOpen]);
   const lineStarts = useLineStarts();
   const player = useRef<PlayerHandle>(null);
   // The sound's cursor: where it is (the line is found in the text shown, so
@@ -871,6 +950,12 @@ export function Live() {
     );
   };
 
+  // A paragraph holds several lines: its translation is theirs together.
+  const translationOf = (l: { n: number; members?: number[] }) =>
+    combine((l.members ?? [l.n]).map((n) => translations[n]));
+  const translateRow = (l: { n: number; members?: number[] }) =>
+    (l.members ?? [l.n]).forEach(translateLine);
+
   // New lines keep the view at the end, unless scrolled up to read.
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -1022,16 +1107,6 @@ export function Live() {
     ? status.elapsedMs +
       (status.state === "recording" ? Math.max(0, now - statusAt.current) : 0)
     : status?.durationMs;
-  const contextOpen =
-    contextPref && contextPref.folder === status?.folder
-      ? contextPref.shown
-      : !!status?.topic;
-  const setContextOpen = (shown: boolean) =>
-    setContextPref(status ? { folder: status.folder, shown } : null);
-  // Pressing the button blurs an empty field, which folds it away before the
-  // click arrives; the click must then not open it again. So the click acts
-  // on what was shown when the press began.
-  const contextAtPress = useRef<boolean | null>(null);
   const soundFolded = !(
     soundPref ?? !(liveNow && status?.mode === "live")
   );
@@ -1090,7 +1165,6 @@ export function Live() {
   const button = "btn h-6 rounded-md px-2 text-[12px]";
   // Audio only has no controls of its own while it records.
   const hasControls = !!status?.folder && (!liveNow || status.mode === "live");
-
   return (
     <div
       className="flex h-screen flex-col"
@@ -1112,113 +1186,38 @@ export function Live() {
         )}
         {status?.folder && (
           <div className="-mx-1.5 flex items-start gap-1">
-            <ToggleButton
-              icon="name"
-              label="Name: change the meeting's name (it is also the window's title)"
-              on={nameOpen}
-              // Keep the focus in the field: a blur would save the name a
-              // second time, and the click saves it the way Enter does (the
-              // field stays, with the error, when the name is refused).
-              onMouseDown={(e) => e.preventDefault()}
-              onToggle={() =>
-                nameOpen && commitName.current
-                  ? commitName.current()
-                  : setNameOpen(!nameOpen)
-              }
-            />
-            <ToggleButton
-              icon="context"
-              label="Context: say what the meeting is about; names and terms help the translation"
-              on={contextOpen}
-              onMouseDown={() => {
-                contextAtPress.current = contextOpen;
-              }}
-              onMouseLeave={() => {
-                contextAtPress.current = null;
-              }}
-              onToggle={() => {
-                setContextOpen(!(contextAtPress.current ?? contextOpen));
-                contextAtPress.current = null;
-              }}
-            />
-            <ToggleButton
-              icon="sound"
-              label="Sound: one strip for you and one for the other side, with a player"
-              on={!soundFolded}
-              onToggle={() => toggleSound(soundFolded)}
-            />
-            <ToggleButton
-              icon="timer"
-              label="Auto-stop: stop the recording after 5 minutes without sound from either side. Your microphone counts unless it is muted. This meeting's own choice, over Settings › Audio capture."
-              on={liveNow && status.autostop}
-              disabled={!liveNow}
-              onToggle={() =>
-                live
-                  .setAutostop(!status.autostop)
-                  .catch((err) => setError(String(err)))
-              }
-            />
-            <ToggleButton
-              icon="translate"
-              label="Translate: show a translation next to every line"
-              on={translateOn}
-              onToggle={() => chooseTranslate({ on: !translateOn })}
-            />
-            {hasControls ? (
-              <div className="tools-clip tools-centered min-w-0 flex-1">
-              <div className="tools" ref={lineStarts}>
-        {!liveNow && status?.sources.length === 2 && (
-          <label
-            className="tool text-[12px]"
-            title="Which text to show. Live: recognized piece by piece during the call. Transcribed: recognized from the whole recording by Transcribe, usually better."
-          >
-            Text
-            <select
-              value={source}
-              onChange={(e) => load(e.target.value as TranscriptSource)}
-              className="h-6 rounded-md border px-1.5 text-[12px]"
-              style={{
-                background: "var(--field)",
-                borderColor: "var(--border)",
-              }}
-            >
-              {status.sources.map((src) => (
-                <option key={src} value={src}>
-                  {src === "live" ? "Live" : "Transcribed"}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {liveNow && status.mode === "live" && cut != null && (
-          <label
-            className="tool text-[12px]"
-            title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
-          >
-            Chunk every
-            <select
-              value={cut}
-              onChange={(e) => chooseCut(Number(e.target.value))}
-              className="h-6 rounded-md border px-1.5 text-[12px]"
-              style={{
-                background: "var(--field)",
-                borderColor: "var(--border)",
-              }}
-            >
-              {(CUTS.includes(cut)
-                ? CUTS
-                : [...CUTS, cut].sort((a, b) => a - b)
-              ).map((c) => (
-                <option key={c} value={c}>
-                  {c} s
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+            <div className="relative" ref={panelBox}>
+              <ToggleButton
+                icon="name"
+                label="Name, context and language of this meeting"
+                on={panelOpen}
+                // Keep the focus where it is: the click saves what was typed.
+                onMouseDown={(e) => e.preventDefault()}
+                onToggle={() =>
+                  panelOpen && commitPanel.current
+                    ? commitPanel.current()
+                    : setPanelOpen(!panelOpen)
+                }
+              />
+              {panelOpen && (
+                <div
+                  className="absolute left-0 top-full z-20 mt-1 w-[22rem] max-w-[calc(100vw-2rem)] rounded-md border p-3 shadow-lg"
+                  style={{
+                    background: "var(--bg-solid)",
+                    borderColor: "var(--border)",
+                  }}
+                >
+                  <MeetingPanel
+                    key={status.folder}
+                    folder={status.folder}
+                    name={status.name}
+                    topic={status.topic}
+                    commit={commitPanel}
+                    onClose={() => setPanelOpen(false)}
+                  >
         {chosen && status?.folder && (!liveNow || status.mode === "live") && (
           <label
-            className="tool text-[12px]"
+            className="flex items-center justify-between gap-3 text-[12px]"
             title="Meeting language: the speech recognition model for both tracks"
           >
             Language
@@ -1251,8 +1250,104 @@ export function Live() {
             </select>
           </label>
         )}
+        {liveNow && status.mode === "live" && cut != null && (
+          <label
+            className="flex items-center justify-between gap-3 text-[12px]"
+            title="When people talk without pauses, text still comes at least this often. Shorter: sooner; longer: the model hears more at once and reads it better. Applies at once."
+          >
+            Chunk every
+            <select
+              value={cut}
+              onChange={(e) => chooseCut(Number(e.target.value))}
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{
+                background: "var(--field)",
+                borderColor: "var(--border)",
+              }}
+            >
+              {(CUTS.includes(cut)
+                ? CUTS
+                : [...CUTS, cut].sort((a, b) => a - b)
+              ).map((c) => (
+                <option key={c} value={c}>
+                  {c} s
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+                  </MeetingPanel>
+                </div>
+              )}
+            </div>
+            <ToggleButton
+              icon="sound"
+              label="Sound: one strip for you and one for the other side, with a player"
+              on={!soundFolded}
+              onToggle={() => toggleSound(soundFolded)}
+            />
+            <ToggleButton
+              icon="timer"
+              label="Auto-stop: stop the recording after 5 minutes without sound from either side. Your microphone counts unless it is muted. This meeting's own choice, over Settings › Audio capture."
+              on={liveNow && status.autostop}
+              disabled={!liveNow}
+              onToggle={() =>
+                live
+                  .setAutostop(!status.autostop)
+                  .catch((err) => setError(String(err)))
+              }
+            />
+            <ToggleButton
+              icon="translate"
+              label="Translate: show a translation next to every line"
+              on={translateOn}
+              onToggle={() => chooseTranslate({ on: !translateOn })}
+            />
+            <span className="flex-1" />
+            <span
+              className="mt-1 max-w-[30%] shrink-0 truncate text-right text-[11px] tabular-nums"
+              style={{ color: "var(--muted)" }}
+              title={details}
+            >
+              {details}
+            </span>
+            <ToggleButton
+              icon="pin"
+              label="Pin: keep above other windows, on every Space"
+              on={pinned}
+              onToggle={togglePin}
+            />
+          </div>
+        )}
+        {hasControls && !liveNow && (
+          <div className="-mx-1.5">
+              <div className="tools-clip tools-centered min-w-0">
+              <div className="tools" ref={lineStarts}>
+        {!liveNow && status?.sources.length === 2 && (
+          <label
+            className="tool text-[12px]"
+            title="Which text to show. Live: recognized piece by piece during the call. Transcribed: recognized from the whole recording by Transcribe, usually better."
+          >
+            Text
+            <select
+              value={source}
+              onChange={(e) => load(e.target.value as TranscriptSource)}
+              className="h-6 rounded-md border px-1.5 text-[12px]"
+              style={{
+                background: "var(--field)",
+                borderColor: "var(--border)",
+              }}
+            >
+              {status.sources.map((src) => (
+                <option key={src} value={src}>
+                  {src === "live" ? "Live" : "Transcribed"}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {!liveNow && status?.folder && (
-          <div className="tool">
+          <div className="tool tool-bare">
             <ToggleButton
               icon="transcribe"
               label={
@@ -1333,16 +1428,15 @@ export function Live() {
         )}
         {!liveNow && status?.voices === "none" && (
           <div className="tool">
-            <button
-              className={button}
+            <IconButton
+              icon="voices"
+              label="Find voices: tell the speakers apart (a local model; it takes a minute or two)"
               disabled={busy}
               onClick={() => {
                 setError("");
                 transcribe.findVoices(status.folder).catch((e) => setError(String(e)));
               }}
-            >
-              Find voices
-            </button>
+            />
           </div>
         )}
         {!liveNow && status?.folder && passRuns && !busy && (
@@ -1370,40 +1464,7 @@ export function Live() {
         )}
               </div>
               </div>
-            ) : (
-              <span className="flex-1" />
-            )}
-            <span
-              className="mt-1 max-w-[30%] shrink-0 truncate text-right text-[11px] tabular-nums"
-              style={{ color: "var(--muted)" }}
-              title={details}
-            >
-              {details}
-            </span>
-            <ToggleButton
-              icon="pin"
-              label="Pin: keep above other windows, on every Space"
-              on={pinned}
-              onToggle={togglePin}
-            />
           </div>
-        )}
-        {status?.folder && nameOpen && (
-          <MeetingName
-            key={status.folder}
-            folder={status.folder}
-            name={status.name}
-            onDone={() => setNameOpen(false)}
-            commit={commitName}
-          />
-        )}
-        {status?.folder && contextOpen && (
-          <MeetingTopic
-            key={JSON.stringify([status.folder, status.topic])}
-            folder={status.folder}
-            topic={status.topic}
-            onEmpty={() => setContextOpen(false)}
-          />
         )}
       </div>
       {!busy && status?.voices === "parts" && (
@@ -1573,6 +1634,9 @@ export function Live() {
                   editable={!liveNow}
                   mark={markOf(l)}
                   picked={false}
+                  translation={translationOf(l)}
+                  onTranslate={() => translateRow(l)}
+                  tip={false}
                   onPlay={liveNow ? undefined : playLine}
                 />
                 <div
@@ -1580,10 +1644,7 @@ export function Live() {
                   className="border-l"
                   style={{ borderColor: "var(--line)" }}
                 >
-                  <TranslationCell
-                    cell={translations[l.n]}
-                    onTranslate={() => translateLine(l.n)}
-                  />
+                  <TranslationCell cell={translationOf(l)} />
                 </div>
               </div>
             ) : (
@@ -1596,6 +1657,9 @@ export function Live() {
                 editable={!liveNow}
                 mark={markOf(l)}
                 picked={pickedKey === pickKey(l.n)}
+                translation={translationOf(l)}
+                onTranslate={() => translateRow(l)}
+                tip
                 onPlay={liveNow ? undefined : playLine}
               />
             ),

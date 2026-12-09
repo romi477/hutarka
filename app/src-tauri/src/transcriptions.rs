@@ -104,6 +104,8 @@ type Runner = dyn Fn(&Path, &JobKind, &dyn Fn() -> bool, &dyn Fn(Progress)) -> R
     + Send
     + Sync;
 type Emit = dyn Fn(JobStatus) + Send + Sync;
+/// Called with the folder after one of its jobs ended.
+pub type Settled = dyn Fn(&Path) + Send + Sync;
 
 #[derive(Clone)]
 pub struct Transcriptions {
@@ -112,6 +114,7 @@ pub struct Transcriptions {
     submission: Arc<Mutex<()>>,
     runner: Arc<Runner>,
     emit: Arc<Emit>,
+    settled: Arc<Settled>,
 }
 
 impl Transcriptions {
@@ -121,7 +124,8 @@ impl Transcriptions {
         dictionary: Arc<crate::dictionary::DictionaryFile>,
     ) -> Self {
         let models = models_dir.clone();
-        Self::with_runner(
+        let settled_app = app.clone();
+        let mut this = Self::with_runner(
             models_dir,
             Arc::new(move |dir, kind, cancelled, progress| {
                 let engine = LocalEngine::new(models.clone());
@@ -144,7 +148,9 @@ impl Transcriptions {
                     log::warn!("meeting:transcribe: {e}");
                 }
             }),
-        )
+        );
+        this.settled = Arc::new(move |dir| crate::live_window::settle_folder(&settled_app, dir));
+        this
     }
 
     fn with_runner(models: PathBuf, runner: Arc<Runner>, emit: Arc<Emit>) -> Self {
@@ -154,6 +160,7 @@ impl Transcriptions {
             submission: Default::default(),
             runner,
             emit,
+            settled: Arc::new(|_| {}),
         }
     }
 
@@ -251,13 +258,27 @@ impl Transcriptions {
     pub fn while_idle<T>(
         &self,
         dir: &Path,
-        rename: impl FnOnce() -> Result<T, String>,
+        change: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.if_idle(dir, change, || {
+            Err("Wait for the transcription to finish".into())
+        })?
+    }
+
+    /// Runs `idle` when no job works in the folder, `busy` otherwise; no job
+    /// can be submitted for it meanwhile.
+    pub fn if_idle<T>(
+        &self,
+        dir: &Path,
+        idle: impl FnOnce() -> T,
+        busy: impl FnOnce() -> T,
     ) -> Result<T, String> {
         let _submission = self.submission.lock().map_err(|e| e.to_string())?;
-        if self.status(dir).is_some() {
-            return Err("Wait for the transcription to finish".into());
-        }
-        rename()
+        Ok(if self.status(dir).is_some() {
+            busy()
+        } else {
+            idle()
+        })
     }
 
     fn enqueue(&self, dir: PathBuf, kind: JobKind) -> Result<(), String> {
@@ -338,10 +359,15 @@ impl Transcriptions {
                 queue.voice_errors.insert(job.dir.clone(), error.clone());
             }
             (self.emit)(status);
-            let Some(next) = queue.waiting.pop_front() else {
+            let next = queue.waiting.pop_front();
+            if let Some(next) = &next {
+                self.activate(&mut queue, next);
+            }
+            drop(queue);
+            (self.settled)(&job.dir);
+            let Some(next) = next else {
                 return;
             };
-            self.activate(&mut queue, &next);
             job = next;
         }
     }
@@ -584,6 +610,31 @@ mod tests {
         event(&events, "A", "done");
         assert_eq!(events.recv_timeout(TIMEOUT).unwrap().kind, "transcribe");
         event(&events, "A", "done");
+    }
+
+    #[test]
+    fn a_job_in_the_folder_defers_its_changes_until_it_ends() {
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        let (mut jobs, events) = setup(Arc::new(move |_, _, _, _| {
+            wait.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+            Ok(0)
+        }));
+        let (settled, ended) = mpsc::channel();
+        jobs.settled = Arc::new(move |dir| settled.send(dir.to_owned()).unwrap());
+        let dir = Path::new("A");
+        jobs.enqueue(dir.into(), JobKind::Transcribe(MODEL))
+            .unwrap();
+        event(&events, "A", "running");
+        assert_eq!(jobs.if_idle(dir, || "now", || "later").unwrap(), "later");
+        assert_eq!(
+            jobs.if_idle(Path::new("B"), || "now", || "later").unwrap(),
+            "now"
+        );
+        release.send(()).unwrap();
+        event(&events, "A", "done");
+        assert_eq!(ended.recv_timeout(TIMEOUT).unwrap(), dir);
+        assert_eq!(jobs.if_idle(dir, || "now", || "later").unwrap(), "now");
     }
 
     #[test]

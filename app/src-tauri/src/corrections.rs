@@ -215,6 +215,7 @@ fn work(app: &AppHandle, models: &Path, queue: &(Mutex<Queue>, Condvar), emit: &
             last.total = status.total;
         }
         emit(last);
+        crate::live_window::settle_folder(app, &job.dir);
     }
 }
 

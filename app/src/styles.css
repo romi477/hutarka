@@ -199,10 +199,12 @@
   transform: translateY(-50%);
   background: var(--border);
 }
-.tool-end + .tool {
+.tool-end + .tool,
+.tool-bare {
   padding-left: 0;
 }
-.tool-end + .tool::before {
+.tool-end + .tool::before,
+.tool-bare::before {
   display: none;
 }
 

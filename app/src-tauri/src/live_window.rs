@@ -694,18 +694,53 @@ fn export_source(
 pub fn live_set_name(app: AppHandle, folder: String, name: String) -> Result<(), String> {
     let meetings = app.state::<Meetings>();
     let dir = crate::meeting_history::folder_in(meetings.root(), &folder)?;
-    if app.state::<Corrections>().status(&dir).is_some() {
-        return Err("Wait for Correct to finish, or cancel it, before renaming".into());
-    }
     let jobs = app.state::<crate::transcriptions::Transcriptions>();
-    let moved = jobs.while_idle(&dir, || meetings.set_name(&dir, &name))?;
-    let viewing = app.state::<Viewing>();
-    if viewing.get().as_deref() == Some(&dir) {
-        viewing.set(Some(moved));
-    }
-    emit_status(&app);
-    let _ = app.emit("meeting:renamed", ());
+    // The name is saved at once. The folder moves only when nothing reads or
+    // writes it: a running job would lose its files.
+    let correcting = app.state::<Corrections>().status(&dir).is_some();
+    let kept = || meetings.set_name_only(&dir, &name).map(|()| dir.clone());
+    let moved = jobs
+        .if_idle(
+            &dir,
+            || {
+                if correcting {
+                    kept()
+                } else {
+                    meetings.set_name(&dir, &name)
+                }
+            },
+            kept,
+        )
+        .and_then(|result| result)?;
+    moved_to(&app, &dir, moved);
     Ok(())
+}
+
+fn moved_to(app: &AppHandle, from: &Path, to: PathBuf) {
+    let viewing = app.state::<Viewing>();
+    if viewing.get().as_deref() == Some(from) {
+        viewing.set(Some(to));
+    }
+    emit_status(app);
+    let _ = app.emit("meeting:renamed", ());
+}
+
+/// A job on the folder ended: when the name was saved meanwhile, the folder
+/// moves to match it now, if nothing else works in it.
+pub fn settle_folder(app: &AppHandle, dir: &Path) {
+    if meeting::name::read(dir).is_none() || app.state::<Corrections>().status(dir).is_some() {
+        return;
+    }
+    let meetings = app.state::<Meetings>();
+    let jobs = app.state::<crate::transcriptions::Transcriptions>();
+    match jobs
+        .if_idle(dir, || meetings.sync_folder(dir), || Ok(dir.to_owned()))
+        .and_then(|result| result)
+    {
+        Ok(moved) if moved != dir => moved_to(app, dir, moved),
+        Ok(_) => {}
+        Err(e) => log::warn!("meeting folder {}: {e}", dir.display()),
+    }
 }
 
 #[tauri::command]
