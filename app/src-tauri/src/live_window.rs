@@ -282,22 +282,44 @@ fn min_width(app: &AppHandle) -> f64 {
     third.round().max(NARROW)
 }
 
-/// Height of a window's title bar, which the inner size leaves out.
+/// Height of a window's title bar, which the inner size leaves out (a first
+/// guess: `fill_height` measures the real one).
 const TITLE_BAR: f64 = 28.0;
 
 /// Where a new meeting window opens, in logical pixels: the left edge of the
-/// screen's usable area, as high as that area (under the menu bar, above the
-/// Dock). `None` when no screen is known: the system places it.
+/// screen's usable area (under the menu bar, above the Dock) and that area's
+/// height. `None` when no screen is known: the system places it.
 fn left_side(app: &AppHandle) -> Option<(f64, f64, f64)> {
     let monitor = screen(app)?;
     let scale = monitor.scale_factor();
     let work = monitor.work_area();
-    let height = (work.size.height as f64 / scale - TITLE_BAR).max(240.0);
+    let height = work.size.height as f64 / scale;
     Some((
         work.position.x as f64 / scale,
         work.position.y as f64 / scale,
         height.round(),
     ))
+}
+
+/// Makes a new window as high as the screen's usable area, whatever the real
+/// height of its title bar is: measured on the window, not assumed (a guess
+/// left a gap of about a centimeter at the bottom). `work` is the height of
+/// that area in logical pixels.
+fn fill_height(window: &tauri::WebviewWindow, work: f64) {
+    let (Ok(inner), Ok(outer), Ok(scale)) = (
+        window.inner_size(),
+        window.outer_size(),
+        window.scale_factor(),
+    ) else {
+        return;
+    };
+    let bar = (outer.height as f64 - inner.height as f64) / scale;
+    let height = (work - bar).max(240.0).round();
+    log::info!(
+        "meeting window: area {work}, title bar {bar}, inner {} -> {height}",
+        inner.height as f64 / scale
+    );
+    let _ = window.set_size(tauri::LogicalSize::new(inner.width as f64 / scale, height));
 }
 
 /// Shows the Live window on `dir`, a meeting opened from History.
@@ -330,7 +352,7 @@ fn show(app: &AppHandle) {
                 } else {
                     min_width(app)
                 },
-                side.map_or(520.0, |(_, _, height)| height),
+                side.map_or(520.0, |(_, _, height)| height - TITLE_BAR),
             )
             .min_inner_size(min_width(app), 240.0)
             .accept_first_mouse(true);
@@ -340,6 +362,9 @@ fn show(app: &AppHandle) {
     let built = builder.build();
     match built {
         Ok(window) => {
+            if let Some((_, _, work)) = side {
+                fill_height(&window, work);
+            }
             let _ = window.set_focus();
         }
         Err(e) => log::error!("cannot open the Live window: {e}"),
