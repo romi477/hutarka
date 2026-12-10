@@ -59,6 +59,19 @@ function Arrow() {
 export function Popup() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [menu, setMenu] = useState(false);
+  // The menu takes the window's height from its button down: the window does
+  // not move for it (in a corner there may be little), so it scrolls.
+  const menuAnchor = useRef<HTMLDivElement>(null);
+  const [viewHeight, setViewHeight] = useState(window.innerHeight);
+  useEffect(() => {
+    const read = () => setViewHeight(window.innerHeight);
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, []);
+  const menuRoom = Math.max(
+    96,
+    viewHeight - (menuAnchor.current?.getBoundingClientRect().top ?? 0) - 28 - 8,
+  );
   /** The source text as edited in the popup. */
   const [draft, setDraft] = useState("");
   const [open, setOpen] = useState(false);
@@ -143,6 +156,7 @@ export function Popup() {
       popup.resize(
         Math.ceil(el.offsetHeight + (menu ? MENU_HEIGHT : 0)),
         width,
+        menu,
       );
     send();
     const observer = new ResizeObserver(send);
@@ -307,7 +321,7 @@ export function Popup() {
               onPointerCancel={() => popup.dragEnd()}
               className="flex shrink-0 cursor-grab items-center gap-2 pt-2.5 pr-2.5 pl-3.5"
             >
-              <div className="relative">
+              <div className="relative" ref={menuAnchor}>
                 <button
                   type="button"
                   aria-label="Change target language"
@@ -320,7 +334,7 @@ export function Popup() {
                   }}
                 >
                   <Arrow />
-                  {snap.to.toUpperCase()}
+                  {snap.to.toLowerCase()}
                   <svg
                     width="10"
                     height="10"
@@ -341,6 +355,7 @@ export function Popup() {
                     targets={snap.targets}
                     onPick={(d) => run(d, snap.explain)}
                     onEditPrompts={() => popup.openSettings("translator")}
+                    maxHeight={menuRoom}
                   />
                 )}
               </div>

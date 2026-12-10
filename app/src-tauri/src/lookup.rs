@@ -667,8 +667,8 @@ pub fn popup_resize_end(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn resize_popup(app: AppHandle, height: f64, width: f64) {
-    popup::resize(&app, height, width);
+pub fn resize_popup(app: AppHandle, height: f64, width: f64, menu: Option<bool>) {
+    popup::resize(&app, height, width, menu.unwrap_or(false));
 }
 
 #[tauri::command]

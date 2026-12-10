@@ -72,8 +72,8 @@ export const popup = {
   clipboardText: () => invoke<string>("clipboard_text"),
   replace: () => invoke("replace_result"),
   close: () => invoke("close_popup"),
-  resize: (height: number, width: number) =>
-    invoke("resize_popup", { height, width }),
+  resize: (height: number, width: number, menu = false) =>
+    invoke("resize_popup", { height, width, menu }),
   dragStart: () => invoke("popup_drag_start"),
   dragTo: () => invoke("popup_drag_to"),
   dragEnd: () => invoke("popup_drag_end"),

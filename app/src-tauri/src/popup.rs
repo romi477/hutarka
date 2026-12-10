@@ -248,7 +248,7 @@ pub fn show_near_cursor(app: &AppHandle, spot: Option<&Spot>) {
             grow: None,
         };
     }
-    place(app, INITIAL_HEIGHT, WIDTH);
+    place(app, INITIAL_HEIGHT, WIDTH, false);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Ok(panel) = handle.get_webview_panel(LABEL) {
@@ -381,7 +381,7 @@ pub fn resize_to(app: &AppHandle) {
     let width = (w0 + (now.x - from.x) / scale).max(MIN_WIDTH);
     let height = (h0 + (now.y - from.y) / scale).max(MIN_FIXED_HEIGHT);
     set_fixed(app, Some((width, height)));
-    place(app, height, width);
+    place(app, height, width, false);
 }
 
 /// The grip was let go.
@@ -392,18 +392,24 @@ pub fn resize_end(app: &AppHandle) {
 }
 
 /// New content size from the page: resize, keep the popup on screen.
-pub fn resize(app: &AppHandle, height: f64, width: f64) {
+/// `menu`: the target language menu is open, which the page counts into the
+/// height: that must never move the window (see `place`).
+pub fn resize(app: &AppHandle, height: f64, width: f64, menu: bool) {
     if HIDDEN.load(Ordering::SeqCst) {
         return;
     }
-    place(app, height.max(MIN_HEIGHT), width.max(MIN_WIDTH));
+    place(app, height.max(MIN_HEIGHT), width.max(MIN_WIDTH), menu);
 }
 
 /// Sizes the window (capped by the monitor) and positions it with
 /// [`origin`]. The anchor lock is never held across a window call: those wait
 /// for the main thread, which may itself be waiting for the lock (a resize
 /// from the page while the hotkey shows the popup).
-fn place(app: &AppHandle, height: f64, width: f64) {
+///
+/// With `menu` the window stays exactly where it is: it only grows as far as
+/// the screen allows from there, and the menu scrolls in what it got. A popup
+/// in a corner would otherwise jump away (and stay there) when the menu opens.
+fn place(app: &AppHandle, height: f64, width: f64, menu: bool) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
@@ -444,6 +450,15 @@ fn place(app: &AppHandle, height: f64, width: f64) {
     };
     let height = height.min(work.size.height as f64 / scale);
     let width = width.min(work.size.width as f64 / scale);
+    if menu && let Some(now) = current {
+        let room_w = (area.right - now.x as f64) / scale;
+        let room_h = (area.bottom - now.y as f64) / scale;
+        let _ = window.set_size(Size::Logical(LogicalSize {
+            width: width.min(room_w).max(MIN_WIDTH.min(room_w)),
+            height: height.min(room_h).max(MIN_HEIGHT.min(room_h)),
+        }));
+        return;
+    }
     if dragged && current.is_none() {
         // Where it stands is unknown: change the size only, never guess a place.
         let _ = window.set_size(Size::Logical(LogicalSize { width, height }));

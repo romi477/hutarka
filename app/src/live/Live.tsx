@@ -934,11 +934,19 @@ export function Live() {
   })[] =
     joined && !translateOn && !liveNow ? paragraphs(view) : view;
   // The line at the cursor: none at the very start of a meeting.
+  // Lines of the two sides overlap ("Okay." said over the end of a long
+  // phrase): the cursor stays on the first line still running, so a short
+  // reply does not take it for the rest of that phrase. Between lines it is
+  // on the last one started.
   let cursorLine: number | null = null;
   if (cursor.playing || cursor.ms > 0) {
+    let running: number | null = null;
     for (const l of shown) {
-      if (l.start_ms <= cursor.ms) cursorLine = l.n;
+      if (l.start_ms > cursor.ms) continue;
+      cursorLine = l.n;
+      if (running === null && cursor.ms < l.end_ms) running = l.n;
     }
+    cursorLine = running ?? cursorLine;
   }
   const markOf = (l: { n: number; members?: number[] }) =>
     cursorLine !== null && (l.members ?? [l.n]).includes(cursorLine)

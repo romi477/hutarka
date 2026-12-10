@@ -4,17 +4,29 @@ interface Props {
   current: Lang;
   targets: Lang[];
   onPick: (to: Lang) => void;
+  /** The menu scrolls in this height when the window has no more room. */
+  maxHeight: number;
   onEditPrompts: () => void;
 }
 
 /** The target button's menu: the cards from Settings (⌘1–⌘9) and "Edit prompts". */
-export function TargetMenu({ current, targets, onPick, onEditPrompts }: Props) {
+export function TargetMenu({
+  current,
+  targets,
+  onPick,
+  onEditPrompts,
+  maxHeight,
+}: Props) {
   return (
     <div
       role="menu"
       aria-label="Translate into"
-      className="absolute left-0 top-7 z-10 flex w-[210px] flex-col gap-px rounded-lg border p-[5px] shadow-xl"
-      style={{ background: "var(--bg-solid)", borderColor: "var(--border)" }}
+      className="absolute left-0 top-7 z-10 flex w-[210px] flex-col gap-px overflow-y-auto rounded-lg border p-[5px] shadow-xl"
+      style={{
+        background: "var(--bg-solid)",
+        borderColor: "var(--border)",
+        maxHeight,
+      }}
     >
       {targets.map((lang, i) => {
         const on = lang === current;
