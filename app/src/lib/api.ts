@@ -549,6 +549,8 @@ export const live = {
     invoke<LiveSnapshot>("live_snapshot", { source }),
   /** Saves the Translate choices; Translate makes the window twice as wide. */
   setTranslate: (t: TranslateChoice) => invoke<void>("live_set_translate", t),
+  /** Keeps the display awake while the meeting's sound plays. */
+  keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
   setName: (folder: string, name: string) =>
     invoke<void>("live_set_name", { folder, name }),
   setTopic: (folder: string, topic: string) =>

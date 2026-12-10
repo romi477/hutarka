@@ -8,6 +8,7 @@ mod dictation;
 mod dictionary;
 mod hotkeys;
 mod journal;
+mod keep_awake;
 mod keys;
 mod live_window;
 mod llm_text;
@@ -64,6 +65,7 @@ pub fn run() {
         .on_window_event(activation::on_window_event)
         .on_menu_event(on_menu_event)
         .manage(popup::Anchor::default())
+        .manage(keep_awake::KeepAwake::default())
         .manage(live_window::Viewing::default())
         .invoke_handler(tauri::generate_handler![
             dictionary::dictionary_status,
@@ -124,6 +126,7 @@ pub fn run() {
             commands::set_stop_on_silence,
             commands::set_meeting_language,
             commands::set_live_cut,
+            keep_awake::keep_awake,
             live_window::live_snapshot,
             live_window::live_set_name,
             live_window::live_set_topic,

@@ -47,6 +47,12 @@ function clock(ms: number): string {
 
 /** Scrolled to within this many pixels of the end: new lines keep it there. */
 const AT_END_PX = 24;
+/** How long the list leaves the cursor alone after the user scrolled it. */
+const FOLLOW_IDLE_MS = 10_000;
+/** The list follows the cursor when fewer rows than this are below it... */
+const FOLLOW_BELOW = 3;
+/** ...and puts it this many rows below the top of the window. */
+const FOLLOW_ABOVE = 2;
 
 /** A line's translation as the window knows it. */
 type Translation = {
@@ -592,6 +598,8 @@ export function Live() {
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
+  // Counts the meetings opened for reading: each starts at its beginning.
+  const [opened, setOpened] = useState(0);
   const [language, setLanguage] = useState<MeetingLanguage | null>(null);
   const [cut, setCut] = useState<number | null>(null);
   // The line the user clicked (meeting, text and line number), outlined in
@@ -628,16 +636,33 @@ export function Live() {
   // sound plays (else it just rests there), and how many times the user moved
   // it or pressed play.
   const [cursor, setCursor] = useState({ ms: 0, playing: false, jumps: 0 });
-  // Follow the cursor by scrolling, until the user scrolls by hand; a seek or
-  // a play brings it back at once.
-  const follow = useRef(true);
+  // Follow the cursor by scrolling, except while the user scrolls by hand and
+  // for FOLLOW_IDLE_MS after the last time; a seek or a play brings it back at
+  // once.
+  const userAt = useRef(0);
   // Until when a scroll is the window's own (the following), not the user's.
   const ownScroll = useRef(0);
+  // Until when a move of the cursor must not scroll: the user just selected
+  // text, and the text stays where it is.
+  const stayUntil = useRef(0);
+  // Where the selection that last moved the sound started: a click on that
+  // selected text ends on mouseup with it still there, and is not a new one.
+  const seekedAt = useRef<{ node: Node; offset: number } | null>(null);
   const onCursor = useCallback((ms: number, playing: boolean, jump: boolean) => {
-    if (jump) follow.current = true;
+    if (jump) userAt.current = 0;
     setCursor((c) => ({ ms, playing, jumps: c.jumps + (jump ? 1 : 0) }));
   }, []);
-  // Whether the sound strips show. Unless the user chose, they are folded
+  // Playing the sound keeps the display awake: nobody touches the trackpad
+  // while listening. Let go on pause, and when the window goes.
+  const playingNow = cursor.playing;
+  useEffect(() => {
+    if (!playingNow) return;
+    live.keepAwake(true).catch(() => {});
+    return () => {
+      live.keepAwake(false).catch(() => {});
+    };
+  }, [playingNow]);
+    // Whether the sound strips show. Unless the user chose, they are folded
   // while a live transcript records and shown everywhere else.
   const [soundPref, setSoundPref] = useState<boolean | null>(() => {
     try {
@@ -711,12 +736,19 @@ export function Live() {
         );
         const early = pending.current ?? [];
         pending.current = null;
+        const another = folder.current !== s.status.folder;
         folder.current = s.status.folder;
         incomingFolder.current = null;
         liveShown.current =
           s.status.mode === "live" &&
           s.status.state !== "ended" &&
           s.source === "live";
+        // A meeting that is over is read from its beginning; one that is
+        // recording follows its end.
+        if (another && !liveShown.current) {
+          setAtEnd(false);
+          setOpened((n) => n + 1);
+        }
         statusAt.current = Date.now();
         setStatus(s.status);
         // Live lines are those of the live meeting: kept only when it is shown.
@@ -977,52 +1009,108 @@ export function Live() {
     }
   }, [shown.length, atEnd]);
 
-  // The line at the cursor comes into view, unless the user scrolled away.
+  // An opened meeting starts at its beginning ("Latest" only when it is longer
+  // than the window).
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || opened === 0) return;
+    ownScroll.current = Date.now() + 200;
+    el.scrollTop = 0;
+    setAtEnd(el.scrollHeight - el.clientHeight < AT_END_PX);
+  }, [opened]);
+
+  // The line at the cursor stays in view while the sound plays: when it
+  // reaches the last FOLLOW_BELOW rows of the window (or is out of it), the
+  // list scrolls so that it becomes the FOLLOW_ABOVE + 1st row from the top.
+  // Not while the user is scrolling by hand.
   useEffect(() => {
     const el = scroller.current;
-    if (!el || cursorLine === null || !follow.current) return;
+    if (!el || cursorLine === null) return;
+    if (Date.now() - userAt.current < FOLLOW_IDLE_MS) return;
+    if (Date.now() < stayUntil.current) return;
     const row = rows.find((r) => (r.members ?? [r.n]).includes(cursorLine));
-    const node = row && el.querySelector<HTMLElement>(`[data-row="${row.n}"]`);
-    if (!node) return;
-    const at = node.getBoundingClientRect();
+    const found = row && el.querySelector<HTMLElement>(`[data-row="${row.n}"]`);
+    if (!found) return;
+    // With the translation column the unit of the list is the grid around it.
+    const unit = found.parentElement === el ? found : (found.parentElement ?? found);
     const box = el.getBoundingClientRect();
+    const at = unit.getBoundingClientRect();
+    let below = 0;
+    for (
+      let next = unit.nextElementSibling;
+      next && next.getBoundingClientRect().bottom <= box.bottom;
+      next = next.nextElementSibling
+    )
+      below += 1;
+    const more = unit.nextElementSibling !== null;
     const outside =
-      at.top < box.top + box.height * 0.1 ||
-      at.bottom > box.bottom - box.height * 0.25;
-    if (outside) {
-      ownScroll.current = Date.now() + 1500;
-      el.scrollBy({
-        top: at.top - box.top - box.height * 0.35,
-        behavior: "smooth",
-      });
-    }
+      at.top < box.top ||
+      at.bottom > box.bottom ||
+      (below < FOLLOW_BELOW && more && !atEnd);
+    if (!outside) return;
+    let above = 0;
+    for (
+      let prev = unit.previousElementSibling, i = 0;
+      prev && i < FOLLOW_ABOVE;
+      prev = prev.previousElementSibling, i += 1
+    )
+      above += prev.getBoundingClientRect().height;
+    ownScroll.current = Date.now() + 1500;
+    el.scrollBy({ top: at.top - box.top - above, behavior: "smooth" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cursorLine, cursor.jumps]);
 
-  // Select words in the text and the sound's cursor moves to where they were
-  // said (the line, or the line of the paragraph, the selection starts in).
-  const selectToCursor = (e: React.MouseEvent) => {
-    if (liveNow) return;
-    // A click on a control is not a selection: an old selection must not move
-    // the sound, and the view with it.
-    if (
-      e.target instanceof Element &&
-      e.target.closest("button, input, select, textarea, a, [role=menu]")
-    )
-      return;
+  // Where in the sound the selection starts: the line, or the part of the
+  // paragraph, its first word was said in. Null without a selection in a line.
+  const selectionAt = () => {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
     const { startContainer, startOffset } = sel.getRangeAt(0);
     const node =
       startContainer instanceof Element ? startContainer : startContainer.parentElement;
     const text = node?.closest(".selectable");
     const holder = text?.closest<HTMLElement>("[data-row]");
     const row = rows.find((r) => String(r.n) === holder?.dataset.row);
-    if (!text || !row) return;
+    if (!text || !row) return null;
     // The offset is within a text node, which holds the whole line's text.
     const at = startContainer.nodeType === Node.TEXT_NODE ? startOffset : 0;
     const part = (row.parts ?? []).filter((p) => p.at <= at).pop();
-    player.current?.seekTo(part?.ms ?? row.start_ms);
+    return {
+      ms: part?.ms ?? row.start_ms,
+      node: startContainer,
+      offset: startOffset,
+    };
+  };
+  const onControl = (e: React.MouseEvent) =>
+    e.target instanceof Element &&
+    e.target.closest("button, input, select, textarea, a, [role=menu]") !== null;
+
+  // Select words in the text and the sound's cursor moves to where they were
+  // said, without playing. A click on a control is not a selection: an old
+  // one must not move the sound, and the view with it.
+  const selectToCursor = (e: React.MouseEvent) => {
+    if (liveNow || onControl(e)) return;
+    const at = selectionAt();
+    if (!at) {
+      seekedAt.current = null;
+      return;
+    }
+    const last = seekedAt.current;
+    if (last && last.node === at.node && last.offset === at.offset) return;
+    seekedAt.current = { node: at.node, offset: at.offset };
+    stayUntil.current = Date.now() + 500;
+    player.current?.seekTo(at.ms);
+  };
+
+  // A double click on the text selects a word and plays from where it was
+  // said: the same as selecting it and pressing play.
+  const playSelection = (e: React.MouseEvent) => {
+    if (liveNow || onControl(e)) return;
+    const at = selectionAt();
+    if (!at) return;
+    seekedAt.current = { node: at.node, offset: at.offset };
+    stayUntil.current = Date.now() + 500;
+    player.current?.playFrom(at.ms);
   };
 
   const pickKey = (n: number) => `${status?.folder}|${source}|${n}`;
@@ -1052,7 +1140,7 @@ export function Live() {
   }, [pickedKey]);
 
   const leaveFollow = () => {
-    follow.current = false;
+    userAt.current = Date.now();
   };
 
   const onScroll = () => {
@@ -1621,6 +1709,7 @@ export function Live() {
           ref={scroller}
           onScroll={onScroll}
           onMouseUp={selectToCursor}
+          onDoubleClick={playSelection}
           onClick={pickLine}
           onWheel={leaveFollow}
           onTouchMove={leaveFollow}
