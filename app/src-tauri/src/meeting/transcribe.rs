@@ -65,6 +65,39 @@ fn without_echo(
     cancel_echo(them, me, cancelled)
 }
 
+/// A "word" this short is one step of the recognizer's clock (80 ms), not
+/// speech: on a quiet stretch it is the model making a sound up ("Угу." in a
+/// silent mic, or in what the echo canceller left of the call).
+const BLIP_MS: u64 = 240;
+/// Level (of full scale) below which a stretch of a track is quiet: speech
+/// measures at 0.01 or more, a silent mic at 0.001.
+const QUIET: f32 = 60.0 / 32768.0;
+/// Frame of the level measure.
+const FRAME_MS: u64 = 10;
+
+/// Mean square of each 10 ms of a track, kept to judge the recognized
+/// segments after the audio went to the recognizer.
+fn levels(pcm: &[f32]) -> Vec<f32> {
+    pcm.chunks(16 * FRAME_MS as usize)
+        .map(|f| f.iter().map(|x| x * x).sum::<f32>() / f.len() as f32)
+        .collect()
+}
+
+/// Whether `s` is a made-up blip: shorter than `BLIP_MS` and the track is
+/// quiet around it (a little before and after, where its sound would be).
+fn is_blip(levels: &[f32], s: &Segment) -> bool {
+    if s.end_ms.saturating_sub(s.start_ms) > BLIP_MS {
+        return false;
+    }
+    let from = (s.start_ms.saturating_sub(100) / FRAME_MS) as usize;
+    let to = (((s.end_ms + 200) / FRAME_MS) as usize + 1).min(levels.len());
+    let frames = levels.get(from..to).unwrap_or(&[]);
+    if frames.is_empty() {
+        return false;
+    }
+    (frames.iter().sum::<f32>() / frames.len() as f32).sqrt() < QUIET
+}
+
 /// Recognizes both tracks of a finished meeting (the mic without the call
 /// heard from the speakers) and returns the segments in meeting time, with
 /// the dictionary applied. Writes nothing.
@@ -110,6 +143,7 @@ pub fn recognize_rows(
             })
         };
         report(0);
+        let quiet = levels(&pcm);
         let mut segments = recognizer.recognize(pcm, &|done, total| {
             if total > 0 {
                 report(total_ms * done as u64 / total as u64);
@@ -117,6 +151,14 @@ pub fn recognize_rows(
         })?;
         check()?;
         report(total_ms);
+        let heard = segments.len();
+        segments.retain(|s| !is_blip(&quiet, s));
+        if segments.len() < heard {
+            log::info!(
+                "transcribe: dropped {} blips of a quiet track",
+                heard - segments.len()
+            );
+        }
         dictionary.apply_segments(&mut segments);
         rows.extend(segments.into_iter().map(|s| (track, s)));
     }
@@ -256,6 +298,29 @@ mod tests {
             without_echo(&mut tracks, &|| true).unwrap_err(),
             "cancelled"
         );
+    }
+
+    fn segment(start_ms: u64, end_ms: u64) -> Segment {
+        Segment {
+            start_ms,
+            end_ms,
+            text: "Угу.".into(),
+        }
+    }
+
+    #[test]
+    fn a_blip_on_a_quiet_stretch_is_dropped_but_speech_and_long_lines_stay() {
+        // 2 s quiet (noise floor), then 2 s of speech level.
+        let mut pcm = vec![0.0005f32; 16_000 * 2];
+        pcm.extend(std::iter::repeat_n(0.05f32, 16_000 * 2));
+        let levels = levels(&pcm);
+        assert!(is_blip(&levels, &segment(500, 580)), "80 ms in the quiet");
+        assert!(!is_blip(&levels, &segment(2_500, 2_580)), "80 ms of speech");
+        assert!(
+            !is_blip(&levels, &segment(500, 1_500)),
+            "a long line is not judged"
+        );
+        assert!(!is_blip(&levels, &segment(9_000, 9_080)), "past the end");
     }
 
     #[test]
