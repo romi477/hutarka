@@ -298,13 +298,13 @@ export const Player = forwardRef<
     [play],
   );
 
-  // Space plays and pauses wherever the window's focus is, as long as the
-  // player shows. Only a field where Space is typed or chosen keeps it
+  // Space plays and pauses wherever the window's focus is, whether the strips
+  // show or are folded (the sound is there either way). Only a field where Space is typed or chosen keeps it
   // (a text field, a select, a menu, a checkbox, the strip's own Space).
   // A button in focus (a line's time, Translate, Play itself) does not get
   // it: the key would press that button, which rewinds or jumps.
   useEffect(() => {
-    if (hidden || !available || recording) return;
+    if (!available || recording) return;
     const keepsSpace = (t: EventTarget | null) =>
       t instanceof HTMLElement &&
       (t.isContentEditable ||
@@ -335,7 +335,7 @@ export const Player = forwardRef<
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [hidden, available, recording, play, pause]);
+  }, [available, recording, play, pause]);
 
   // While playing: the cursor follows the audio, the strip follows the cursor.
   useEffect(() => {
