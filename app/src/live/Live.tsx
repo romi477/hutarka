@@ -536,6 +536,9 @@ function MeetingPanel({
           title="Also the window's title and the meeting's folder"
           value={nameDraft}
           autoFocus
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
           className={field}
           onChange={(e) => {
             setNameDraft(e.target.value);
@@ -552,6 +555,9 @@ function MeetingPanel({
           title="Sent with each line to the translation; lines already translated stay as they are"
           maxLength={300}
           value={topicDraft}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
           className={field}
           onChange={(e) => {
             setTopicDraft(e.target.value);
