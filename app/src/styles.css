@@ -199,6 +199,13 @@
   transform: translateY(-50%);
   background: var(--border);
 }
+/* Nothing follows: no rule to close the row with. */
+.tool-end:last-child {
+  padding-right: 0;
+}
+.tool-end:last-child::after {
+  display: none;
+}
 .tool-end + .tool,
 .tool-bare {
   padding-left: 0;
