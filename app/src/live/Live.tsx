@@ -1559,6 +1559,18 @@ export function Live() {
             />
           </div>
         )}
+        {!liveNow && status?.voices === "found" && (
+          <div className="tool">
+            <span
+              className="flex h-6 items-center gap-1 px-2 text-[12px] tabular-nums"
+              style={{ color: "var(--muted)" }}
+              title={`${voiceChoices.length} ${voiceChoices.length === 1 ? "voice" : "voices"} found (Find voices is done)`}
+            >
+              <Icon name="voices" />
+              {voiceChoices.length}
+            </span>
+          </div>
+        )}
         {!liveNow && status?.folder && passRuns && !busy && (
           <div className="tool min-w-0 flex-1 basis-0">
             <span
