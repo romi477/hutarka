@@ -2,6 +2,21 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.0.1 — 2026-12-13
+
+Fixes.
+
+### Fixed
+
+- Closing a pinned translation popup with the × no longer leaves it on screen, unpinned: the popup is hidden first, then loses its all-Spaces behavior.
+- The language menu of the translation popup no longer moves the popup, even in a screen corner; the menu scrolls inside the room it has.
+- The target language in the popup header is lowercase.
+- The translate icon of a meeting line no longer moves the sound or the view; it outlines its line and shows the translation in a popover when it lands.
+- Meeting window: selecting text or double-clicking a line does not scroll the list; a double-click on a line plays from it; the first click after it no longer rewinds the sound; a finished meeting opens at its beginning; the view follows the sound only while it plays and a manual scroll pauses that for 10 seconds; the playback cursor stays on the line still being spoken instead of jumping to a short reply inside it.
+- The display stays awake while a meeting plays.
+- The meeting window fills the screen's usable area from top to bottom (its title bar is measured, not assumed).
+- Transcribe drops one-word blips recognized on a quiet stretch of a track (echo such as a lone "Угу." from the microphone).
+
 ## 1.0.0 — 2026-12-09
 
 The core is done: selection translator, dictation, personal dictionary, meetings and the CLI cover what Hutarka was built for. From here on, fixes.
