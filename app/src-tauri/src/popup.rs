@@ -259,15 +259,8 @@ pub fn show_near_cursor(app: &AppHandle, spot: Option<&Spot>) {
 
 /// Pins or unpins the popup and tells the page.
 pub fn set_pinned(app: &AppHandle, pinned: bool) {
-    if PINNED.swap(pinned, Ordering::SeqCst) == pinned {
+    if !mark_pinned(app, pinned) {
         return;
-    }
-    let _ = app.emit_to(LABEL, "popup:pinned", pinned);
-    if pinned && let Ok(mut placed) = app.state::<Anchor>().0.lock() {
-        // From now on the popup stays exactly where it is: a new lookup into
-        // it (a longer or shorter answer) must not move it back to the
-        // mouse it first opened at.
-        placed.dragged = true;
     }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -277,21 +270,40 @@ pub fn set_pinned(app: &AppHandle, pinned: bool) {
     });
 }
 
+/// Records the pin and tells the page; false when nothing changed.
+fn mark_pinned(app: &AppHandle, pinned: bool) -> bool {
+    if PINNED.swap(pinned, Ordering::SeqCst) == pinned {
+        return false;
+    }
+    let _ = app.emit_to(LABEL, "popup:pinned", pinned);
+    if pinned && let Ok(mut placed) = app.state::<Anchor>().0.lock() {
+        // From now on the popup stays exactly where it is: a new lookup into
+        // it (a longer or shorter answer) must not move it back to the
+        // mouse it first opened at.
+        placed.dragged = true;
+    }
+    true
+}
+
 pub fn is_pinned() -> bool {
     PINNED.load(Ordering::SeqCst)
 }
 
-/// Closes the popup and unpins it.
+/// Closes the popup and unpins it. The window goes first and the Space
+/// behavior changes after: switching a visible window from every Space to
+/// the active one can leave it counted as not on screen, and a hide that
+/// checks that first would skip it and leave the popup open, unpinned.
 pub fn hide(app: &AppHandle) {
     HIDDEN.store(true, Ordering::SeqCst);
-    set_pinned(app, false);
+    let was_pinned = mark_pinned(app, false);
     set_fixed(app, None);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Ok(panel) = handle.get_webview_panel(LABEL)
-            && panel.is_visible()
-        {
+        if let Ok(panel) = handle.get_webview_panel(LABEL) {
             panel.hide();
+            if was_pinned {
+                panel.set_collection_behavior(behavior(false).value());
+            }
         }
     });
 }
