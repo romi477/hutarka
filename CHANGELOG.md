@@ -13,6 +13,7 @@ Fixes.
 - The target language in the popup header is lowercase.
 - The translate icon of a meeting line no longer moves the sound or the view; it outlines its line and shows the translation in a popover when it lands.
 - Meeting window: selecting text or double-clicking a line does not scroll the list; a double-click on a line plays from it; the first click after it no longer rewinds the sound; a finished meeting opens at its beginning; the view follows the sound only while it plays and a manual scroll pauses that for 10 seconds; the playback cursor stays on the line still being spoken instead of jumping to a short reply inside it.
+- Space always plays and pauses the meeting player, also with a button in focus (a line's time, Translate): it no longer presses that button, which rewound the sound.
 - The display stays awake while a meeting plays.
 - The meeting window fills the screen's usable area from top to bottom (its title bar is measured, not assumed).
 - Transcribe drops one-word blips recognized on a quiet stretch of a track (echo such as a lone "Угу." from the microphone).

@@ -299,27 +299,42 @@ export const Player = forwardRef<
   );
 
   // Space plays and pauses wherever the window's focus is, as long as the
-  // player shows and the key is not for something else (typing in a field,
-  // pressing a button or a select, the strip's own Space).
+  // player shows. Only a field where Space is typed or chosen keeps it
+  // (a text field, a select, a menu, a checkbox, the strip's own Space).
+  // A button in focus (a line's time, Translate, Play itself) does not get
+  // it: the key would press that button, which rewinds or jumps.
   useEffect(() => {
     if (hidden || !available || recording) return;
+    const keepsSpace = (t: EventTarget | null) =>
+      t instanceof HTMLElement &&
+      (t.isContentEditable ||
+        t.closest(
+          "input, textarea, select, [role=slider], [role=menu], [role=listbox]",
+        ));
+    const own = (e: KeyboardEvent) =>
+      e.key === " " &&
+      !e.isComposing &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !keepsSpace(e.target);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== " " || e.repeat || e.defaultPrevented || e.isComposing)
-        return;
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-      const t = e.target;
-      if (
-        t instanceof HTMLElement &&
-        (t.isContentEditable ||
-          t.closest("input, textarea, select, button, a, [role=slider]"))
-      )
-        return;
+      if (!own(e) || e.repeat || e.defaultPrevented) return;
       e.preventDefault();
       if (playingRef.current) pause();
       else play();
     };
+    // A button is pressed when Space is let go: that must not happen either.
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (own(e)) e.preventDefault();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, [hidden, available, recording, play, pause]);
 
   // While playing: the cursor follows the audio, the strip follows the cursor.
