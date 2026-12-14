@@ -326,6 +326,34 @@ const PICKED = {
   outlineOffset: -1,
 } as const;
 
+/** The bookmark: a small filled triangle pointing at the line's time, centered
+ * in the empty space between the row's left edge and the time (the negative
+ * margin takes in the row's 16 px padding). */
+function BookmarkSlot() {
+  return (
+    <span className="-ml-4 flex flex-1 items-center justify-center">
+      <BookmarkMark />
+    </span>
+  );
+}
+
+function BookmarkMark() {
+  return (
+    <svg
+      width="6"
+      height="8"
+      viewBox="0 0 6 8"
+      fill="var(--accent)"
+      role="img"
+      aria-label="Bookmark: where you left off"
+      className="shrink-0"
+    >
+      <title>Bookmark: where you left off</title>
+      <path d="M0 0 6 4 0 8z" />
+    </svg>
+  );
+}
+
 function Row({
   line,
   folder,
@@ -334,10 +362,11 @@ function Row({
   editable,
   mark,
   picked,
+  bookmarked,
   translation,
   onTranslate,
   tip,
-  onPlay,
+  onMark,
 }: {
   line: LiveLine;
   folder: string;
@@ -351,13 +380,15 @@ function Row({
   mark: "playing" | "cursor" | null;
   /** The user clicked this line: a light outline. */
   picked: boolean;
+  /** The reader's bookmark is on this line. */
+  bookmarked: boolean;
   /** The line's translation as the window knows it. */
   translation: Translation | undefined;
   onTranslate: () => void;
   /** Hovering the translate button shows the translation (column hidden). */
   tip: boolean;
-  /** Missing while the meeting records: nothing plays then. */
-  onPlay?: (ms: number) => void;
+  /** Missing while the meeting records: no bookmark and no sound then. */
+  onMark?: (ms: number) => void;
 }) {
   const me = line.track === "me";
   const playing = mark === "playing";
@@ -376,22 +407,24 @@ function Row({
         ...(picked ? PICKED : {}),
       }}
     >
-      {onPlay ? (
+      {onMark ? (
         <button
           type="button"
-          title="Play from here"
-          aria-label={`Play from ${clock(line.start_ms)}`}
-          onClick={() => onPlay(line.start_ms)}
-          className="w-12 shrink-0 self-start pt-px text-right text-[11px] tabular-nums hover:underline"
+          title="Bookmark here (double-click the text to play from here)"
+          aria-label={`Bookmark ${clock(line.start_ms)}`}
+          onClick={() => onMark(line.start_ms)}
+          className="flex w-12 shrink-0 items-center justify-end self-start pt-px text-[11px] tabular-nums hover:underline"
           style={{ color: playing ? "var(--accent)" : "var(--muted)" }}
         >
+          {bookmarked && <BookmarkSlot />}
           {clock(line.start_ms)}
         </button>
       ) : (
         <span
-          className="w-12 shrink-0 self-start pt-px text-right text-[11px] tabular-nums"
+          className="flex w-12 shrink-0 items-center justify-end self-start pt-px text-[11px] tabular-nums"
           style={{ color: "var(--muted)" }}
         >
+          {bookmarked && <BookmarkSlot />}
           {clock(line.start_ms)}
         </span>
       )}
@@ -642,6 +675,15 @@ export function Live() {
   // sound plays (else it just rests there), and how many times the user moved
   // it or pressed play.
   const [cursor, setCursor] = useState({ ms: 0, playing: false, jumps: 0 });
+  // The bookmark (the start of a line, in meeting time): follows the line that
+  // plays, is saved a moment after it moves, and is where an opened meeting
+  // puts the cursor.
+  const [bookmark, setBookmark] = useState<number | null>(null);
+  const savedBookmark = useRef<{ folder: string; ms: number | null }>({
+    folder: "",
+    ms: null,
+  });
+  const restoreAt = useRef<number | null>(null);
   // Follow the cursor by scrolling, except while the user scrolls by hand and
   // for FOLLOW_IDLE_MS after the last time; a seek or a play brings it back at
   // once.
@@ -754,6 +796,12 @@ export function Live() {
         if (another && !liveShown.current) {
           setAtEnd(false);
           setOpened((n) => n + 1);
+        }
+        if (another) {
+          const at = s.status.bookmarkMs ?? null;
+          savedBookmark.current = { folder: s.status.folder, ms: at };
+          restoreAt.current = liveShown.current ? null : at;
+          setBookmark(at);
         }
         statusAt.current = Date.now();
         setStatus(s.status);
@@ -960,7 +1008,61 @@ export function Live() {
         ? "playing"
         : "cursor"
       : null;
-  const playLine = (ms: number) => player.current?.playFrom(ms);
+  // A click on a line's time: the bookmark and the cursor go there, the sound
+  // does not start (and one already playing goes on from there).
+  const markLine = (ms: number) => {
+    stayUntil.current = Date.now() + 500;
+    player.current?.seekTo(ms);
+    setBookmark(ms);
+  };
+
+  // The bookmark is the line that plays: set by a click on its time or by
+  // reaching it while the sound runs; resting after a pause, it stays.
+  const playingLine = cursor.playing && !liveNow
+    ? shown.find((l) => l.n === cursorLine)
+    : undefined;
+  useEffect(() => {
+    if (playingLine) setBookmark(playingLine.start_ms);
+  }, [playingLine?.n, playingLine?.start_ms]);
+  const bookmarkFolder = status?.folder;
+  useEffect(() => {
+    const kept = savedBookmark.current;
+    if (
+      bookmark === null ||
+      !bookmarkFolder ||
+      (kept.folder === bookmarkFolder && kept.ms === bookmark)
+    )
+      return;
+    const t = setTimeout(() => {
+      live
+        .setBookmark(bookmarkFolder, bookmark)
+        .then(() => {
+          savedBookmark.current = { folder: bookmarkFolder, ms: bookmark };
+        })
+        .catch((e) => setError(String(e)));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [bookmark, bookmarkFolder]);
+  // An opened meeting puts the cursor on the bookmark: the list scrolls there,
+  // and Space goes on from it.
+  useEffect(() => {
+    const at = restoreAt.current;
+    if (at === null || liveNow || shown.length === 0) return;
+    restoreAt.current = null;
+    player.current?.seekTo(at);
+  }, [shown.length, liveNow, bookmarkFolder]);
+  // The line the bookmark is on: the last one started by then (the bookmark
+  // was a line of this or of another text of the same sound).
+  let bookmarkLine: number | null = null;
+  if (bookmark !== null && !liveNow)
+    for (const l of shown) if (l.start_ms <= bookmark) bookmarkLine = l.n;
+  // How far through the meeting the bookmark is, in whole percent.
+  const bookmarkPct =
+    bookmark !== null && status?.durationMs
+      ? Math.min(100, Math.round((bookmark / status.durationMs) * 100))
+      : null;
+  const bookmarkedOf = (l: { n: number; members?: number[] }) =>
+    bookmarkLine !== null && (l.members ?? [l.n]).includes(bookmarkLine);
 
   // Auto: Rust picks the lines; asked again as lines come (debounced).
   const meetingFolder = status?.folder;
@@ -1773,10 +1875,11 @@ export function Live() {
                   editable={!liveNow}
                   mark={markOf(l)}
                   picked={false}
+                  bookmarked={bookmarkedOf(l)}
                   translation={translationOf(l)}
                   onTranslate={() => translateRow(l)}
                   tip={false}
-                  onPlay={liveNow ? undefined : playLine}
+                  onMark={liveNow ? undefined : markLine}
                 />
                 <div
                   data-cell={l.n}
@@ -1796,10 +1899,11 @@ export function Live() {
                 editable={!liveNow}
                 mark={markOf(l)}
                 picked={pickedKey === pickKey(l.n)}
+                bookmarked={bookmarkedOf(l)}
                 translation={translationOf(l)}
                 onTranslate={() => translateRow(l)}
                 tip
-                onPlay={liveNow ? undefined : playLine}
+                onMark={liveNow ? undefined : markLine}
               />
             ),
           )}
@@ -1844,7 +1948,37 @@ export function Live() {
             }
           />
         )}
-        <div className="flex-1" />
+        <div className="flex min-w-0 flex-1 items-center justify-center">
+          {!liveNow && bookmarkPct !== null && (
+            <div
+              className="flex items-center gap-2 text-[11px] tabular-nums"
+              style={{ color: "var(--muted)" }}
+              title={`Bookmark at ${bookmarkPct}% of the meeting: ${clock(bookmark ?? 0)} of ${clock(status?.durationMs ?? 0)}${cursor.playing ? " (playing)" : ""}`}
+            >
+              <span
+                className="flex w-3 justify-center"
+                style={{ color: "var(--accent)", opacity: cursor.playing ? 0.8 : 0 }}
+                aria-hidden={!cursor.playing}
+              >
+                <Icon name="play" />
+              </span>
+              <span
+                className="h-[2px] w-24 overflow-hidden rounded-full"
+                style={{ background: "var(--line)" }}
+              >
+                <span
+                  className="block h-full"
+                  style={{
+                    width: `${bookmarkPct}%`,
+                    background: "var(--accent)",
+                    opacity: 0.55,
+                  }}
+                />
+              </span>
+              <span className="w-8">{bookmarkPct}%</span>
+            </div>
+          )}
+        </div>
         {liveNow && (
           <>
             <IconButton

@@ -29,6 +29,11 @@ struct Metadata {
     /// Where the audio came from: the link of an imported video.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     source: String,
+    /// Where the reader left off: the start of a line, in meeting time. One
+    /// per meeting; a time, not a line number, so it fits every text
+    /// (live, transcribed, corrected) of the same sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bookmark_ms: Option<u64>,
 }
 
 /// The number the voice-keyed fields (`voices`, `merged`) give the other
@@ -91,6 +96,17 @@ pub fn source(dir: &Path) -> Option<String> {
 pub fn set_source(dir: &Path, url: &str) -> io::Result<()> {
     update(dir, |meta| {
         meta.source = url.trim().to_owned();
+        Ok(())
+    })
+}
+
+pub fn bookmark(dir: &Path) -> Option<u64> {
+    metadata(dir).bookmark_ms
+}
+
+pub fn set_bookmark(dir: &Path, ms: u64) -> io::Result<()> {
+    update(dir, |meta| {
+        meta.bookmark_ms = Some(ms);
         Ok(())
     })
 }
@@ -272,6 +288,18 @@ mod tests {
         write(dir, "Lecture").unwrap();
         set_source(dir, "https://youtu.be/x").unwrap();
         assert_eq!(source(dir).as_deref(), Some("https://youtu.be/x"));
+        assert_eq!(read(dir).as_deref(), Some("Lecture"));
+    }
+
+    #[test]
+    fn bookmark_is_kept_beside_the_name() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        assert_eq!(bookmark(dir), None);
+        write(dir, "Lecture").unwrap();
+        set_bookmark(dir, 576_000).unwrap();
+        set_bookmark(dir, 1_812_300).unwrap();
+        assert_eq!(bookmark(dir), Some(1_812_300));
         assert_eq!(read(dir).as_deref(), Some("Lecture"));
     }
 

@@ -37,6 +37,8 @@ pub struct LiveStatus {
     pub name: Option<String>,
     /// What the meeting is about (sent to translation as context).
     pub topic: Option<String>,
+    /// Where the reader left off (the start of a line, in meeting time).
+    pub bookmark_ms: Option<u64>,
     /// The language chosen when it started (or changed since): the window's
     /// Transcribe starts with it. `None` for a meeting from before.
     pub language: Option<MeetingLanguage>,
@@ -159,6 +161,7 @@ fn current(app: &AppHandle) -> (Option<PathBuf>, LiveStatus) {
         folder: dir.as_deref().map(folder_name).unwrap_or_default(),
         name: dir.as_deref().and_then(meeting::name::read),
         topic: dir.as_deref().and_then(meeting::name::topic),
+        bookmark_ms: dir.as_deref().and_then(meeting::name::bookmark),
         language: dir.as_deref().and_then(meeting::name::language),
         job: dir.as_deref().and_then(|p| jobs.status(p)),
         voices: dir
@@ -775,6 +778,15 @@ pub fn live_set_topic(app: AppHandle, folder: String, topic: String) -> Result<(
     meetings.set_topic(&dir, &topic)?;
     emit_status(&app);
     Ok(())
+}
+
+/// The bookmark follows the playing line; no status is sent for it (the
+/// window knows it already, and it is read again only when a meeting opens).
+#[tauri::command]
+pub fn live_set_bookmark(app: AppHandle, folder: String, ms: u64) -> Result<(), String> {
+    let meetings = app.state::<Meetings>();
+    let dir = crate::meeting_history::folder_in(meetings.root(), &folder)?;
+    meeting::name::set_bookmark(&dir, ms).map_err(|e| e.to_string())
 }
 
 /// Auto's lines: eligible, in reading order, not translated or queued yet.

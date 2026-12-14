@@ -447,6 +447,8 @@ export type LiveStatus = {
   name: string | null;
   /** What the meeting is about; sent to translation as context. */
   topic: string | null;
+  /** Where the reader left off: the start of a line, in meeting time. */
+  bookmarkMs: number | null;
   /** The language chosen when the meeting started, or changed since. */
   language: MeetingLanguage | null;
   mode: "audio" | "live";
@@ -555,6 +557,8 @@ export const live = {
     invoke<void>("live_set_name", { folder, name }),
   setTopic: (folder: string, topic: string) =>
     invoke<void>("live_set_topic", { folder, topic }),
+  setBookmark: (folder: string, ms: number) =>
+    invoke<void>("live_set_bookmark", { folder, ms }),
   reveal: (folder: string) => invoke<void>("live_reveal", { folder }),
   /** Asks, then moves a finished meeting to the Trash and closes the window. */
   deleteMeeting: (folder: string) => invoke<void>("meeting_delete", { folder }),
