@@ -697,6 +697,7 @@ export const Player = forwardRef<
           }
           aria-label={playing ? "Pause playback" : "Play"}
           disabled={recording}
+          style={playing ? { background: "var(--accent-soft)", color: "var(--accent)" } : undefined}
           onClick={() => (playing ? pause() : play())}
         >
           <Icon name={playing ? "pause" : "play"} />
