@@ -2,6 +2,25 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.1.0 — 2026-12-14
+
+A bookmark in the meeting window, and text size buttons.
+
+### Added
+
+- **Bookmark**: one per meeting, kept in `meeting.json` as the start time of a line (so it fits the live, transcribed and corrected texts of the same sound). A click on a line's time moves it there, outlines the line and puts the sound's cursor on it without playing; while the sound plays, the bookmark follows the line being played, so it stays where you stopped listening. Opening the meeting again puts the cursor on the bookmark and scrolls to it, and Space goes on from there. A small triangle before the line's time marks it: an outline while the sound rests, filled while it plays.
+- The footer of a finished meeting shows how far through the meeting the bookmark is: a thin light bar and the percent, with a small filled play mark while the sound plays, also with the sound strips folded.
+- **Smaller text** and **Bigger text** (minus and plus) in the bottom row of the meeting window: thirteen sizes, a step of 1 px of the line text. The size is not remembered; every meeting that is opened starts at the usual one.
+
+### Changed
+
+- The Pause button of the player is tinted in the accent color while the sound plays.
+- The name column of the lines is as wide as the longest name shown, so the gap before the text stays small at every text size.
+
+### Fixed
+
+- The second row of buttons of the meeting window no longer starts with a stray vertical rule.
+
 ## 1.0.1 — 2026-12-13
 
 Fixes.
