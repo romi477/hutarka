@@ -158,7 +158,7 @@
 }
 .tools-centered .tools {
   justify-content: center;
-  /* The first rule shows: it sets the group off from the buttons before it. */
+  /* Not shifted: the rule of a line's first tool is hidden by `line-start`. */
   margin-left: 0;
 }
 .tool {

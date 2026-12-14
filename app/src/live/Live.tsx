@@ -61,12 +61,20 @@ type Translation = {
   error?: string | null;
 };
 
+/** The text sizes of the list, as a share of the usual one: the lines' text
+ * (13 px) from 10 to 22 px, a step of 1 px (about 8%). Not saved: every
+ * opened meeting starts at the usual size (index `TEXT_USUAL`). */
+const TEXT_SCALES = Array.from({ length: 13 }, (_, i) => (10 + i) / 13);
+const TEXT_USUAL = 3;
+/** A size in px that follows the list's text size (`--text-scale`). */
+const scaled = (px: number) => `calc(${px}px * var(--text-scale, 1))`;
+
 function TranslationCell({ cell }: { cell: Translation | undefined }) {
   const failed = cell?.state === "error";
   return (
     <div className="px-4 py-1.5 leading-snug">
       <div
-        className="selectable min-w-0 whitespace-pre-wrap text-[13px]"
+        className="selectable min-w-0 whitespace-pre-wrap"
         role={failed ? "alert" : undefined}
         style={{
           color:
@@ -77,7 +85,7 @@ function TranslationCell({ cell }: { cell: Translation | undefined }) {
                 : cell?.state === "queued"
                   ? "var(--accent)"
                   : "var(--muted)",
-          fontSize: failed ? 12 : undefined,
+          fontSize: scaled(failed ? 12 : 13),
         }}
       >
         {cell?.state === "done"
@@ -329,27 +337,31 @@ const PICKED = {
 /** The bookmark: a small filled triangle pointing at the line's time, centered
  * in the empty space between the row's left edge and the time (the negative
  * margin takes in the row's 16 px padding). */
-function BookmarkSlot() {
+function BookmarkSlot({ playing }: { playing: boolean }) {
   return (
     <span className="-ml-4 flex flex-1 items-center justify-center">
-      <BookmarkMark />
+      <BookmarkMark playing={playing} />
     </span>
   );
 }
 
-function BookmarkMark() {
+function BookmarkMark({ playing }: { playing: boolean }) {
+  // Filled while the sound plays, an outline while it rests.
   return (
     <svg
-      width="6"
-      height="8"
-      viewBox="0 0 6 8"
-      fill="var(--accent)"
+      width="7"
+      height="9"
+      viewBox="0 0 7 9"
+      fill={playing ? "var(--accent)" : "none"}
+      stroke="var(--accent)"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
       role="img"
       aria-label="Bookmark: where you left off"
       className="shrink-0"
     >
       <title>Bookmark: where you left off</title>
-      <path d="M0 0 6 4 0 8z" />
+      <path d="M0.9 0.9 6 4.5 0.9 8.1z" />
     </svg>
   );
 }
@@ -388,7 +400,7 @@ function Row({
   /** Hovering the translate button shows the translation (column hidden). */
   tip: boolean;
   /** Missing while the meeting records: no bookmark and no sound then. */
-  onMark?: (ms: number) => void;
+  onMark?: (ms: number, n: number) => void;
 }) {
   const me = line.track === "me";
   const playing = mark === "playing";
@@ -412,25 +424,34 @@ function Row({
           type="button"
           title="Bookmark here (double-click the text to play from here)"
           aria-label={`Bookmark ${clock(line.start_ms)}`}
-          onClick={() => onMark(line.start_ms)}
-          className="flex w-12 shrink-0 items-center justify-end self-start pt-px text-[11px] tabular-nums hover:underline"
-          style={{ color: playing ? "var(--accent)" : "var(--muted)" }}
+          onClick={() => onMark(line.start_ms, line.n)}
+          className="flex shrink-0 items-center justify-end self-start pt-px tabular-nums hover:underline"
+          style={{
+            color: playing ? "var(--accent)" : "var(--muted)",
+            width: scaled(48),
+            fontSize: scaled(11),
+          }}
         >
-          {bookmarked && <BookmarkSlot />}
+          {bookmarked && <BookmarkSlot playing={playing} />}
           {clock(line.start_ms)}
         </button>
       ) : (
         <span
-          className="flex w-12 shrink-0 items-center justify-end self-start pt-px text-[11px] tabular-nums"
-          style={{ color: "var(--muted)" }}
+          className="flex shrink-0 items-center justify-end self-start pt-px tabular-nums"
+          style={{ color: "var(--muted)", width: scaled(48), fontSize: scaled(11) }}
         >
-          {bookmarked && <BookmarkSlot />}
+          {bookmarked && <BookmarkSlot playing={playing} />}
           {clock(line.start_ms)}
         </span>
       )}
       <div
-        className="w-16 shrink-0 break-words pt-px text-[11px] font-semibold"
+        className="shrink-0 break-words pt-px font-semibold"
         style={{
+          // As wide as the longest name shown (`--name-chars`, in this
+          // column's own `ch`), wider only while a name is edited.
+          minWidth: "calc(var(--name-chars, 6) * 1ch)",
+          maxWidth: "max(calc(var(--name-chars, 6) * 1ch), 10rem)",
+          fontSize: scaled(11),
           color: me
             ? "var(--accent)"
             : line.voice === undefined
@@ -453,8 +474,8 @@ function Row({
         )}
       </div>
       <div
-        className="selectable min-w-0 flex-1 whitespace-pre-wrap text-[13px]"
-        style={{ color: "var(--fg)" }}
+        className="selectable min-w-0 flex-1 whitespace-pre-wrap"
+        style={{ color: "var(--fg)", fontSize: scaled(13) }}
       >
         {line.text}
       </div>
@@ -465,9 +486,8 @@ function Row({
 
 /**
  * A row of `.tool`s that wraps and is centered: the rule at the left edge of a
- * tool must show only between two tools of one line (and before the very
- * first one), so the first tool of every wrapped line is marked
- * (`line-start`) and its rule hidden. Measured again
+ * tool must show only between two tools of one line, so the first tool of
+ * every line is marked (`line-start`) and its rule hidden. Measured again
  * when the row or a tool changes size, or tools come and go.
  */
 function useLineStarts() {
@@ -481,9 +501,9 @@ function useLineStarts() {
     const mark = () => {
       let top: number | null = null;
       for (const el of tools()) {
-        // The first tool of the first line keeps its rule: it sets the
-        // group off from the buttons on its left.
-        el.classList.toggle("line-start", top !== null && el.offsetTop !== top);
+        // The first tool of every line, the row's first too, has no rule:
+        // nothing stands before it on its line.
+        el.classList.toggle("line-start", top === null || el.offsetTop !== top);
         top = el.offsetTop;
       }
     };
@@ -679,6 +699,8 @@ export function Live() {
   // plays, is saved a moment after it moves, and is where an opened meeting
   // puts the cursor.
   const [bookmark, setBookmark] = useState<number | null>(null);
+  // The text size of the list: only for as long as the meeting is open.
+  const [textSize, setTextSize] = useState(TEXT_USUAL);
   const savedBookmark = useRef<{ folder: string; ms: number | null }>({
     folder: "",
     ms: null,
@@ -798,6 +820,7 @@ export function Live() {
           setOpened((n) => n + 1);
         }
         if (another) {
+          setTextSize(TEXT_USUAL);
           const at = s.status.bookmarkMs ?? null;
           savedBookmark.current = { folder: s.status.folder, ms: at };
           restoreAt.current = liveShown.current ? null : at;
@@ -1010,7 +1033,9 @@ export function Live() {
       : null;
   // A click on a line's time: the bookmark and the cursor go there, the sound
   // does not start (and one already playing goes on from there).
-  const markLine = (ms: number) => {
+  const markLine = (ms: number, n: number) => {
+    // The line is the one in focus now: outlined, as after a click on it.
+    setPickedKey(pickKey(n));
     stayUntil.current = Date.now() + 500;
     player.current?.seekTo(ms);
     setBookmark(ms);
@@ -1056,6 +1081,10 @@ export function Live() {
   let bookmarkLine: number | null = null;
   if (bookmark !== null && !liveNow)
     for (const l of shown) if (l.start_ms <= bookmark) bookmarkLine = l.n;
+  // The width of the name column, in characters: the longest name shown, and a
+  // character of room (names longer than 14 characters wrap).
+  const nameChars =
+    Math.min(14, Math.max(4, ...rows.map((l) => l.speaker.length))) + 1;
   // How far through the meeting the bookmark is, in whole percent.
   const bookmarkPct =
     bookmark !== null && status?.durationMs
@@ -1842,6 +1871,12 @@ export function Live() {
           onWheel={leaveFollow}
           onTouchMove={leaveFollow}
           className="h-full overflow-y-auto py-2"
+          style={
+            {
+              "--text-scale": TEXT_SCALES[textSize],
+              "--name-chars": nameChars,
+            } as React.CSSProperties
+          }
         >
           {shown.length === 0 && (
             <div
@@ -1960,7 +1995,9 @@ export function Live() {
                 style={{ color: "var(--accent)", opacity: cursor.playing ? 0.8 : 0 }}
                 aria-hidden={!cursor.playing}
               >
-                <Icon name="play" />
+                <svg width="9" height="10" viewBox="0 0 9 10" fill="currentColor" aria-hidden="true">
+                  <path d="M0 0 9 5 0 10z" />
+                </svg>
               </span>
               <span
                 className="h-[2px] w-24 overflow-hidden rounded-full"
@@ -2019,6 +2056,20 @@ export function Live() {
             <div className="flex-1" />
           </>
         )}
+        <IconButton
+          icon="minus"
+          label="Smaller text (not remembered)"
+          onClick={() => setTextSize((i) => Math.max(0, i - 1))}
+          disabled={textSize === 0}
+        />
+        <IconButton
+          icon="plus"
+          label="Bigger text (not remembered)"
+          onClick={() =>
+            setTextSize((i) => Math.min(TEXT_SCALES.length - 1, i + 1))
+          }
+          disabled={textSize === TEXT_SCALES.length - 1}
+        />
         <IconButton
           icon={copied ? "check" : "copy"}
           label={copied ? "Copied" : "Copy"}
