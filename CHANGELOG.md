@@ -20,6 +20,7 @@ A bookmark in the meeting window, and text size buttons.
 ### Fixed
 
 - The second row of buttons of the meeting window no longer starts with a stray vertical rule.
+- The box for renaming a voice (Them, Voice 1, …) closes without saving on a click outside it or Tab, like Esc; before, only Esc closed it.
 
 ## 1.0.1 — 2026-12-13
 

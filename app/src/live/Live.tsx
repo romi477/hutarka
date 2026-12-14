@@ -255,11 +255,21 @@ function VoiceLabel({
   const pickStyle = { background: "var(--field)", borderColor: "var(--border)" };
   if (draft !== null)
     return (
-      <form onSubmit={(e) => { e.preventDefault(); save(draft); }}>
+      <form
+        onSubmit={(e) => { e.preventDefault(); save(draft); }}
+        // A click (or Tab) outside lets the edit go, like Esc; not the move
+        // between the field and the two lists, nor the window losing focus.
+        onBlur={(e) => {
+          if (saving || !document.hasFocus()) return;
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setDraft(null);
+          setError("");
+        }}
+      >
         <input
           autoFocus
           aria-label={`Name for ${plain}`}
-          title="Enter to save, Esc to cancel"
+          title="Enter to save, Esc or a click outside to cancel"
           placeholder={plain}
           className="w-full rounded border px-1 font-normal"
           style={{ background: "var(--field)", borderColor: "var(--border)" }}
