@@ -241,11 +241,12 @@ function ModeEditor({
         </label>
         <select
           id="mode-key"
-          value={draft.key}
-          onChange={(e) => set({ key: e.target.value as Mode["key"] })}
+          value={draft.key ?? ""}
+          onChange={(e) => set({ key: (e.target.value || null) as Mode["key"] })}
           className="h-[26px] w-full min-w-0 rounded-md border px-1.5 text-[12px]"
           style={selectStyle}
         >
+          <option value="">No key (inactive)</option>
           {TRIGGER_KEYS.map((k) => {
             const owner = view.modes.find((m) => m.key === k.key && m.id !== draft.id);
             return (
@@ -290,6 +291,11 @@ function ModeEditor({
           ))}
         </select>
       </div>
+      {draft.key === null && (
+        <p className="m-0 text-[12px]" style={{ color: "var(--muted)" }}>
+          Inactive: no key starts this mode. It stays here, and the Dictate menu skips it.
+        </p>
+      )}
       <div className="tools-clip">
         <div className="tools">
           <label className="tool whitespace-nowrap text-[13px]">
@@ -542,9 +548,11 @@ export function SpeechPane({
                 className="flex flex-col rounded-md px-2.5 py-1.5 text-left"
                 style={current?.id === m.id ? { background: "var(--accent-soft)" } : undefined}
               >
-                <span className="font-medium">{m.name}</span>
+                <span className="font-medium" style={m.key ? undefined : { opacity: 0.55 }}>
+                  {m.name}
+                </span>
                 <span className="text-[11px]" style={{ color: "var(--muted)" }}>
-                  double-tap {keyLabel(m.key)}
+                  {m.key ? `double-tap ${keyLabel(m.key)}` : "inactive · no key"}
                 </span>
               </button>
             ))}

@@ -11,7 +11,10 @@ use tauri::{AppHandle, Manager};
 
 /// The key codes of the modes, for the key listener.
 pub fn watched_keys(modes: &[mode::Mode]) -> Vec<u16> {
-    modes.iter().map(|m| m.key.key_code()).collect()
+    modes
+        .iter()
+        .filter_map(|m| m.key.map(|k| k.key_code()))
+        .collect()
 }
 
 /// Starts the key listener for the stored modes, feeding the coordinator,

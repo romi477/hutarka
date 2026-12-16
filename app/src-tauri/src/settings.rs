@@ -420,16 +420,13 @@ impl Settings {
         if mode.id.trim().is_empty() || mode.name.trim().is_empty() {
             return Err("A mode needs a name".into());
         }
-        if let Some(other) = self
-            .modes
-            .iter()
-            .find(|m| m.key == mode.key && m.id != mode.id)
+        if let Some(key) = mode.key
+            && let Some(other) = self
+                .modes
+                .iter()
+                .find(|m| m.key == Some(key) && m.id != mode.id)
         {
-            return Err(format!(
-                "{} is already used by {}",
-                mode.key.label(),
-                other.name
-            ));
+            return Err(format!("{} is already used by {}", key.label(), other.name));
         }
         match self.modes.iter_mut().find(|m| m.id == mode.id) {
             Some(slot) => *slot = mode,
@@ -929,13 +926,14 @@ mod tests {
     fn defaults_have_three_modes() {
         use crate::dictation::mode::{SpeechModelId, TriggerKey};
         let m = &defaults().modes;
-        let got: Vec<(&str, TriggerKey)> = m.iter().map(|m| (m.id.as_str(), m.key)).collect();
+        let got: Vec<(&str, Option<TriggerKey>)> =
+            m.iter().map(|m| (m.id.as_str(), m.key)).collect();
         assert_eq!(
             got,
             vec![
-                ("english", TriggerKey::RightCommand),
-                ("russian", TriggerKey::RightOption),
-                ("belarusian", TriggerKey::Fn)
+                ("english", Some(TriggerKey::RightCommand)),
+                ("russian", Some(TriggerKey::RightOption)),
+                ("belarusian", Some(TriggerKey::Fn))
             ]
         );
         assert!(m.iter().all(|m| m.model == SpeechModelId::GigaamV3E2eRnnt
@@ -959,12 +957,25 @@ mod tests {
     }
 
     #[test]
+    fn save_mode_allows_any_number_of_modes_without_a_key() {
+        let mut s = defaults().clone();
+        for id in ["off1", "off2"] {
+            let mut m = s.modes[0].clone();
+            m.id = id.into();
+            m.name = id.into();
+            m.key = None;
+            s.save_mode(m).expect("a mode without a key");
+        }
+        assert_eq!(s.modes.len(), 5);
+    }
+
+    #[test]
     fn save_mode_adds_a_new_mode_at_the_end_and_delete_removes_it() {
         use crate::dictation::mode::TriggerKey;
         let mut s = defaults().clone();
         let mut new = s.modes[0].clone();
         new.id = "raw".into();
-        new.key = TriggerKey::RightShift;
+        new.key = Some(TriggerKey::RightShift);
         new.prompt = None;
         s.save_mode(new).expect("save");
         assert_eq!(s.modes.last().map(|m| m.id.as_str()), Some("raw"));

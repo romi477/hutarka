@@ -87,13 +87,20 @@ fn append_dictation(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
             None::<&str>,
         )?)?;
     } else {
-        let modes = app.state::<AppState>().settings().modes;
+        // A mode without a key has no double-tap to stand in for.
+        let modes: Vec<_> = app
+            .state::<AppState>()
+            .settings()
+            .modes
+            .into_iter()
+            .filter_map(|m| m.key.map(|k| (m.name, k)))
+            .collect();
         let dictate = Submenu::with_id(app, "dictate", "Dictate", !modes.is_empty())?;
-        for mode in &modes {
+        for (name, key) in &modes {
             dictate.append(&MenuItem::with_id(
                 app,
-                format!("dictate-{}", mode.key.key_code()),
-                action(PLAY, &mode.name),
+                format!("dictate-{}", key.key_code()),
+                action(PLAY, name),
                 true,
                 None::<&str>,
             )?)?;

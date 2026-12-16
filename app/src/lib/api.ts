@@ -175,11 +175,11 @@ export type SpeechModelId =
   | "whisper-large-v3-turbo"
   | "parakeet-ultra";
 
-/** A dictation mode: double-tap `key`, speak `language`, run `prompt`. */
+/** A dictation mode: double-tap `key`, speak `language`, run `prompt`. No key: inactive. */
 export interface Mode {
   id: string;
   name: string;
-  key: TriggerKey;
+  key: TriggerKey | null;
   language: Lang;
   model: SpeechModelId;
   prompt: PromptSpec | null;

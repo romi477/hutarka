@@ -318,7 +318,11 @@ fn start(app: &AppHandle, key: u16) {
         return;
     }
     let settings = app.state::<AppState>().settings();
-    let Some(mode) = settings.modes.into_iter().find(|m| m.key.key_code() == key) else {
+    let Some(mode) = settings
+        .modes
+        .into_iter()
+        .find(|m| m.key.is_some_and(|k| k.key_code() == key))
+    else {
         set_listener(None, false);
         return;
     };

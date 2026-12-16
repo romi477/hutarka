@@ -54,8 +54,9 @@ pub struct Mode {
     pub id: String,
     /// What comes out ("English"): shown in Settings, the panel, History.
     pub name: String,
-    /// Double-tap of this key starts the mode.
-    pub key: TriggerKey,
+    /// Double-tap of this key starts the mode. None: the mode is inactive
+    /// (kept in Settings, no key starts it).
+    pub key: Option<TriggerKey>,
     /// What is spoken; passed to the speech model.
     pub language: Lang,
     pub model: SpeechModelId,
@@ -63,11 +64,15 @@ pub struct Mode {
     pub prompt: Option<PromptSpec>,
 }
 
-/// A valid mode list: an id or a key already used keeps its first mode.
+/// A valid mode list: an id or a key already used keeps its first mode (any
+/// number of modes may have no key).
 pub fn normalize_modes(modes: Vec<Mode>) -> Vec<Mode> {
     let mut out: Vec<Mode> = Vec::with_capacity(modes.len());
     for m in modes {
-        if !out.iter().any(|o| o.id == m.id || o.key == m.key) {
+        if !out
+            .iter()
+            .any(|o| o.id == m.id || (m.key.is_some() && o.key == m.key))
+        {
             out.push(m);
         }
     }
@@ -79,11 +84,11 @@ mod tests {
     use super::*;
     use crate::translator::Lang;
 
-    fn mode(id: &str, key: TriggerKey) -> Mode {
+    fn mode(id: &str, key: impl Into<Option<TriggerKey>>) -> Mode {
         Mode {
             id: id.into(),
             name: id.into(),
-            key,
+            key: key.into(),
             language: Lang::Ru,
             model: SpeechModelId::GigaamV3E2eRnnt,
             prompt: None,
@@ -103,12 +108,27 @@ mod tests {
     }
 
     #[test]
+    fn normalize_keeps_every_mode_without_a_key() {
+        let out = normalize_modes(vec![mode("a", None), mode("b", None), mode("c", None)]);
+        assert_eq!(out.len(), 3);
+    }
+
+    #[test]
     fn mode_without_prompt_round_trips() {
         let m = mode("raw", TriggerKey::RightShift);
         let json = serde_json::to_value(&m).unwrap();
         assert_eq!(json["prompt"], serde_json::Value::Null);
         assert_eq!(json["model"], "gigaam-v3-e2e-rnnt");
         assert_eq!(json["key"], "right_shift");
+        let back: Mode = serde_json::from_value(json).unwrap();
+        assert_eq!(back, m);
+    }
+
+    #[test]
+    fn mode_without_a_key_round_trips() {
+        let m = mode("off", None);
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["key"], serde_json::Value::Null);
         let back: Mode = serde_json::from_value(json).unwrap();
         assert_eq!(back, m);
     }
