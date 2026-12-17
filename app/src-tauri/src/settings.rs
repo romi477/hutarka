@@ -619,13 +619,19 @@ pub fn load(app: &AppHandle) -> Settings {
         }
         Loaded::Stored(value) => value,
     };
-    let Some(stored) = stored.get(STORE_KEY).cloned() else {
-        return Settings::default();
+    let (settings, bad) = match stored.get(STORE_KEY).cloned() {
+        Some(stored) => from_stored(stored),
+        None => (Settings::default(), vec![STORE_KEY.to_owned()]),
     };
-    let (settings, bad) = from_stored(stored);
     if !bad.is_empty() {
+        // The next save drops what could not be read: keep a copy first.
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let kept = settings_file::copy_aside(&path, &stamp).map_or_else(
+            |e| format!("no copy kept: {e}"),
+            |p| format!("copy kept as {}", p.display()),
+        );
         log::error!(
-            "invalid stored settings, defaults used for: {}",
+            "invalid stored settings, defaults used for: {} ({kept})",
             bad.join(", ")
         );
     }

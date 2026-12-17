@@ -568,9 +568,6 @@ export const live = {
     invoke<void>("live_set_topic", { folder, topic }),
   setBookmark: (folder: string, ms: number) =>
     invoke<void>("live_set_bookmark", { folder, ms }),
-  reveal: (folder: string) => invoke<void>("live_reveal", { folder }),
-  /** Asks, then moves a finished meeting to the Trash and closes the window. */
-  deleteMeeting: (folder: string) => invoke<void>("meeting_delete", { folder }),
   setPinned: (pinned: boolean) => invoke("live_set_pinned", { pinned }),
   copyAll: (folder: string, source: TranscriptSource, corrected: boolean) =>
     invoke("live_copy_all", { folder, source, corrected }),
@@ -608,6 +605,9 @@ export const live = {
     listen<LiveStatus>("live:status", (e) => f(e.payload)),
   onReload: (f: (folder: string | null) => void): Promise<UnlistenFn> =>
     listen<string | null>("live:reload", (e) => f(e.payload)),
+  /** The shown meeting's folder was renamed: same meeting, new folder name. */
+  onMoved: (f: (from: string, to: string) => void): Promise<UnlistenFn> =>
+    listen<[string, string]>("live:moved", (e) => f(...e.payload)),
 };
 
 /** For Settings, History and the meeting window (never the popup): a click

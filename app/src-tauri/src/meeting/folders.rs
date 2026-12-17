@@ -37,7 +37,16 @@ pub fn recent(root: &Path, limit: usize) -> Vec<PathBuf> {
         .filter(|e| starts_with_date(&e.file_name().to_string_lossy()))
         .map(|e| e.path())
         .collect();
-    dirs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    // By start minute, then by when the folder was made: a named meeting's
+    // longer name must not sort above a later one of the same minute.
+    dirs.sort_by_cached_key(|p| {
+        let minute: String = p
+            .file_name()
+            .map(|n| n.to_string_lossy().chars().take(15).collect())
+            .unwrap_or_default();
+        let made = std::fs::metadata(p).and_then(|m| m.created()).ok();
+        std::cmp::Reverse((minute, made))
+    });
     dirs.truncate(limit);
     dirs
 }
@@ -92,6 +101,27 @@ mod tests {
     }
 
     #[test]
+    fn a_later_meeting_of_the_same_minute_comes_first() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("2026-11-29_1430_Sync")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir(root.path().join("2026-11-29_1430")).unwrap();
+        std::fs::create_dir(root.path().join("2026-11-29_1200_Old")).unwrap();
+        let names: Vec<String> = recent(root.path(), 10)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "2026-11-29_1430",
+                "2026-11-29_1430_Sync",
+                "2026-11-29_1200_Old"
+            ]
+        );
+    }
+
+    #[test]
     fn folder_name_is_local_date_and_minute() {
         let root = tempfile::tempdir().unwrap();
         let dir = new_folder(root.path(), at(14, 30)).unwrap();
@@ -119,6 +149,8 @@ mod tests {
             "2026-11-28_1700 standup",
         ] {
             std::fs::create_dir(root.path().join(name)).unwrap();
+            // Distinct birth times: within a minute, the later folder leads.
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::fs::create_dir(root.path().join(".hidden")).unwrap();
         std::fs::write(root.path().join("2026-11-30_0000"), "a file").unwrap();
@@ -129,8 +161,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                "2026-11-29_0905_2",
                 "2026-11-29_0905",
+                "2026-11-29_0905_2",
                 "2026-11-28_1700 standup"
             ]
         );

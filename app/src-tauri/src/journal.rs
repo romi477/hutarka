@@ -174,13 +174,15 @@ fn recent_records<T: serde::de::DeserializeOwned>(dir: &Path, skip: usize, limit
         if out.len() >= limit {
             break;
         }
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        // Bytes, not text: a line cut in the middle of a letter (a crash)
+        // loses that line only, not the whole day.
+        let Ok(content) = std::fs::read(&path) else {
             continue;
         };
         for record in content
-            .lines()
+            .split(|&b| b == b'\n')
             .rev()
-            .filter_map(|line| serde_json::from_str::<T>(line).ok())
+            .filter_map(|line| serde_json::from_slice::<T>(line).ok())
         {
             if skipped < skip {
                 skipped += 1;
@@ -203,10 +205,30 @@ fn append_line(
     let path = dir.join(format!("{}.jsonl", date.format("%Y-%m-%d")));
     let mut line = serde_json::to_string(rec)?;
     line.push('\n');
-    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(&path)?;
+    // A last line cut short (a crash) must not swallow this one.
+    if ends_unfinished(&mut file)? {
+        line.insert(0, '\n');
+    }
     // One write per line, so lines from two writers never interleave.
     file.write_all(line.as_bytes())?;
     Ok(path)
+}
+
+/// Whether the file is not empty and its last byte is not a newline.
+fn ends_unfinished(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8];
+    file.read_exact(&mut last)?;
+    Ok(last[0] != b'\n')
 }
 
 #[cfg(test)]
@@ -339,6 +361,22 @@ mod tests {
             .map(|r| r.text)
             .collect();
         assert_eq!(texts, ["b", "a"]);
+    }
+
+    #[test]
+    fn a_line_cut_inside_a_letter_loses_only_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let ok = DictationStatus::Ok;
+        let path = append_dictation(root.path(), &dictation("а", ok), day(27)).unwrap();
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        // Half of "ж" and no newline: what a crash mid-write leaves.
+        f.write_all(&"{\"text\":\"ж".as_bytes()[..10]).unwrap();
+        append_dictation(root.path(), &dictation("б", ok), day(27)).unwrap();
+        let texts: Vec<String> = recent_dictations(root.path(), 0, 10)
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        assert_eq!(texts, ["б", "а"]);
     }
 
     #[test]

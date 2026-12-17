@@ -67,7 +67,12 @@ export function Settings() {
               key={s.id}
               type="button"
               aria-current={section === s.id ? "page" : undefined}
-              onClick={() => setSection(s.id)}
+              onClick={async () => {
+                // The pane goes away: save what it holds first.
+                const failed = await saver.flushAll();
+                setProblem(failed ?? "");
+                if (!failed) setSection(s.id);
+              }}
               className="rounded-md px-2.5 py-1.5 text-left"
               style={section === s.id ? { background: "var(--chip-strong)", fontWeight: 500 } : undefined}
             >

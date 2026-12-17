@@ -2,50 +2,37 @@
 //! worker process.
 //!
 //! One owner thread works through a command queue and holds the only worker
-//! slot, the loaded model's spec and any active stream, so "at most one
-//! model worker alive" holds by construction. Callers' commands wait their
-//! turn; waiting in the queue (e.g. behind a model load) is never a timeout.
-//! Only [`EngineSupervisor::cancel`] and device probes bypass the queue: a
-//! probe runs its own short-lived, model-less worker on the caller's thread,
-//! so a hung GPU driver can't hold up dictation behind it.
+//! slot and the loaded model's spec, so "at most one model worker alive"
+//! holds by construction. Callers' commands wait their turn; waiting in the
+//! queue (e.g. behind a model load) is never a timeout. Only
+//! [`EngineSupervisor::cancel`] bypasses the queue.
 //!
 //! A worker that will only use the CPU is started CPU-only, so it never
-//! registers a GPU backend. One rule decides: the spec it loads asks for
-//! [`Backend::Cpu`] (the user's choice, or a fallback after a GPU failure),
-//! or the host must not use the GPU at all.
+//! registers a GPU backend: the spec it loads asks for [`Backend::Cpu`] (a
+//! fallback after a GPU failure).
 //!
 //! Copied from Handy (MIT), `src-tauri/src/engine_supervisor/supervisor.rs`:
 //! https://github.com/cjpais/Handy/blob/939c9573a346/src-tauri/src/engine_supervisor/supervisor.rs
 
-use super::protocol::{
-    DeviceInfo, DeviceSelector, LoadedInfo, Request, Response, encode_message, read_message,
-};
+use super::protocol::{LoadedInfo, Request, Response, encode_message, read_message};
 use super::worker::LOG_LINE_PREFIX;
 use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV, WORKER_FLAG};
 use log::{Level, debug, error, info, warn};
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-use transcribe_cpp::{
-    Backend, RunOptions, SortformerPreset, SpeakerSegment, StreamOptions, StreamText, StreamUpdate,
-    Transcript,
-};
+use transcribe_cpp::{Backend, RunOptions, SortformerPreset, SpeakerSegment, Transcript};
 
-/// Spawn, backend init and device listing. Listing first opens the GPU,
-/// which on macOS compiles ggml's Metal library when the system shader cache
-/// does not hold it yet (~15 s after an install or update).
+/// Spawn and backend init, where a broken GPU driver crashes or hangs.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(60);
 /// Model loads stay generous: a slow load is slow, not hung (#1841).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-/// Floor for stream calls that do no decoding (begin, reset).
-const CALL_FLOOR: Duration = Duration::from_secs(30);
 /// How long a worker gets to exit after its stdin closes before it's killed.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// Native stderr lines kept for crash reports (a `GGML_ASSERT` message lands
@@ -60,9 +47,6 @@ const SAMPLE_RATE: f64 = 16_000.0;
 /// mistaken for a hung one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Deadlines {
-    /// Floor for a stream feed or finalize, so sub-second chunks and
-    /// first-use shader compiles are not mistaken for hangs.
-    call_floor: Duration,
     /// Floor for a batch run. A run has a fixed cost however short the
     /// clip: Whisper always encodes a full 30 s window, which on CPU takes
     /// seconds even for a 1 s clip.
@@ -72,15 +56,12 @@ struct Deadlines {
 }
 
 const GPU_DEADLINES: Deadlines = Deadlines {
-    call_floor: Duration::from_secs(30),
     run_floor: Duration::from_secs(60),
     audio_factor: 10.0,
 };
 
-/// A single CPU feed or finalize can take well over 10 s, and a large model
-/// on an older CPU runs slower than real time.
+/// A large model on an older CPU runs slower than real time.
 const CPU_DEADLINES: Deadlines = Deadlines {
-    call_floor: Duration::from_secs(120),
     run_floor: Duration::from_secs(300),
     audio_factor: 20.0,
 };
@@ -90,21 +71,12 @@ impl Deadlines {
         if on_gpu { GPU_DEADLINES } else { CPU_DEADLINES }
     }
 
-    /// Deadline for stream work on `samples` of 16 kHz audio.
-    fn audio(&self, samples: usize) -> Duration {
-        self.call_floor.max(Duration::from_secs_f64(
+    /// Deadline for a batch run on `samples` of 16 kHz audio.
+    fn run(&self, samples: usize) -> Duration {
+        self.run_floor.max(Duration::from_secs_f64(
             samples as f64 / SAMPLE_RATE * self.audio_factor,
         ))
     }
-
-    /// Deadline for a batch run on `samples` of 16 kHz audio.
-    fn run(&self, samples: usize) -> Duration {
-        self.run_floor.max(self.audio(samples))
-    }
-}
-
-fn ms_to_samples(ms: i64) -> usize {
-    (ms.max(0) as usize) * (SAMPLE_RATE as usize / 1000)
 }
 
 /// What to load. The supervisor keeps it so a dead worker can be replaced
@@ -113,16 +85,9 @@ fn ms_to_samples(ms: i64) -> usize {
 pub struct LoadSpec {
     pub path: PathBuf,
     pub backend: Backend,
-    pub device: DeviceSelector,
 }
 
 impl LoadSpec {
-    /// An explicitly chosen device (`--device-index`) never falls back to
-    /// CPU: its failures are reported, not hidden.
-    fn pinned(&self) -> bool {
-        matches!(self.device, DeviceSelector::Index(_))
-    }
-
     fn cpu_only(&self) -> bool {
         self.backend == Backend::Cpu
     }
@@ -131,7 +96,6 @@ impl LoadSpec {
         Self {
             path: self.path.clone(),
             backend: Backend::Cpu,
-            device: DeviceSelector::Auto,
         }
     }
 }
@@ -160,139 +124,34 @@ impl std::error::Error for EngineError {}
 #[derive(Debug, Clone, Copy)]
 pub struct CancelMark(u64);
 
-/// The result of one stream feed, handed to the stream's callback.
-pub struct StreamProgress {
-    pub update: StreamUpdate,
-    /// Present only when the committed or tentative text changed.
-    pub text: Option<StreamText>,
-    /// Time from sending the frame to the worker until its answer.
-    pub elapsed: Duration,
-}
-
-pub struct Finalized {
-    pub update: StreamUpdate,
-    pub text: StreamText,
-    /// The model's detected language, when asked for.
-    pub language: Option<String>,
-    pub elapsed: Duration,
-}
-
 type Reply<T> = mpsc::Sender<T>;
-type OnProgress = Box<dyn FnMut(StreamProgress) + Send>;
 
 enum Command {
     Load(LoadSpec, Reply<Result<LoadedInfo, EngineError>>),
-    Unload(Reply<()>),
+    Unload,
     Run {
         pcm: Vec<f32>,
         request: Request,
         epoch: u64,
         reply: Reply<Result<Response, EngineError>>,
     },
-    StreamBegin {
-        active: ActiveStream,
-        run: RunOptions,
-        stream: StreamOptions,
-        reply: Reply<Result<(), EngineError>>,
-    },
-    Feed {
-        id: u64,
-        pcm: Vec<f32>,
-    },
-    Finalize {
-        id: u64,
-        want_language: bool,
-        epoch: u64,
-        reply: Reply<Result<Option<Finalized>, EngineError>>,
-    },
-    StreamReset {
-        id: u64,
-    },
 }
 
 /// State readable without going through the queue.
 #[derive(Default)]
 struct Shared {
-    /// Whether this host may use a GPU at all. When not, every worker is
-    /// CPU-only, device probes included.
-    gpu_allowed: bool,
-    /// A worker with GPU backends crashed or hung (in backend init, device
-    /// listing, model load or inference). Models load in CPU-only workers,
-    /// and devices are not listed again, until [`EngineSupervisor::retry_gpu`].
+    /// A worker with GPU backends crashed or hung (in backend init, model
+    /// load or inference). Models load in CPU-only workers from then on.
     gpu_unavailable: AtomicBool,
-    /// The loaded model (logically: it stays loaded while its worker is
-    /// replaced after a crash or cancel).
-    loaded: Mutex<Option<LoadedInfo>>,
-    /// The compute devices as last listed by a worker; `None` until one has.
-    devices: Mutex<Option<Vec<DeviceInfo>>>,
-    /// Held for the length of a device probe, so concurrent callers wait for
-    /// the one probe instead of starting their own.
-    probing: Mutex<()>,
     /// Bumped by every [`EngineSupervisor::cancel`]. Work queued before the
     /// bump counts as cancelled.
     cancel_epoch: AtomicU64,
     /// The call the owner is waiting on, if any. A cancel takes it and kills
     /// its worker.
     in_flight: Mutex<Option<InFlight>>,
-    /// Bumped by every [`EngineSupervisor::unload`] as it is called, so the
-    /// model reads as unloaded at once, even while the unload waits its turn.
-    unloads_requested: AtomicU64,
-    next_id: AtomicU64,
 }
 
 impl Shared {
-    /// Start a model-less worker just to list devices. If it may use the GPU
-    /// and crashes or hangs doing so, the GPU is marked unavailable.
-    fn probe_devices(&self) {
-        let cpu_only = !self.gpu_allowed;
-        match self.hello(cpu_only, true) {
-            Ok(worker) => drop(worker),
-            Err(failure) => {
-                error!(
-                    "Could not start a transcription worker to list compute devices: {}",
-                    failure
-                );
-                if failure.worker_lost() && !cpu_only {
-                    self.mark_gpu_unavailable(format!(
-                        "a worker with GPU backends {failure} while listing compute devices"
-                    ));
-                }
-            }
-        }
-    }
-
-    /// Start a worker and say hello, publishing its device list if it lists
-    /// one.
-    fn hello(&self, cpu_only: bool, list_devices: bool) -> Result<Worker, Failure> {
-        let mut worker = Worker::spawn(cpu_only).map_err(Failure::Spawn)?;
-        match worker.call(&Request::Hello { list_devices }, None, HELLO_TIMEOUT)? {
-            Response::Hello { devices } => {
-                if let Some(devices) = devices {
-                    self.set_devices(devices);
-                }
-                Ok(worker)
-            }
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    fn set_devices(&self, new: Vec<DeviceInfo>) {
-        let mut current = lock(&self.devices);
-        if let Some(old) = &*current {
-            let identity = |d: &DeviceInfo| (d.key.clone(), d.index);
-            if !old.iter().map(identity).eq(new.iter().map(identity)) {
-                info!(
-                    "transcribe-cpp compute devices changed: [{}]",
-                    new.iter()
-                        .map(|d| format!("{} ({})", d.name, d.kind))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
-        }
-        *current = Some(new);
-    }
-
     fn gpu_unavailable(&self) -> bool {
         self.gpu_unavailable.load(Ordering::Acquire)
     }
@@ -310,10 +169,6 @@ impl Shared {
 
     fn cancelled_since(&self, epoch: u64) -> bool {
         self.epoch() != epoch
-    }
-
-    fn next_id(&self) -> u64 {
-        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
     }
 }
 
@@ -335,22 +190,15 @@ pub struct EngineSupervisor {
 
 impl EngineSupervisor {
     /// Start the owner thread. No worker runs until something needs one.
-    /// Without `gpu_allowed`, every worker is CPU-only, so no GPU driver is
-    /// ever loaded.
-    pub fn new(gpu_allowed: bool) -> Self {
+    pub fn new() -> Self {
         #[cfg(all(unix, not(test)))]
         record_launched_exe();
         let (commands, queue) = mpsc::channel();
-        let shared = Arc::new(Shared {
-            gpu_allowed,
-            ..Shared::default()
-        });
+        let shared = Arc::new(Shared::default());
         let owner = Owner {
             shared: Arc::clone(&shared),
             worker: None,
             spec: None,
-            stream: None,
-            unloads_done: 0,
             gpu_backend_error: false,
         };
         thread::Builder::new()
@@ -374,41 +222,33 @@ impl EngineSupervisor {
             .unwrap_or_else(|| Err(engine_stopped()))
     }
 
-    /// Unload the model, without waiting. It reads as unloaded at once and
-    /// the unload is queued ahead of anything requested later, so a new
-    /// dictation queues a fresh load behind it and is never affected by it.
-    /// [`Unloading::wait`] returns once the worker has exited.
-    pub fn unload(&self) -> Unloading {
-        let (reply, exited) = mpsc::channel();
-        {
-            let mut loaded = lock(&self.shared.loaded);
-            self.shared.unloads_requested.fetch_add(1, Ordering::SeqCst);
-            *loaded = None;
-            if self.commands.send(Command::Unload(reply)).is_err() {
-                return Unloading(None);
-            }
-        }
-        Unloading(Some(exited))
-    }
-
-    /// An explicit transcribe.cpp accelerator or GPU device change: forget
-    /// the GPU failure, if any, so the next load may use (and list) the GPU
-    /// again. A new failure sets the flag again.
-    pub fn retry_gpu(&self, reason: &str) {
-        if self.shared.gpu_unavailable.swap(false, Ordering::AcqRel) {
-            info!("Transcription GPU no longer marked unavailable: {}", reason);
-        }
-    }
-
-    /// The loaded model. A snapshot; never waits on the queue.
-    pub fn loaded(&self) -> Option<LoadedInfo> {
-        lock(&self.shared.loaded).clone()
+    /// Unload the model, without waiting. The unload is queued ahead of
+    /// anything requested later, so a new dictation queues a fresh load
+    /// behind it and is never affected by it.
+    pub fn unload(&self) {
+        let _ = self.commands.send(Command::Unload);
     }
 
     /// Transcribe 16 kHz mono PCM with the loaded model. A worker crash or
     /// hang is retried once in a fresh worker (on CPU if it was on the GPU).
-    pub fn transcribe(&self, pcm: Vec<f32>, run: RunOptions) -> Result<Transcript, EngineError> {
-        self.transcribe_since(self.cancel_mark(), pcm, run)
+    /// `cancelled` turning true kills the run, even one long piece.
+    pub fn transcribe(
+        &self,
+        pcm: Vec<f32>,
+        run: RunOptions,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Transcript, EngineError> {
+        match self.run_since(
+            self.cancel_mark(),
+            pcm,
+            Request::Run {
+                options: Box::new(run),
+            },
+            cancelled,
+        )? {
+            Response::Transcript(transcript) => Ok(transcript),
+            other => Err(unexpected(&other).into()),
+        }
     }
 
     /// A point to cancel from: every run given it is cancelled by any
@@ -416,19 +256,6 @@ impl EngineSupervisor {
     /// one transcription (its chunks) stop together, even between runs.
     pub fn cancel_mark(&self) -> CancelMark {
         CancelMark(self.shared.epoch())
-    }
-
-    /// [`transcribe`](Self::transcribe), cancelled by any cancel since `mark`.
-    pub fn transcribe_since(
-        &self,
-        mark: CancelMark,
-        pcm: Vec<f32>,
-        run: RunOptions,
-    ) -> Result<Transcript, EngineError> {
-        match self.run_since(mark, pcm, Request::Run { options: run }, &|| false)? {
-            Response::Transcript(transcript) => Ok(transcript),
-            other => Err(unexpected(&other).into()),
-        }
     }
 
     pub fn diarize_since(
@@ -478,43 +305,7 @@ impl EngineSupervisor {
         }
     }
 
-    /// Begin a live stream on the loaded model. `on_progress` runs on the
-    /// owner thread after every feed, so it must not block or call back into
-    /// the supervisor.
-    pub fn start_stream(
-        &self,
-        run: RunOptions,
-        stream: StreamOptions,
-        on_progress: impl FnMut(StreamProgress) + Send + 'static,
-    ) -> Result<StreamHandle, EngineError> {
-        let id = self.shared.next_id();
-        // The stream is one piece of cancellable work: a cancel from here on
-        // stops its feeds and its finalize.
-        let epoch = self.shared.epoch();
-        let closed = Arc::new(AtomicBool::new(false));
-        self.ask(|reply| Command::StreamBegin {
-            active: ActiveStream {
-                id,
-                epoch,
-                closed: Arc::clone(&closed),
-                on_progress: Box::new(on_progress),
-                pending_ms: 0,
-            },
-            run,
-            stream,
-            reply,
-        })
-        .unwrap_or_else(|| Err(engine_stopped()))?;
-        Ok(StreamHandle {
-            id,
-            epoch,
-            closed,
-            commands: self.commands.clone(),
-            finished: false,
-        })
-    }
-
-    /// Stop the transcription or stream in progress, and any queued behind
+    /// Stop the transcription in progress, and any queued behind
     /// it. Bypasses the queue. The worker doing the work is killed, so the
     /// next use starts a fresh one and reloads the model. Model loads are
     /// never cancelled.
@@ -527,77 +318,6 @@ impl EngineSupervisor {
                 call.what, call.control.pid
             );
             call.control.kill();
-        }
-    }
-
-    /// The compute devices, as listed by the latest worker. If no worker has
-    /// listed them yet, starts a short-lived worker on this thread to list
-    /// them. It runs beside any model worker, which it leaves alone. Not
-    /// while the GPU is marked unavailable: that probe would crash or hang
-    /// the same way.
-    pub fn devices(&self) -> Option<Vec<DeviceInfo>> {
-        let _probing = lock(&self.shared.probing);
-        if lock(&self.shared.devices).is_none() && !self.shared.gpu_unavailable() {
-            self.shared.probe_devices();
-        }
-        lock(&self.shared.devices).clone()
-    }
-}
-
-/// An unload in progress; see [`EngineSupervisor::unload`].
-pub struct Unloading(Option<mpsc::Receiver<()>>);
-
-impl Unloading {
-    /// Wait until the worker has exited (e.g. before deleting the model file).
-    pub fn wait(self) {
-        if let Some(exited) = self.0 {
-            let _ = exited.recv();
-        }
-    }
-}
-
-/// A live stream in the worker. Feeds are queued without waiting, in order
-/// with finalize. Dropping the handle without finalizing resets the stream.
-pub struct StreamHandle {
-    id: u64,
-    /// Cancel epoch when the stream started.
-    epoch: u64,
-    /// Set when the handle is dropped; shared with the owner.
-    closed: Arc<AtomicBool>,
-    commands: mpsc::Sender<Command>,
-    finished: bool,
-}
-
-impl StreamHandle {
-    pub fn feed(&self, pcm: Vec<f32>) {
-        let _ = self.commands.send(Command::Feed { id: self.id, pcm });
-    }
-
-    /// Flush the stream and return its final text. `Ok(None)` if the stream
-    /// was lost or failed; fall back to batch transcription then.
-    /// `Err(Cancelled)` if [`EngineSupervisor::cancel`] stopped it.
-    pub fn finalize(mut self, want_language: bool) -> Result<Option<Finalized>, EngineError> {
-        self.finished = true;
-        let (reply, answer) = mpsc::channel();
-        let command = Command::Finalize {
-            id: self.id,
-            want_language,
-            epoch: self.epoch,
-            reply,
-        };
-        if self.commands.send(command).is_err() {
-            return Ok(None);
-        }
-        answer.recv().unwrap_or(Ok(None))
-    }
-}
-
-impl Drop for StreamHandle {
-    fn drop(&mut self) {
-        if !self.finished {
-            // Queued feeds for this stream are skipped from here on.
-            self.closed.store(true, Ordering::Release);
-            let _ = self.commands.send(Command::StreamReset { id: self.id });
         }
     }
 }
@@ -668,18 +388,6 @@ fn unexpected(response: &Response) -> Failure {
 
 // --- Owner thread ---------------------------------------------------------
 
-struct ActiveStream {
-    id: u64,
-    /// Cancel epoch when the stream started; a later cancel stops it.
-    epoch: u64,
-    /// Set when the caller drops its handle.
-    closed: Arc<AtomicBool>,
-    on_progress: OnProgress,
-    /// Audio received but not yet committed, which finalize must still
-    /// decode; sizes the feed and finalize deadlines.
-    pending_ms: i64,
-}
-
 struct Owner {
     shared: Arc<Shared>,
     /// The single worker slot.
@@ -687,9 +395,6 @@ struct Owner {
     /// The model the app asked for. Outlives its worker: after a crash,
     /// hang or cancel the next use starts a fresh worker for it.
     spec: Option<LoadSpec>,
-    stream: Option<ActiveStream>,
-    /// Unload commands processed, against [`Shared::unloads_requested`].
-    unloads_done: u64,
     /// A backend error on the GPU since its last successful run. The first
     /// one only restarts the worker on the GPU: a lost device is often a
     /// one-off driver reset that a fresh process doesn't see. A second one
@@ -704,11 +409,7 @@ impl Owner {
                 Command::Load(spec, reply) => {
                     let _ = reply.send(self.load(spec));
                 }
-                Command::Unload(reply) => {
-                    self.unload();
-                    self.unloads_done += 1;
-                    let _ = reply.send(());
-                }
+                Command::Unload => self.unload(),
                 Command::Run {
                     pcm,
                     request,
@@ -716,28 +417,6 @@ impl Owner {
                     reply,
                 } => {
                     let _ = reply.send(self.run_request(&pcm, &request, epoch));
-                }
-                Command::StreamBegin {
-                    active,
-                    run,
-                    stream,
-                    reply,
-                } => {
-                    let _ = reply.send(self.stream_begin(active, &run, &stream));
-                }
-                Command::Feed { id, pcm } => self.feed(id, &pcm),
-                Command::Finalize {
-                    id,
-                    want_language,
-                    epoch,
-                    reply,
-                } => {
-                    let _ = reply.send(self.finalize(id, want_language, epoch));
-                }
-                Command::StreamReset { id } => {
-                    if self.stream.as_ref().is_some_and(|s| s.id == id) {
-                        self.end_stream();
-                    }
                 }
             }
         }
@@ -756,8 +435,6 @@ impl Owner {
     }
 
     fn unload(&mut self) {
-        // The worker's exit ends any stream; no need to reset it first.
-        self.stream = None;
         if let Some(worker) = self.worker.take() {
             let started = Instant::now();
             let pid = worker.control.pid;
@@ -769,47 +446,39 @@ impl Owner {
             );
         }
         self.spec = None;
-        *lock(&self.shared.loaded) = None;
     }
 
     /// The spec a fresh worker should load: CPU while the GPU is marked
-    /// unavailable, unless the device was chosen explicitly.
+    /// unavailable.
     fn effective_spec(&self, spec: &LoadSpec) -> LoadSpec {
-        if spec.pinned() || spec.cpu_only() || !self.shared.gpu_unavailable() {
+        if spec.cpu_only() || !self.shared.gpu_unavailable() {
             return spec.clone();
         }
         info!("Loading the transcription model on CPU: the GPU failed earlier");
         spec.cpu()
     }
 
-    /// Whether a worker for `spec` registers only the CPU backends.
-    fn cpu_only_worker(&self, spec: &LoadSpec) -> bool {
-        spec.cpu_only() || !self.shared.gpu_allowed
-    }
-
-    /// Start a worker for `spec` and load it there. A worker that may use the
-    /// GPU lists the devices in its hello, which keeps the list current (a
-    /// GPU that comes back is just noticed). A CPU-only worker would only
-    /// see the CPU, so it doesn't list.
+    /// Start a worker for `spec`, say hello and load the model there.
     fn start_worker(&self, spec: &LoadSpec) -> Result<(Worker, LoadedInfo), Failure> {
-        let cpu_only = self.cpu_only_worker(spec);
-        let mut worker = self.shared.hello(cpu_only, !cpu_only)?;
+        let mut worker = Worker::spawn(spec.cpu_only()).map_err(Failure::Spawn)?;
+        match worker.call(&Request::Hello, None, HELLO_TIMEOUT)? {
+            Response::Hello => {}
+            other => return Err(unexpected(&other)),
+        }
         let info = worker.load(spec)?;
         Ok((worker, info))
     }
 
     /// Start a worker and load the current spec in it. If a worker with GPU
-    /// backends is lost on the way (backend init, device listing or the
-    /// load), mark the GPU unavailable and retry once in a CPU-only worker.
+    /// backends is lost on the way (backend init or the load), mark the GPU
+    /// unavailable and retry once in a CPU-only worker.
     fn start(&mut self) -> Result<LoadedInfo, EngineError> {
         let spec = self.spec.clone().ok_or_else(not_loaded)?;
         let started = Instant::now();
         let wanted = self.effective_spec(&spec);
         let (worker, info) = match self.start_worker(&wanted) {
             Ok(started) => started,
-            Err(failure)
-                if failure.worker_lost() && !self.cpu_only_worker(&wanted) && !wanted.pinned() =>
-            {
+            Err(failure) if failure.worker_lost() && !wanted.cpu_only() => {
                 self.shared.mark_gpu_unavailable(format!(
                     "a worker for '{}' with GPU backends {}",
                     wanted.path.display(),
@@ -825,18 +494,8 @@ impl Owner {
             worker.control.pid,
             started.elapsed().as_millis()
         );
-        self.publish_loaded(&info);
         self.worker = Some(worker);
         Ok(info)
-    }
-
-    /// Report the model loaded, unless an unload was requested since and is
-    /// still waiting in the queue.
-    fn publish_loaded(&self, info: &LoadedInfo) {
-        let mut loaded = lock(&self.shared.loaded);
-        if self.shared.unloads_requested.load(Ordering::SeqCst) == self.unloads_done {
-            *loaded = Some(info.clone());
-        }
     }
 
     /// Make sure the slot holds a worker with the model loaded, starting a
@@ -850,10 +509,9 @@ impl Owner {
         }
         info!("Starting a fresh transcription worker for the loaded model");
         if let Err(e) = self.start() {
-            // The model can't be brought back; report it unloaded so the
-            // next use loads it from scratch (and reports why it can't).
+            // The model can't be brought back; forget it so the next use
+            // loads it from scratch (and reports why it can't).
             self.spec = None;
-            *lock(&self.shared.loaded) = None;
             return Err(e);
         }
         Ok(())
@@ -867,7 +525,6 @@ impl Owner {
     fn worker_lost(&mut self, during: &str, failure: &Failure) -> bool {
         // Dropping the handle reaps the process.
         let info = self.worker.take().and_then(|worker| worker.info.clone());
-        let pinned = self.spec.as_ref().is_some_and(LoadSpec::pinned);
         match info {
             Some(info) if info.on_gpu => {
                 if matches!(failure, Failure::Backend(_)) && !self.gpu_backend_error {
@@ -876,7 +533,7 @@ impl Owner {
                         "{failure} during {during} on GPU '{}' ({}); restarting the worker",
                         info.device, info.backend
                     );
-                } else if !pinned {
+                } else {
                     self.shared.mark_gpu_unavailable(format!(
                         "{failure} during {during} on GPU '{}' ({})",
                         info.device, info.backend
@@ -954,15 +611,13 @@ impl Owner {
     /// Retry once after a crash, hang or backend error, on CPU if it happened
     /// on the GPU. A first backend error on the GPU retries on a fresh GPU
     /// worker first, without using up that retry. Not after a hang or backend
-    /// error on CPU, and never for an explicitly chosen device.
+    /// error on CPU.
     fn run_request(
         &mut self,
         pcm: &[f32],
         request: &Request,
         epoch: u64,
     ) -> Result<Response, EngineError> {
-        // A stream left open would make the worker refuse the run.
-        self.end_stream();
         let what = request_name(request);
         let mut retried = false;
         loop {
@@ -980,12 +635,11 @@ impl Owner {
                 }
                 Err(failure) if failure.worker_lost() => {
                     let on_gpu = self.worker_lost(what, &failure);
-                    let pinned = self.spec.as_ref().is_some_and(LoadSpec::pinned);
                     let failed_on_cpu =
                         !on_gpu && matches!(failure, Failure::Hung(_) | Failure::Backend(_));
                     // Still allowed after a first backend error on the GPU.
                     let fresh_gpu = on_gpu && !self.shared.gpu_unavailable();
-                    if pinned || failed_on_cpu || (retried && !fresh_gpu) {
+                    if failed_on_cpu || (retried && !fresh_gpu) {
                         return Err(failure.into());
                     }
                     if fresh_gpu {
@@ -999,167 +653,6 @@ impl Owner {
             }
         }
     }
-
-    fn stream_begin(
-        &mut self,
-        active: ActiveStream,
-        run: &RunOptions,
-        stream: &StreamOptions,
-    ) -> Result<(), EngineError> {
-        self.end_stream();
-        if self.shared.cancelled_since(active.epoch) {
-            return Err(EngineError::Cancelled);
-        }
-        self.ensure_worker()?;
-        let worker = self.worker.as_mut().expect("worker was just ensured");
-        let request = Request::StreamBegin {
-            run: run.clone(),
-            stream: stream.clone(),
-        };
-        match worker.call(&request, None, CALL_FLOOR) {
-            Ok(Response::Ok) => {
-                self.stream = Some(active);
-                Ok(())
-            }
-            Ok(other) => Err(unexpected(&other).into()),
-            Err(failure) => {
-                if failure.worker_lost() {
-                    self.worker_lost("stream start", &failure);
-                }
-                Err(failure.into())
-            }
-        }
-    }
-
-    /// Feeds never respawn the worker (the stream state would be lost); a
-    /// lost stream just drops the rest of its frames and finalizes to
-    /// `None`, and the caller falls back to batch. Feeds are cancellable like
-    /// any other dictation work.
-    fn feed(&mut self, id: u64, pcm: &[f32]) {
-        let Some(stream) = self.stream.as_ref().filter(|s| s.id == id) else {
-            return;
-        };
-        // Skipped once the caller dropped its handle or cancelled.
-        if stream.closed.load(Ordering::Acquire)
-            || self.shared.cancelled_since(stream.epoch)
-            || self.worker.is_none()
-        {
-            return;
-        }
-        let epoch = stream.epoch;
-        let deadline = self
-            .deadlines()
-            .audio(pcm.len() + ms_to_samples(stream.pending_ms));
-        let started = Instant::now();
-        match self.call_work(&Request::Feed, Some(pcm), deadline, epoch) {
-            Ok(Response::Fed { update, text }) => {
-                let Some(stream) = self.stream.as_mut() else {
-                    return;
-                };
-                stream.pending_ms = pending_ms(&update);
-                let progress = StreamProgress {
-                    update,
-                    text,
-                    elapsed: started.elapsed(),
-                };
-                if catch_unwind(AssertUnwindSafe(|| (stream.on_progress)(progress))).is_err() {
-                    error!("Live transcription callback panicked");
-                }
-            }
-            Ok(other) => warn!("Stream feed failed: {}", unexpected(&other)),
-            Err(Failure::Remote(message)) => warn!("Stream feed failed: {}", message),
-            // Later feeds are skipped, and finalize reports the cancel.
-            Err(Failure::Cancelled) => {}
-            Err(failure) => {
-                self.stream = None;
-                self.worker_lost("stream feed", &failure);
-            }
-        }
-    }
-
-    fn finalize(
-        &mut self,
-        id: u64,
-        want_language: bool,
-        epoch: u64,
-    ) -> Result<Option<Finalized>, EngineError> {
-        // Checked first: a stream lost to a cancel must report the cancel,
-        // not "no result", which would start a batch run.
-        if self.shared.cancelled_since(epoch) {
-            if self.stream.as_ref().is_some_and(|s| s.id == id) {
-                self.end_stream();
-            }
-            return Err(EngineError::Cancelled);
-        }
-        let Some(stream) = self.stream.take_if(|s| s.id == id) else {
-            // Lost earlier (or replaced): fall back to batch.
-            return Ok(None);
-        };
-        if self.worker.is_none() {
-            return Ok(None);
-        }
-        let deadline = self.deadlines().audio(ms_to_samples(stream.pending_ms));
-        let started = Instant::now();
-        match self.call_work(&Request::Finalize { want_language }, None, deadline, epoch) {
-            Ok(Response::Finalized {
-                update,
-                text,
-                language,
-            }) => {
-                self.run_succeeded();
-                Ok(Some(Finalized {
-                    update,
-                    text,
-                    language,
-                    elapsed: started.elapsed(),
-                }))
-            }
-            Ok(other) => {
-                error!("Stream finalize failed: {}", unexpected(&other));
-                Ok(None)
-            }
-            Err(Failure::Cancelled) => {
-                // The finalize may never have reached the worker.
-                self.reset_worker_stream();
-                Err(EngineError::Cancelled)
-            }
-            Err(Failure::Remote(message)) => {
-                error!("Stream finalize failed: {}", message);
-                Ok(None)
-            }
-            Err(failure) => {
-                self.worker_lost("stream finalize", &failure);
-                Ok(None)
-            }
-        }
-    }
-
-    fn end_stream(&mut self) {
-        if self.stream.take().is_some() {
-            self.reset_worker_stream();
-        }
-    }
-
-    fn reset_worker_stream(&mut self) {
-        let Some(worker) = self.worker.as_mut() else {
-            return;
-        };
-        match worker.call(&Request::StreamReset, None, CALL_FLOOR) {
-            Ok(_) => {}
-            // Expected when the stream already ended in the worker.
-            Err(Failure::Remote(message)) => debug!("Stream reset: {}", message),
-            Err(failure) => {
-                self.worker_lost("stream reset", &failure);
-            }
-        }
-    }
-}
-
-fn pending_ms(update: &StreamUpdate) -> i64 {
-    update
-        .buffered_ms
-        .max(update.input_received_ms - update.audio_committed_ms)
-        .max(0)
 }
 
 // --- Worker process handle ------------------------------------------------
@@ -1288,7 +781,6 @@ impl Worker {
         let request = Request::Load {
             path: spec.path.clone(),
             backend: spec.backend,
-            device: spec.device.clone(),
         };
         match self.call(&request, None, LOAD_TIMEOUT)? {
             Response::Loaded(info) => {
@@ -1500,14 +992,10 @@ fn read_responses(stdout: ChildStdout, responses: mpsc::Sender<Response>) {
 
 fn request_name(request: &Request) -> &'static str {
     match request {
-        Request::Hello { .. } => "hello",
+        Request::Hello => "hello",
         Request::Load { .. } => "model load",
         Request::Run { .. } => "transcription",
         Request::Diarize { .. } => "diarization",
-        Request::StreamBegin { .. } => "stream begin",
-        Request::Feed => "stream feed",
-        Request::Finalize { .. } => "stream finalize",
-        Request::StreamReset => "stream reset",
     }
 }
 
@@ -1536,25 +1024,17 @@ mod unit_tests {
     fn deadlines_scale_with_the_audio_above_a_floor() {
         let gpu = Deadlines::for_device(true);
         assert_eq!(gpu, GPU_DEADLINES);
-        assert_eq!(gpu.audio(0), gpu.call_floor);
-        assert_eq!(gpu.audio(16_000 / 2), gpu.call_floor);
-        assert_eq!(gpu.audio(16_000 * 5), Duration::from_secs(50));
+        assert_eq!(gpu.run(0), gpu.run_floor);
         assert_eq!(gpu.run(16_000), gpu.run_floor);
         assert_eq!(gpu.run(16_000 * 10), Duration::from_secs(100));
 
         let cpu = Deadlines::for_device(false);
         assert_eq!(cpu, CPU_DEADLINES);
-        assert_eq!(cpu.audio(16_000), cpu.call_floor);
-        assert_eq!(cpu.audio(16_000 * 10), Duration::from_secs(200));
         assert_eq!(cpu.run(16_000 * 5), cpu.run_floor);
         assert_eq!(cpu.run(16_000 * 60), Duration::from_secs(1200));
         // CPU is never stricter than GPU.
         for secs in [0, 1, 5, 30, 120, 600] {
-            assert!(cpu.audio(secs * 16_000) >= gpu.audio(secs * 16_000));
             assert!(cpu.run(secs * 16_000) >= gpu.run(secs * 16_000));
         }
-
-        assert_eq!(ms_to_samples(1500), 24_000);
-        assert_eq!(ms_to_samples(-5), 0);
     }
 }

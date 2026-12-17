@@ -1,5 +1,5 @@
 //! The worker process: the only place transcribe.cpp native code runs. Owns
-//! the model, session and stream, and serves [`Request`]s until the parent
+//! the model and session, and serves [`Request`]s until the parent
 //! closes its stdin.
 //!
 //! A dedicated thread reads stdin so the parent's writes never block, and
@@ -8,11 +8,9 @@
 //! Copied from Handy (MIT), `src-tauri/src/engine_supervisor/worker.rs`:
 //! https://github.com/cjpais/Handy/blob/939c9573a346/src-tauri/src/engine_supervisor/worker.rs
 
-use super::protocol::{
-    DeviceInfo, DeviceSelector, LoadedInfo, Request, Response, read_message, write_message,
-};
+use super::protocol::{LoadedInfo, Request, Response, read_message, write_message};
 use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV};
-use log::{LevelFilter, Log, Metadata, Record, debug, error, warn};
+use log::{LevelFilter, Log, Metadata, Record, debug, error};
 use std::fs::File;
 use std::io::{self, BufReader, Write};
 use std::path::Path;
@@ -20,7 +18,7 @@ use std::sync::mpsc;
 use std::thread;
 use transcribe_cpp::{
     Backend, BackendMask, DeviceType, DiarizeExtension, DiarizeOptions, DiarizeSession, ErrorKind,
-    Feature, Model, ModelOptions, Role, Session, SortformerDiarizeOptions, Stream,
+    Feature, Model, ModelOptions, Role, Session, SortformerDiarizeOptions,
 };
 
 /// Prefix on worker log lines so the parent can tell them apart from raw
@@ -86,25 +84,14 @@ pub fn run() -> i32 {
     while let Ok(Incoming { request, pcm }) = requests.recv() {
         let finished_run = matches!(request, Request::Run { .. } | Request::Diarize { .. });
         let response = match request {
-            Request::Hello { list_devices } => match &init_error {
+            Request::Hello => match &init_error {
                 Some(message) => Response::Error(message.clone()),
-                None => Response::Hello {
-                    devices: list_devices.then(|| {
-                        transcribe_cpp::devices()
-                            .iter()
-                            .map(DeviceInfo::from_device)
-                            .collect()
-                    }),
-                },
+                None => Response::Hello,
             },
-            Request::Load {
-                path,
-                backend,
-                device,
-            } => {
+            Request::Load { path, backend } => {
                 // Free any previous model first to avoid holding two at once.
                 session = None;
-                match load(&path, backend, device) {
+                match load(&path, backend) {
                     Ok((held, info)) => {
                         session = Some(held);
                         Response::Loaded(info)
@@ -135,26 +122,6 @@ pub fn run() -> i32 {
                 Some(Held::Asr(_)) => wrong_model(),
                 None => not_loaded(),
             },
-            Request::StreamBegin { run, stream } => match session.as_mut() {
-                Some(Held::Asr(session)) => match session.stream(&run, &stream) {
-                    Ok(stream) => {
-                        if write_message(&mut output, &Response::Ok, None).is_err() {
-                            return 1;
-                        }
-                        if let Err(e) = serve_stream(stream, &requests, &mut output) {
-                            error!("Protocol write failed during stream: {}", e);
-                            return 1;
-                        }
-                        continue;
-                    }
-                    Err(e) => run_error(e),
-                },
-                Some(Held::Diarize(_)) => wrong_model(),
-                None => not_loaded(),
-            },
-            Request::Feed | Request::Finalize { .. } | Request::StreamReset => {
-                Response::Error("no active stream".to_string())
-            }
         };
         if let Err(e) = write_message(&mut output, &response, None) {
             error!("Protocol write failed: {}", e);
@@ -199,61 +166,6 @@ fn exit_now(code: i32) -> ! {
     unsafe { libc::_exit(code) }
 }
 
-/// Serve requests against an active stream until it is finalized or reset.
-fn serve_stream(
-    mut stream: Stream<'_>,
-    requests: &mpsc::Receiver<Incoming>,
-    output: &mut impl Write,
-) -> io::Result<()> {
-    while let Ok(Incoming { request, pcm }) = requests.recv() {
-        let (response, done) = match request {
-            Request::Feed => match stream.feed(&pcm) {
-                Ok(update) => {
-                    let text = (update.committed_changed || update.tentative_changed)
-                        .then(|| stream.text());
-                    (Response::Fed { update, text }, false)
-                }
-                Err(e) => (run_error(e), false),
-            },
-            Request::Finalize { want_language } => {
-                match stream.finalize() {
-                    Ok(update) => {
-                        let language = if want_language {
-                            stream.snapshot().language
-                        } else {
-                            None
-                        };
-                        let text = stream.text();
-                        (
-                            Response::Finalized {
-                                update,
-                                text,
-                                language,
-                            },
-                            true,
-                        )
-                    }
-                    // Finalize ends the stream even when it fails.
-                    Err(e) => (run_error(e), true),
-                }
-            }
-            Request::StreamReset => {
-                stream.reset();
-                (Response::Ok, true)
-            }
-            _ => (
-                Response::Error("a stream is active; finalize or reset it first".to_string()),
-                false,
-            ),
-        };
-        write_message(output, &response, None)?;
-        if done {
-            break;
-        }
-    }
-    Ok(())
-}
-
 fn wrong_model() -> Response {
     Response::Error("wrong model for this request".into())
 }
@@ -262,7 +174,7 @@ fn not_loaded() -> Response {
     Response::Error("no model loaded".to_string())
 }
 
-/// A failed run, feed or finalize. A backend error (a lost GPU device, a
+/// A failed run. A backend error (a lost GPU device, a
 /// failed graph compute) can leave this process's backend unusable for
 /// every later run, so it gets its own response and the parent replaces
 /// the worker.
@@ -274,48 +186,11 @@ fn run_error(e: transcribe_cpp::Error) -> Response {
     }
 }
 
-fn load(
-    path: &Path,
-    backend: Backend,
-    selector: DeviceSelector,
-) -> Result<(Held, LoadedInfo), String> {
-    let device = match selector {
-        DeviceSelector::Auto => None,
-        DeviceSelector::Key(key) => {
-            let found = transcribe_cpp::devices().into_iter().find(|d| {
-                let info = DeviceInfo::from_device(d);
-                info.is_gpu() && info.key == key
-            });
-            if found.is_none() {
-                warn!(
-                    "Stored transcribe GPU device '{}' is no longer available; using automatic device selection",
-                    key
-                );
-            }
-            found
-        }
-        DeviceSelector::Index(index) => {
-            let device = transcribe_cpp::devices()
-                .into_iter()
-                .find(|d| d.index == Some(index))
-                .ok_or_else(|| {
-                    format!("No compute device with index {index} (see --list-devices)")
-                })?;
-            if matches!(device.device_type, DeviceType::Accel | DeviceType::Unknown) {
-                return Err(format!(
-                    "Device index {index} ({}) cannot host a model",
-                    device.kind
-                ));
-            }
-            Some(device)
-        }
-    };
-
+fn load(path: &Path, backend: Backend) -> Result<(Held, LoadedInfo), String> {
     let model = Model::load_with(
         path,
         &ModelOptions {
             backend,
-            device,
             ..Default::default()
         },
     )
@@ -327,19 +202,25 @@ fn load(
         model.session().map(Held::Asr)
     }
     .map_err(|e| format!("Failed to create session: {e}"))?;
-    let bound = model.device().ok().map(|d| DeviceInfo::from_device(&d));
+    let bound = model.device().ok();
     let backend_name = model.backend();
     let info = LoadedInfo {
         arch: model.arch(),
         variant: model.variant(),
         on_gpu: match &bound {
-            Some(device) => device.is_gpu(),
+            Some(device) => matches!(device.device_type, DeviceType::Gpu | DeviceType::Igpu),
             None => !backend_name.is_empty() && !backend_name.eq_ignore_ascii_case("cpu"),
         },
         backend: backend_name,
+        // The description, or the name when there is none.
         device: bound
-            .as_ref()
-            .map(|d| d.label().to_string())
+            .map(|d| {
+                if d.description.is_empty() {
+                    d.name
+                } else {
+                    d.description
+                }
+            })
             .unwrap_or_else(|| "unknown".to_string()),
         capabilities: if diarize {
             model.capabilities().ok()

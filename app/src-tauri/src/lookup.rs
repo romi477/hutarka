@@ -182,6 +182,8 @@ pub fn trigger(app: &AppHandle) {
     // round trip) finishing later must not replace this one.
     let press = app.state::<AppState>().sessions.begin();
     thread::spawn(move || {
+        // The ⌘C fallback must reach the app behind, not the popup.
+        popup::step_aside(&app);
         let selection = read_selection(&app);
         log::info!(
             "hotkey press {press}: selection {}, popup pinned {}",

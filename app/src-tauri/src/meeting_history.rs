@@ -86,7 +86,8 @@ fn dir_of(app: &AppHandle, folder: &str) -> Result<PathBuf, String> {
 }
 
 /// Every meeting, newest first.
-#[tauri::command]
+// Off the main thread: it reads whole journals.
+#[tauri::command(async)]
 pub fn meeting_list(app: AppHandle) -> Vec<MeetingRow> {
     let meetings = app.state::<Meetings>();
     let status = meetings.status();

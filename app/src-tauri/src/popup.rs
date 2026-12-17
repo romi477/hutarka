@@ -38,6 +38,10 @@ static HIDDEN: AtomicBool = AtomicBool::new(true);
 /// Close, Copy, Replace) unpins it.
 static PINNED: AtomicBool = AtomicBool::new(false);
 
+/// The popup holds the keyboard. Non-activating, it never makes its app the
+/// front one, so a target check cannot see it: ⌘V or ⌘C would go to it.
+static KEY: AtomicBool = AtomicBool::new(false);
+
 fn behavior(pinned: bool) -> CollectionBehavior {
     let b = CollectionBehavior::new();
     // Unpinned it opens on the current Space and stays there; switching
@@ -59,6 +63,7 @@ tauri_panel! {
     })
 
     panel_event!(TranslatorPanelEvents {
+        window_did_become_key(notification: &NSNotification) -> (),
         window_did_resign_key(notification: &NSNotification) -> ()
     })
 }
@@ -158,8 +163,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let events = TranslatorPanelEvents::new();
     let handle = app.clone();
+    events.window_did_become_key(|_| KEY.store(true, Ordering::SeqCst));
     // Click outside (another window becomes key): close, unless pinned.
     events.window_did_resign_key(move |_| {
+        KEY.store(false, Ordering::SeqCst);
         if !PINNED.load(Ordering::SeqCst) {
             hide(&handle);
         }
@@ -287,6 +294,15 @@ fn mark_pinned(app: &AppHandle, pinned: bool) -> bool {
 
 pub fn is_pinned() -> bool {
     PINNED.load(Ordering::SeqCst)
+}
+
+/// Before a synthetic ⌘V or ⌘C meant for the app behind: when the popup
+/// holds the keyboard, close it and let that app's window take the keys back.
+pub fn step_aside(app: &AppHandle) {
+    if KEY.load(Ordering::SeqCst) {
+        hide(app);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
 }
 
 /// Closes the popup and unpins it. The window goes first and the Space

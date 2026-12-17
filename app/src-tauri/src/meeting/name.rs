@@ -51,7 +51,18 @@ static CHANGE: Mutex<()> = Mutex::new(());
 
 fn update(dir: &Path, change: impl FnOnce(&mut Metadata) -> io::Result<()>) -> io::Result<()> {
     let _one_at_a_time = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut meta = metadata(dir);
+    // Unlike the readers, a change never starts from defaults over a file it
+    // cannot read: saving would wipe the name, voices and the rest.
+    let mut meta = match fs::read(dir.join(FILE)) {
+        Ok(data) => serde_json::from_slice(&data).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{FILE} cannot be read ({e}); fix or delete it"),
+            )
+        })?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Metadata::default(),
+        Err(e) => return Err(e),
+    };
     change(&mut meta)?;
     save(dir, &meta)
 }
@@ -191,6 +202,7 @@ fn save(dir: &Path, meta: &Metadata) -> io::Result<()> {
         && meta.merged.is_empty()
         && meta.language.is_empty()
         && meta.source.is_empty()
+        && meta.bookmark_ms.is_none()
     {
         return match fs::remove_file(dir.join(FILE)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -416,6 +428,28 @@ mod tests {
             target(&dir, Some("Sync")),
             root.path().join("2026-11-29_1430_Sync")
         );
+    }
+
+    #[test]
+    fn a_broken_file_is_not_overwritten_by_a_change() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let broken = br#"{"name":"Sync","voices":{"1":"Ann"},}"#;
+        fs::write(dir.join(FILE), broken).unwrap();
+        assert!(set_bookmark(dir, 1000).is_err());
+        assert!(write(dir, "Other").is_err());
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), broken);
+    }
+
+    #[test]
+    fn a_bookmark_alone_keeps_the_file() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        set_bookmark(dir, 42_000).unwrap();
+        assert_eq!(bookmark(dir), Some(42_000));
+        write(dir, "Sync").unwrap();
+        write(dir, "").unwrap();
+        assert_eq!(bookmark(dir), Some(42_000));
     }
 
     #[test]

@@ -426,6 +426,8 @@ fn imported(app: &AppHandle, language: MeetingLanguage, event: ImportEvent) {
         if let Err(e) = jobs.transcribe_after_stop(folder.clone(), language) {
             log::info!("imported meeting not transcribed: {e}");
         }
+        // Open Meeting lists recent folders only when the menu is rebuilt.
+        crate::tray::refresh(app);
         let (handle, dir) = (app.clone(), folder.clone());
         let opened = app.run_on_main_thread(move || {
             crate::live_window::open_folder(&handle, dir);

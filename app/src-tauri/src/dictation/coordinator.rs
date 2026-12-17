@@ -608,11 +608,25 @@ fn current(app: &AppHandle, id: u64) -> bool {
 /// is given back afterwards. True when pasted; otherwise nothing changes
 /// (the text stays in the menu's Open Dictation).
 fn deliver(app: &AppHandle, text: &str, target: Option<&Target>) -> Result<bool, String> {
+    const MOVED: &str = "the target is no longer in front";
     let now = Target::capture();
     if target.is_some() && selection::accessibility_trusted() && should_paste(target, now.as_ref())
     {
-        crate::paste::paste(app, text)?;
-        Ok(true)
+        crate::popup::step_aside(app);
+        // Checked again with the clipboard ours: waiting for it (an earlier
+        // paste putting the clipboard back) leaves time to switch apps.
+        let still_there = || {
+            if should_paste(target, Target::capture().as_ref()) {
+                Ok(())
+            } else {
+                Err(MOVED.to_owned())
+            }
+        };
+        match crate::paste::paste_checked(app, text, still_there) {
+            Ok(()) => Ok(true),
+            Err(e) if e == MOVED => Ok(false),
+            Err(e) => Err(e),
+        }
     } else {
         if let (Some(start), Some(now)) = (target, now.as_ref())
             && (start.window_unknown() || now.window_unknown())

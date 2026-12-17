@@ -188,10 +188,12 @@ impl Queue {
             .retain(|j| !(j.dir == dir && j.source_file == source_file));
     }
 
-    /// The meeting folder was renamed: its waiting lines go with it.
+    /// The meeting folder was renamed: its lines go with it, the one being
+    /// translated too (the worker asks again under the new path).
     fn moved(&mut self, from: &Path, to: &Path) {
         let lists = [
-            self.waiting.iter_mut().collect::<Vec<_>>(),
+            self.running.iter_mut().collect::<Vec<_>>(),
+            self.waiting.iter_mut().collect(),
             self.auto.iter_mut().collect(),
             self.failed.iter_mut().collect(),
         ];
@@ -421,6 +423,16 @@ fn work(app: &AppHandle, queue: &(Mutex<Queue>, Condvar), emit: &Emit) {
                 Err(e) => Err(describe_error(e)),
             }
         };
+        // The folder moved while the answer was on its way (a name saved on
+        // Stop): the answer was not saved; ask again under the new path.
+        if outcome.as_ref().is_err_and(|e| e.as_str() == CHANGED)
+            && let Ok(mut q) = lock.lock()
+            && let Some(now) = q.running.clone().filter(|r| r.dir != job.dir)
+        {
+            q.done(&now);
+            q.push(now, true);
+            continue;
+        }
         let mut event = job.event("done");
         match outcome {
             Ok(text) => {
@@ -474,6 +486,17 @@ mod tests {
             to: Lang::Ru,
             n,
         }
+    }
+
+    #[test]
+    fn a_rename_takes_the_running_line_along() {
+        let mut q = Queue::default();
+        q.push(job("/m/a", "live.jsonl", 1), true);
+        q.push(job("/m/a", "live.jsonl", 2), false);
+        assert!(q.next().is_some());
+        q.moved(Path::new("/m/a"), Path::new("/m/a_Sync"));
+        assert_eq!(q.running, Some(job("/m/a_Sync", "live.jsonl", 1)));
+        assert_eq!(q.waiting.front(), Some(&job("/m/a_Sync", "live.jsonl", 2)));
     }
 
     fn prompt() -> PromptSpec {

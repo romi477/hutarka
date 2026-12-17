@@ -515,7 +515,8 @@ fn read_view(dir: &Path, file: &str, to: Lang) -> std::io::Result<View> {
     })
 }
 
-#[tauri::command]
+// Off the main thread: it reads whole journals.
+#[tauri::command(async)]
 pub fn live_snapshot(app: AppHandle, source: Option<String>) -> Result<LiveSnapshot, String> {
     let (dir, status) = current(&app);
     let (source, lines, translations, translating, corrections, correcting) = match dir {
@@ -747,8 +748,16 @@ pub fn live_set_name(app: AppHandle, folder: String, name: String) -> Result<(),
 fn moved_to(app: &AppHandle, from: &Path, to: PathBuf) {
     let viewing = app.state::<Viewing>();
     if viewing.get().as_deref() == Some(from) {
-        viewing.set(Some(to));
+        viewing.set(Some(to.clone()));
     }
+    // Before the status: the window keeps this meeting as it is (place,
+    // text, sound) instead of opening the new folder as another one.
+    let name = |p: &Path| {
+        p.file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let _ = app.emit_to(LIVE, "live:moved", (name(from), name(&to)));
     emit_status(app);
     let _ = app.emit("meeting:renamed", ());
 }
@@ -1036,11 +1045,6 @@ fn move_to_trash(dir: &Path) -> Result<(), String> {
                 e.localizedDescription()
             )
         })
-}
-
-#[tauri::command]
-pub fn live_reveal(app: AppHandle, folder: String) -> Result<(), String> {
-    crate::meeting_history::meeting_reveal(app, folder)
 }
 
 #[cfg(test)]

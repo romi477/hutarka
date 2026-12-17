@@ -12,7 +12,7 @@ use transcribe_cpp::{Backend, RunOptions, SortformerPreset, Transcript};
 
 use crate::ModelId;
 use crate::catalog;
-use crate::engine_supervisor::{DeviceSelector, EngineError, EngineSupervisor, LoadSpec};
+use crate::engine_supervisor::{EngineError, EngineSupervisor, LoadSpec};
 use crate::tidy::tidy;
 use crate::voices;
 
@@ -110,6 +110,13 @@ fn run_pieces<T>(
         out.push(run_one(piece)?);
     }
     Ok(out)
+}
+
+fn engine_error(e: EngineError) -> SpeechError {
+    match e {
+        EngineError::Cancelled => SpeechError::Cancelled,
+        _ => SpeechError::Engine(e.to_string()),
+    }
 }
 
 fn ms(samples: usize) -> u64 {
@@ -287,7 +294,7 @@ impl LocalEngine {
     pub fn new(models_dir: PathBuf) -> Self {
         LocalEngine {
             models_dir,
-            supervisor: EngineSupervisor::new(true),
+            supervisor: EngineSupervisor::new(),
             state: Mutex::new(Loaded::default()),
         }
     }
@@ -310,7 +317,7 @@ impl LocalEngine {
                 idle.as_secs() / 60
             );
             state.model = None;
-            drop(self.supervisor.unload());
+            self.supervisor.unload();
         }
     }
 
@@ -331,7 +338,6 @@ impl LocalEngine {
             .load(LoadSpec {
                 path,
                 backend: Backend::Auto,
-                device: DeviceSelector::Auto,
             })
             .map_err(|e| SpeechError::Engine(e.to_string()))?;
         log::info!(
@@ -420,10 +426,7 @@ impl LocalEngine {
         state.last_used = Some(Instant::now());
         let segments = response.map_err(|e| {
             state.model = None;
-            match e {
-                EngineError::Cancelled => SpeechError::Cancelled,
-                _ => SpeechError::Engine(e.to_string()),
-            }
+            engine_error(e)
         })?;
         let mut spans: Vec<_> = segments
             .into_iter()
@@ -470,7 +473,7 @@ impl LocalEngine {
             let parts = run_pieces(heard, cancelled, |range| {
                 let result = self
                     .supervisor
-                    .transcribe(pcm[range.clone()].to_vec(), run.clone())
+                    .transcribe(pcm[range.clone()].to_vec(), run.clone(), cancelled)
                     .map(|mut t| {
                         snap_word_starts(&mut t);
                         match next.next() {
@@ -480,7 +483,7 @@ impl LocalEngine {
                     })
                     .map_err(|e| {
                         state.model = None;
-                        SpeechError::Engine(e.to_string())
+                        engine_error(e)
                     });
                 done += 1;
                 on_piece(done, total);
@@ -503,12 +506,12 @@ impl LocalEngine {
         let parts = run_pieces(pieces, cancelled, |piece| {
             let result = self
                 .supervisor
-                .transcribe(pcm[piece.clone()].to_vec(), run.clone())
+                .transcribe(pcm[piece.clone()].to_vec(), run.clone(), cancelled)
                 .map(|t| timed(piece.start, piece.len(), &t))
                 .map_err(|e| {
-                    // A crashed worker loses the model: load again next time.
+                    // A crashed or cancelled worker loses the model: load again next time.
                     state.model = None;
-                    SpeechError::Engine(e.to_string())
+                    engine_error(e)
                 });
             done += 1;
             on_piece(done, total);

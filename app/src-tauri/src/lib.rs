@@ -131,7 +131,6 @@ pub fn run() {
             live_window::live_set_name,
             live_window::live_set_topic,
             live_window::live_set_bookmark,
-            live_window::live_reveal,
             live_window::meeting_translate,
             live_window::meeting_translate_auto,
             live_window::meeting_correct,

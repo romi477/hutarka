@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use transcribe_cpp::{
-    Backend, Capabilities, DeviceType, RunOptions, SortformerPreset, SpeakerSegment, StreamOptions,
-    StreamText, StreamUpdate, Transcript,
+    Backend, Capabilities, RunOptions, SortformerPreset, SpeakerSegment, Transcript,
 };
 
 /// Refuse frames larger than this: a garbage length must not turn into a
@@ -25,130 +24,31 @@ const PCM_BYTES_PER_MINUTE: usize = 16_000 * 4 * 60;
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     /// First request to every worker; answered once backend init is done
-    /// (with an error if it registered no compute device). With
-    /// `list_devices`, the worker also enumerates its compute devices.
-    /// CPU-only workers that hold a model don't list: they would only see
-    /// the CPU.
-    Hello {
-        list_devices: bool,
-    },
+    /// (with an error if it registered no compute device).
+    Hello,
     Load {
         path: PathBuf,
         backend: Backend,
-        device: DeviceSelector,
     },
     /// Followed by the PCM to transcribe.
     Run {
-        options: RunOptions,
+        options: Box<RunOptions>,
     },
     Diarize {
         preset: SortformerPreset,
     },
-    StreamBegin {
-        run: RunOptions,
-        stream: StreamOptions,
-    },
-    /// Followed by the PCM frame to feed.
-    Feed,
-    /// `want_language`: also report the model's detected language (costs a
-    /// transcript snapshot, so only asked for when it can change the outcome).
-    Finalize {
-        want_language: bool,
-    },
-    StreamReset,
-}
-
-/// How the worker should pick the device for a [`Request::Load`]. Device
-/// handles are process-local, so the parent names devices by stable key or by
-/// registry index and the worker resolves them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DeviceSelector {
-    Auto,
-    /// Persisted identity from [`device_key`]. Falls back to automatic
-    /// selection when the device is no longer present.
-    Key(String),
-    /// Registry index from `--list-devices`. Fails if not a usable device.
-    Index(usize),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Response {
-    /// `devices` is present only when the hello asked for them.
-    Hello {
-        devices: Option<Vec<DeviceInfo>>,
-    },
+    Hello,
     Loaded(LoadedInfo),
     Transcript(Transcript),
     Voices(Vec<SpeakerSegment>),
-    Fed {
-        update: StreamUpdate,
-        /// Present only when the committed or tentative text changed.
-        text: Option<StreamText>,
-    },
-    Finalized {
-        update: StreamUpdate,
-        text: StreamText,
-        language: Option<String>,
-    },
-    Ok,
     Error(String),
-    /// A run, feed or finalize failed in the compute backend (e.g. a lost
+    /// A run failed in the compute backend (e.g. a lost
     /// GPU device). The worker answered, but its backend may be unusable.
     BackendError(String),
-}
-
-/// Serializable mirror of `transcribe_cpp::Device` (which holds a
-/// process-local handle and so has no serde impl).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeviceInfo {
-    pub name: String,
-    pub description: String,
-    pub kind: String,
-    pub device_type: DeviceType,
-    pub device_id: Option<String>,
-    pub memory_total: u64,
-    pub index: Option<usize>,
-    /// Stable identity for persisting a device choice; see [`device_key`].
-    pub key: String,
-}
-
-impl DeviceInfo {
-    pub fn from_device(device: &transcribe_cpp::Device) -> Self {
-        Self {
-            name: device.name.clone(),
-            description: device.description.clone(),
-            kind: device.kind.clone(),
-            device_type: device.device_type,
-            device_id: device.device_id.clone(),
-            memory_total: device.memory_total,
-            index: device.index,
-            key: device_key(&device.kind, device.device_id.as_deref(), &device.name),
-        }
-    }
-
-    pub fn label(&self) -> &str {
-        if self.description.is_empty() {
-            &self.name
-        } else {
-            &self.description
-        }
-    }
-
-    pub fn is_gpu(&self) -> bool {
-        matches!(self.device_type, DeviceType::Gpu | DeviceType::Igpu)
-    }
-}
-
-/// Persistent device identity. Uses the backend's stable `device_id` where
-/// available and its name otherwise (Metal reports no id). Must stay
-/// byte-identical to what older versions stored in settings.
-pub fn device_key(kind: &str, device_id: Option<&str>, name: &str) -> String {
-    let (identity_kind, identity) = match device_id {
-        Some(device_id) => ("id", device_id),
-        None => ("name", name),
-    };
-    serde_json::to_string(&(kind, identity_kind, identity))
-        .expect("transcribe device identity is always JSON serializable")
 }
 
 /// What the parent needs to know about a loaded model, read once at load.
@@ -307,7 +207,7 @@ mod tests {
         write_message(
             &mut buf,
             &Request::Run {
-                options: RunOptions::default(),
+                options: Default::default(),
             },
             Some(&pcm),
         )
@@ -329,7 +229,7 @@ mod tests {
         write_message(
             &mut buf,
             &Request::Run {
-                options: RunOptions::default(),
+                options: Default::default(),
             },
             Some(&[0.5f32; 8]),
         )
@@ -347,17 +247,5 @@ mod tests {
         assert!(check_section_len(MAX_SECTION_BYTES).is_ok());
         assert!(check_section_len(MAX_SECTION_BYTES + 1).is_err());
         assert!(MAX_SECTION_BYTES <= u32::MAX as usize);
-    }
-
-    #[test]
-    fn device_key_matches_legacy_format() {
-        assert_eq!(
-            device_key("metal", None, "Metal"),
-            r#"["metal","name","Metal"]"#
-        );
-        assert_eq!(
-            device_key("vulkan", Some("0000:01:00.0"), "Vulkan0"),
-            r#"["vulkan","id","0000:01:00.0"]"#
-        );
     }
 }

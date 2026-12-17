@@ -71,7 +71,17 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
     match event {
         WindowEvent::Focused(true) => bring_forward(window.app_handle(), "window focused"),
-        WindowEvent::Destroyed => step_back(window.app_handle(), window.label()),
+        WindowEvent::Destroyed => {
+            let app = window.app_handle();
+            if window.label() == LIVE {
+                // A closed page runs no cleanup: let go of what it held.
+                if let Err(e) = app.state::<crate::keep_awake::KeepAwake>().set(false) {
+                    log::warn!("{e}");
+                }
+                app.state::<crate::translations::Translations>().drop_auto();
+            }
+            step_back(app, window.label());
+        }
         _ => {}
     }
 }

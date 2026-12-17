@@ -1,7 +1,9 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -16,6 +18,7 @@ import {
   type Lang,
   LANG_NAMES,
   live,
+  meetings,
   settings,
   speech,
   type LiveLine,
@@ -103,6 +106,9 @@ function TranslationCell({ cell }: { cell: Translation | undefined }) {
 /** One translation for a row that may hold several lines (a paragraph): done
  * when every line is, else queued, failed or what is there so far. */
 function combine(cells: (Translation | undefined)[]): Translation | undefined {
+  // One line: its own cell, the same object while it does not change (rows
+  // redraw only when their props change).
+  if (cells.length === 1) return cells[0];
   const done = cells.filter((c) => c?.state === "done");
   if (done.length === cells.length)
     return {
@@ -376,7 +382,14 @@ function BookmarkMark({ playing }: { playing: boolean }) {
   );
 }
 
-function Row({
+const NO_MERGES: Record<string, number> = {};
+const NO_VOICES: VoiceChoice[] = [];
+
+/** A row redraws only when its props change: the cursor moves ten times a
+ * second while the sound plays, and a long meeting has thousands of rows. */
+const Row = memo(RowView);
+
+function RowView({
   line,
   folder,
   voices,
@@ -406,7 +419,8 @@ function Row({
   bookmarked: boolean;
   /** The line's translation as the window knows it. */
   translation: Translation | undefined;
-  onTranslate: () => void;
+  /** Called with this row's line; one function for every row. */
+  onTranslate: (line: LiveLine) => void;
   /** Hovering the translate button shows the translation (column hidden). */
   tip: boolean;
   /** Missing while the meeting records: no bookmark and no sound then. */
@@ -489,7 +503,7 @@ function Row({
       >
         {line.text}
       </div>
-      <TranslateButton cell={translation} onTranslate={onTranslate} tip={tip} />
+      <TranslateButton cell={translation} onTranslate={() => onTranslate(line)} tip={tip} />
     </div>
   );
 }
@@ -782,6 +796,9 @@ export function Live() {
   const statusAt = useRef(Date.now());
   const folder = useRef<string | null>(null);
   const incomingFolder = useRef<string | null>(null);
+  // The folder the shown meeting had before its last rename: the player
+  // goes on with the same sound under the new name.
+  const movedFrom = useRef<string | null>(null);
   // Preserve a source switch that is still loading when a job event arrives.
   const requested = useRef<TranscriptSource | undefined>(undefined);
   const liveShown = useRef(false);
@@ -830,6 +847,10 @@ export function Live() {
           setOpened((n) => n + 1);
         }
         if (another) {
+          // The cursor still holds the previous meeting's sound until the
+          // player resets: its playing line must not become this bookmark.
+          setCursor((c) => ({ ms: 0, playing: false, jumps: c.jumps }));
+          movedFrom.current = null;
           setTextSize(TEXT_USUAL);
           const at = s.status.bookmarkMs ?? null;
           savedBookmark.current = { folder: s.status.folder, ms: at };
@@ -878,6 +899,13 @@ export function Live() {
       liveShown.current = s.mode === "live" && s.state !== "ended";
       statusAt.current = Date.now();
       setStatus(s);
+    });
+    const offMoved = live.onMoved((from, to) => {
+      if (from !== folder.current || incomingFolder.current !== null) return;
+      movedFrom.current = from;
+      folder.current = to;
+      if (savedBookmark.current.folder === from)
+        savedBookmark.current = { ...savedBookmark.current, folder: to };
     });
     const offReload = live.onReload((renamedVoiceIn) => {
       if (!renamedVoiceIn) load();
@@ -944,6 +972,7 @@ export function Live() {
       offJob,
       offLine,
       offStatus,
+      offMoved,
       offReload,
       offTranslation,
       offModels,
@@ -959,6 +988,7 @@ export function Live() {
       offJob.then((f) => f());
       offLine.then((f) => f());
       offStatus.then((f) => f());
+      offMoved.then((f) => f());
       offReload.then((f) => f());
       offModels.then((f) => f());
       offTranslation.then((f) => f());
@@ -998,28 +1028,39 @@ export function Live() {
     return () => clearInterval(t);
   }, [status?.state]);
 
-  const shown = lines
-    .filter((l) => !l.echo)
-    .sort((a, b) => a.start_ms - b.start_ms || a.n - b.n);
+  // Kept between renders: the sound's cursor re-renders ten times a second.
+  const shown = useMemo(
+    () =>
+      lines
+        .filter((l) => !l.echo)
+        .sort((a, b) => a.start_ms - b.start_ms || a.n - b.n),
+    [lines],
+  );
   const liveNow = status?.state === "recording" || status?.state === "paused";
   const hasFixes = Object.keys(corrections).length > 0;
   // What the lines say: corrected where there is a correction and it is on.
-  const view =
-    showFixed && hasFixes
-      ? shown.map((l) =>
-          corrections[l.n] === undefined ? l : { ...l, text: corrections[l.n] },
-        )
-      : shown;
+  const view = useMemo(
+    () =>
+      showFixed && hasFixes
+        ? shown.map((l) =>
+            corrections[l.n] === undefined ? l : { ...l, text: corrections[l.n] },
+          )
+        : shown,
+    [shown, corrections, showFixed, hasFixes],
+  );
   // Every voice of the meeting, whichever text is shown, for Merge into.
-  const voiceChoices: VoiceChoice[] = status?.foundVoices ?? [];
+  const voiceChoices: VoiceChoice[] = status?.foundVoices ?? NO_VOICES;
   // Paragraphs read better: one speaker's consecutive lines run together
   // (not with translation, which goes line by line).
   const joined = joinPref ?? (showFixed && hasFixes);
+  const asParagraphs = joined && !translateOn && !liveNow;
   const rows: (LiveLine & {
     members?: number[];
     parts?: { at: number; ms: number }[];
-  })[] =
-    joined && !translateOn && !liveNow ? paragraphs(view) : view;
+  })[] = useMemo(
+    () => (asParagraphs ? paragraphs(view) : view),
+    [asParagraphs, view],
+  );
   // The line at the cursor: none at the very start of a meeting.
   // Lines of the two sides overlap ("Okay." said over the end of a long
   // phrase): the cursor stays on the first line still running, so a short
@@ -1154,6 +1195,17 @@ export function Live() {
     setPickedKey(pickKey(l.n));
     (l.members ?? [l.n]).forEach(translateLine);
   };
+  // The same functions on every render, so rows that did not change skip it.
+  const latest = useRef({ translateRow, markLine });
+  latest.current = { translateRow, markLine };
+  const onTranslateRow = useCallback(
+    (l: { n: number; members?: number[] }) => latest.current.translateRow(l),
+    [],
+  );
+  const onMarkLine = useCallback(
+    (ms: number, n: number) => latest.current.markLine(ms, n),
+    [],
+  );
 
   // New lines keep the view at the end, unless scrolled up to read.
   useLayoutEffect(() => {
@@ -1847,6 +1899,7 @@ export function Live() {
         <Player
           ref={player}
           folder={status.folder}
+          renamedFrom={movedFrom.current}
           recording={liveNow}
           muted={!!status.muted}
           durationMs={status.durationMs}
@@ -1916,15 +1969,15 @@ export function Live() {
                   line={l}
                   folder={status?.folder ?? ""}
                   voices={voiceChoices}
-                  merged={status?.merged ?? {}}
+                  merged={status?.merged ?? NO_MERGES}
                   editable={!liveNow}
                   mark={markOf(l)}
                   picked={false}
                   bookmarked={bookmarkedOf(l)}
                   translation={translationOf(l)}
-                  onTranslate={() => translateRow(l)}
+                  onTranslate={onTranslateRow}
                   tip={false}
-                  onMark={liveNow ? undefined : markLine}
+                  onMark={liveNow ? undefined : onMarkLine}
                 />
                 <div
                   data-cell={l.n}
@@ -1940,15 +1993,15 @@ export function Live() {
                 line={l}
                 folder={status?.folder ?? ""}
                 voices={voiceChoices}
-                merged={status?.merged ?? {}}
+                merged={status?.merged ?? NO_MERGES}
                 editable={!liveNow}
                 mark={markOf(l)}
                 picked={pickedKey === pickKey(l.n)}
                 bookmarked={bookmarkedOf(l)}
                 translation={translationOf(l)}
-                onTranslate={() => translateRow(l)}
+                onTranslate={onTranslateRow}
                 tip
-                onMark={liveNow ? undefined : markLine}
+                onMark={liveNow ? undefined : onMarkLine}
               />
             ),
           )}
@@ -1978,8 +2031,8 @@ export function Live() {
             label="Delete: move this meeting to the Trash"
             warn
             onClick={() =>
-              live
-                .deleteMeeting(status.folder)
+              meetings
+                .remove(status.folder)
                 .catch((e) => setError(String(e)))
             }
           />
@@ -1989,7 +2042,7 @@ export function Live() {
             icon="folder"
             label="Show in Finder"
             onClick={() =>
-              live.reveal(status.folder).catch((e) => setError(String(e)))
+              meetings.reveal(status.folder).catch((e) => setError(String(e)))
             }
           />
         )}

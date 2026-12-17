@@ -21,14 +21,17 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connect timeout 10 s, whole request 120 s. Redirects are not followed:
+    /// Connect timeout 10 s. A streamed answer may run as long as it keeps
+    /// sending (60 s of silence ends it); a whole answer at once has 240 s,
+    /// enough for a Correct batch of 8192 tokens on a slower model.
+    /// Redirects are not followed:
     /// reqwest would resend `x-api-key` (and the text) to whatever host a
     /// redirect names, and the API never redirects.
     pub fn new(api_key: String, base_url: String) -> Result<Self, Error> {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(120))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| Error::Setup(e.to_string()))?;
         Ok(Client {
@@ -61,6 +64,7 @@ impl Client {
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", API_VERSION)
             .json(&build_body(req))
+            .timeout(Duration::from_secs(240))
             .send()
             .await
             .map_err(network_error)?;

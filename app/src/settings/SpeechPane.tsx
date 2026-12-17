@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import {
   LANG_NAMES,
   MODELS,
@@ -15,7 +15,7 @@ import {
   type SpeechModelId,
   type SpeechPermissions,
 } from "@/lib/api";
-import { useFlush } from "./saveBus";
+import { SaveBusContext, useFlush } from "./saveBus";
 
 const selectStyle = { background: "var(--field)", borderColor: "var(--border)" };
 
@@ -432,6 +432,12 @@ export function SpeechPane({
   const [perms, setPerms] = useState<SpeechPermissions | null>(null);
   const [selected, setSelected] = useState<string | null>(view.modes[0]?.id ?? null);
   const [added, setAdded] = useState<Mode | null>(null);
+  // Another mode replaces the editor: its unsaved edits are saved first (a
+  // problem, such as no name, keeps this mode open and shows there).
+  const bus = useContext(SaveBusContext);
+  const pick = async (id: string) => {
+    if (id === selected || !(await bus.flushAll())) setSelected(id);
+  };
   const [error, setError] = useState("");
 
   const loadModels = useCallback(() => {
@@ -544,7 +550,7 @@ export function SpeechPane({
                 type="button"
                 role="option"
                 aria-selected={current?.id === m.id}
-                onClick={() => setSelected(m.id)}
+                onClick={() => pick(m.id)}
                 className="flex flex-col rounded-md px-2.5 py-1.5 text-left"
                 style={current?.id === m.id ? { background: "var(--accent-soft)" } : undefined}
               >
@@ -558,7 +564,8 @@ export function SpeechPane({
             ))}
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                if (await bus.flushAll()) return;
                 const m = newMode(view);
                 setAdded(m);
                 setSelected(m.id);

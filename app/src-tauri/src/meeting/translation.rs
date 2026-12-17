@@ -36,7 +36,8 @@ struct Row {
     /// `fingerprint` of the line this translates. A translation is bound to
     /// the words it was made from, not to a line number alone: Transcribe
     /// replaces the transcript and the numbers then mean other phrases. Rows
-    /// from before this field have none and are taken as they are.
+    /// from before this field have none: taken as they are for `live.jsonl`,
+    /// which is never replaced, and never for `transcript.jsonl`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     src: Option<u64>,
 }
@@ -88,8 +89,30 @@ pub fn read(
     to: Lang,
     lines: &[Line],
 ) -> io::Result<BTreeMap<u64, String>> {
+    read_rows(
+        &path_for(dir, source_file, to)?,
+        lines,
+        source_file == "live.jsonl",
+    )
+}
+
+/// Appends the translation of `line`. The folder must exist: a meeting renamed
+/// meanwhile is an error, never a new folder.
+pub fn append(dir: &Path, source_file: &str, to: Lang, line: &Line, text: &str) -> io::Result<()> {
+    append_row(dir, &path_for(dir, source_file, to)?, line, text)
+}
+
+/// The rows of a file of per-line answers (translations, corrections) that
+/// still fit `lines`: the last row of a line wins, broken rows are skipped,
+/// and so is a row made from other words than the line has now. A row with
+/// no fingerprint counts only when `unmarked_fit`. No file: none.
+pub(super) fn read_rows(
+    path: &Path,
+    lines: &[Line],
+    unmarked_fit: bool,
+) -> io::Result<BTreeMap<u64, String>> {
     let now: BTreeMap<u64, u64> = lines.iter().map(|l| (l.n, fingerprint(l))).collect();
-    let file = match fs::File::open(path_for(dir, source_file, to)?) {
+    let file = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) => return Err(e),
@@ -97,7 +120,10 @@ pub fn read(
     let mut out = BTreeMap::new();
     for raw in BufReader::new(file).split(b'\n') {
         if let Ok(row) = serde_json::from_slice::<Row>(&raw?)
-            && row.src.is_none_or(|src| now.get(&row.n) == Some(&src))
+            && match row.src {
+                Some(src) => now.get(&row.n) == Some(&src),
+                None => unmarked_fit,
+            }
         {
             out.insert(row.n, row.text);
         }
@@ -105,10 +131,9 @@ pub fn read(
     Ok(out)
 }
 
-/// Appends the translation of `line`. The folder must exist: a meeting renamed
-/// meanwhile is an error, never a new folder.
-pub fn append(dir: &Path, source_file: &str, to: Lang, line: &Line, text: &str) -> io::Result<()> {
-    let path = path_for(dir, source_file, to)?;
+/// Appends the answer for `line` to `path` in `dir`, with the line's
+/// fingerprint. A folder gone (renamed meanwhile) is an error, never made anew.
+pub(super) fn append_row(dir: &Path, path: &Path, line: &Line, text: &str) -> io::Result<()> {
     if !dir.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -126,18 +151,6 @@ pub fn append(dir: &Path, source_file: &str, to: Lang, line: &Line, text: &str) 
         .append(true)
         .open(path)?
         .write_all(&row)
-}
-
-/// Deletes the translations of a transcript file in every language (it
-/// was replaced).
-pub fn remove_all(dir: &Path, source_file: &str) -> io::Result<()> {
-    for to in Lang::ALL {
-        match fs::remove_file(path_for(dir, source_file, to)?) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 /// Translated by Auto: the other side's lines; Essential only those of a
@@ -307,20 +320,6 @@ mod tests {
             .is_err()
         );
         assert!(!gone.exists());
-    }
-
-    #[test]
-    fn removing_translations_takes_every_language_and_keeps_the_other_source() {
-        let d = tempfile::tempdir().expect("dir");
-        let l = line(1, Track::Them, "x");
-        append(d.path(), "live.jsonl", Lang::Ru, &l, "a").expect("append");
-        append(d.path(), "transcript.jsonl", Lang::Ru, &l, "b").expect("append");
-        append(d.path(), "transcript.jsonl", Lang::Es, &l, "c").expect("append");
-        remove_all(d.path(), "transcript.jsonl").expect("remove");
-        remove_all(d.path(), "transcript.jsonl").expect("missing is fine");
-        assert!(!d.path().join("transcript.ru.jsonl").exists());
-        assert!(!d.path().join("transcript.es.jsonl").exists());
-        assert!(d.path().join("live.ru.jsonl").exists());
     }
 
     #[test]

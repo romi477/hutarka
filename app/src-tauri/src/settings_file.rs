@@ -28,12 +28,24 @@ pub fn read(path: &Path) -> Loaded {
     }
 }
 
-/// Renames a broken file to `<name>.broken-<stamp>`; returns the new path.
-pub fn set_aside(path: &Path, stamp: &str) -> io::Result<PathBuf> {
+fn aside(path: &Path, stamp: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".broken-{stamp}"));
-    let kept = path.with_file_name(name);
+    path.with_file_name(name)
+}
+
+/// Renames a broken file to `<name>.broken-<stamp>`; returns the new path.
+pub fn set_aside(path: &Path, stamp: &str) -> io::Result<PathBuf> {
+    let kept = aside(path, stamp);
     fs::rename(path, &kept)?;
+    Ok(kept)
+}
+
+/// Copies a partly broken file to `<name>.broken-<stamp>` (mode kept), so
+/// what the next save drops can still be recovered by hand.
+pub fn copy_aside(path: &Path, stamp: &str) -> io::Result<PathBuf> {
+    let kept = aside(path, stamp);
+    fs::copy(path, &kept)?;
     Ok(kept)
 }
 
@@ -103,6 +115,21 @@ mod tests {
         assert_eq!(kept, dir.join("settings.json.broken-20261128-120000"));
         assert_eq!(fs::read(&kept).expect("read"), b"{broken");
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn copy_aside_keeps_the_file_and_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("copy");
+        let path = dir.join("settings.json");
+        write(&path, &serde_json::json!({"api_key": "k"})).expect("write");
+        let kept = copy_aside(&path, "20261217-120000").expect("copy");
+        assert_eq!(
+            fs::read(&kept).expect("read"),
+            fs::read(&path).expect("read")
+        );
+        let mode = fs::metadata(&kept).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     #[test]

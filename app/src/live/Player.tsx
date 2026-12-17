@@ -55,6 +55,9 @@ export const Player = forwardRef<
   PlayerHandle,
   {
     folder: string;
+    /** The folder this meeting had before a rename: on a change from it the
+     * sound goes on from the new folder instead of a new meeting starting. */
+    renamedFrom?: string | null;
     recording: boolean;
     muted: boolean;
     /** Length of a finished meeting, when known. */
@@ -66,7 +69,7 @@ export const Player = forwardRef<
     onCursor: (ms: number, playing: boolean, jump: boolean) => void;
   }
 >(function Player(
-  { folder, recording, muted, durationMs, hidden, onCursor },
+  { folder, renamedFrom, recording, muted, durationMs, hidden, onCursor },
   ref,
 ) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -88,8 +91,8 @@ export const Player = forwardRef<
   const [off, setOff] = useState<Record<Track, boolean>>({ me: false, them: false });
   const offRef = useRef(off);
   offRef.current = off;
-  const props = useRef({ muted, hidden, recording, durationMs, onCursor });
-  props.current = { muted, hidden, recording, durationMs, onCursor };
+  const props = useRef({ muted, hidden, recording, durationMs, onCursor, renamedFrom });
+  props.current = { muted, hidden, recording, durationMs, onCursor, renamedFrom };
   const playingRef = useRef(false);
   /** The meeting shown, for results that arrive later. */
   const folderRef = useRef(folder);
@@ -436,7 +439,23 @@ export const Player = forwardRef<
   );
 
   // A new meeting: forget the old sound, read the saved files.
+  const shownFolder = useRef(folder);
   useEffect(() => {
+    const before = shownFolder.current;
+    shownFolder.current = folder;
+    // The same meeting renamed: its files moved, so read them at the new
+    // path and play on from where the sound was.
+    if (before && folder && before !== folder && props.current.renamedFrom === before) {
+      const resume = playingRef.current ? cursor.current : null;
+      pause();
+      loaded.current = false;
+      dir.current = "";
+      pendingFrom.current = resume;
+      readSaved(false);
+      return () => {
+        readToken.current += 1;
+      };
+    }
     levels.current = { me: [], them: [] };
     edge.current = 0;
     loaded.current = false;

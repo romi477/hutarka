@@ -193,13 +193,8 @@ pub fn run(
         writer.flush().map_err(|e| e.to_string())?;
         check()?;
         fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())?;
-        // Line numbers of the old transcript no longer match.
-        if let Err(e) = super::translation::remove_all(dir, FILE) {
-            log::warn!("cannot remove old translations: {e}");
-        }
-        if let Err(e) = super::correction::remove_all(dir, FILE) {
-            log::warn!("cannot remove old corrections: {e}");
-        }
+        // Translations and corrections stay: each row carries the fingerprint
+        // of its line, so only lines that changed lose theirs.
         Ok(())
     };
     if let Err(e) = write() {
@@ -356,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn transcribing_again_removes_old_translations_and_corrections() {
+    fn transcribing_again_keeps_translations_but_not_unmarked_rows() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         audio(dir, "them.m4a");
@@ -380,10 +375,18 @@ mod tests {
             &|_| {},
         )
         .unwrap();
-        assert!(!dir.join("transcript.ru.jsonl").exists());
-        assert!(dir.join("live.ru.jsonl").exists());
-        assert!(!dir.join("transcript.fix.jsonl").exists());
-        assert!(dir.join("live.fix.jsonl").exists());
+        // Kept: rows carry their line's fingerprint, so a changed line simply
+        // has none. Rows without one never fit a replaced transcript.
+        let lines = journal::read_file(dir, FILE).unwrap();
+        assert!(dir.join("transcript.ru.jsonl").exists());
+        assert!(dir.join("transcript.fix.jsonl").exists());
+        let ru = crate::meeting::translation::read(dir, FILE, crate::translator::Lang::Ru, &lines);
+        assert!(ru.unwrap().is_empty());
+        assert!(
+            crate::meeting::correction::read(dir, FILE, &lines)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

@@ -8,13 +8,26 @@ export type Flush = () => Promise<string | null>;
 
 export interface SaveBus {
   register: (flush: Flush) => () => void;
+  /** Runs every flush; the first problem, or null. Also before a pane or a
+   * mode editor goes away, so unsaved edits are saved, not dropped. */
+  flushAll: () => Promise<string | null>;
 }
 
-export const SaveBusContext = createContext<SaveBus>({ register: () => () => {} });
+export const SaveBusContext = createContext<SaveBus>({
+  register: () => () => {},
+  flushAll: async () => null,
+});
 
 /** The set of flush functions the Save and Close button runs. */
 export function createSaveBus(): { bus: SaveBus; flushAll: () => Promise<string | null> } {
   const all = new Set<Flush>();
+  const flushAll = async () => {
+    for (const flush of [...all]) {
+      const problem = await flush();
+      if (problem) return problem;
+    }
+    return null;
+  };
   return {
     bus: {
       register: (flush) => {
@@ -23,14 +36,9 @@ export function createSaveBus(): { bus: SaveBus; flushAll: () => Promise<string 
           all.delete(flush);
         };
       },
+      flushAll,
     },
-    flushAll: async () => {
-      for (const flush of [...all]) {
-        const problem = await flush();
-        if (problem) return problem;
-      }
-      return null;
-    },
+    flushAll,
   };
 }
 

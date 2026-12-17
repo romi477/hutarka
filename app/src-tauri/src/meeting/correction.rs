@@ -3,16 +3,15 @@
 //! batches sent to the model and its answers. Pure logic, no network.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use hutarka_speech::Segment;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::meeting::live::journal::{self, Line};
 use crate::meeting::protocol::Track;
-use crate::meeting::translation::fingerprint;
+use crate::meeting::translation::{append_row, fingerprint, read_rows};
 
 /// Shown lines corrected by one request.
 pub const BATCH: usize = 40;
@@ -20,16 +19,6 @@ pub const BATCH: usize = 40;
 pub const CONTEXT: usize = 3;
 /// The second recognizer's text reaches this far past a batch on each side.
 const SECOND_PAD_MS: u64 = 1500;
-
-#[derive(Serialize, Deserialize)]
-struct Row {
-    n: u64,
-    text: String,
-    /// `fingerprint` of the line this corrects: a correction belongs to the
-    /// words it was made from (Transcribe replaces the transcript). A row
-    /// without it is not ours and is never shown.
-    src: u64,
-}
 
 /// The corrections file of a transcript file: `live.jsonl` is
 /// `live.fix.jsonl`.
@@ -53,53 +42,13 @@ fn path_for(dir: &Path, source_file: &str) -> io::Result<PathBuf> {
 /// as it is now): the last row of a line wins, broken rows are skipped, and
 /// so is a row made from other words than the line has now. No file: none.
 pub fn read(dir: &Path, source_file: &str, lines: &[Line]) -> io::Result<BTreeMap<u64, String>> {
-    let now: BTreeMap<u64, u64> = lines.iter().map(|l| (l.n, fingerprint(l))).collect();
-    let file = match fs::File::open(path_for(dir, source_file)?) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(e) => return Err(e),
-    };
-    let mut out = BTreeMap::new();
-    for raw in BufReader::new(file).split(b'\n') {
-        if let Ok(row) = serde_json::from_slice::<Row>(&raw?)
-            && now.get(&row.n) == Some(&row.src)
-        {
-            out.insert(row.n, row.text);
-        }
-    }
-    Ok(out)
+    read_rows(&path_for(dir, source_file)?, lines, false)
 }
 
 /// Appends the corrected text of `line`. The folder must exist: a meeting
 /// renamed meanwhile is an error, never a new folder.
 pub fn append(dir: &Path, source_file: &str, line: &Line, text: &str) -> io::Result<()> {
-    let path = path_for(dir, source_file)?;
-    if !dir.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "meeting folder is gone",
-        ));
-    }
-    let mut row = serde_json::to_vec(&Row {
-        n: line.n,
-        text: text.to_string(),
-        src: fingerprint(line),
-    })?;
-    row.push(b'\n');
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?
-        .write_all(&row)
-}
-
-/// Deletes the corrections of a transcript file (it was replaced). A missing
-/// file is fine.
-pub fn remove_all(dir: &Path, source_file: &str) -> io::Result<()> {
-    match fs::remove_file(path_for(dir, source_file)?) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+    append_row(dir, &path_for(dir, source_file)?, line, text)
 }
 
 /// One request: the lines to correct and the lines before them.
@@ -329,6 +278,8 @@ pub fn pass(
 mod tests {
     use super::*;
     use crate::meeting::live::journal;
+    use std::fs;
+    use std::io::Write;
 
     fn line(n: u64, track: Track, text: &str) -> Line {
         journal::line(n, track, n * 1000, n * 1000 + 900, text)
@@ -378,16 +329,6 @@ mod tests {
         let gone = d.path().join("gone");
         assert!(append(&gone, "live.jsonl", &l, "b").is_err());
         assert!(!gone.exists());
-        remove_all(d.path(), "live.jsonl").expect("a missing file is fine");
-    }
-
-    #[test]
-    fn remove_all_deletes_the_file() {
-        let d = tempfile::tempdir().expect("dir");
-        let l = line(1, Track::Me, "a");
-        append(d.path(), "transcript.jsonl", &l, "b").expect("append");
-        remove_all(d.path(), "transcript.jsonl").expect("remove");
-        assert!(!d.path().join("transcript.fix.jsonl").exists());
     }
 
     #[test]
