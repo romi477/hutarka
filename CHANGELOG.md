@@ -8,7 +8,7 @@ Fixes found by a review of the whole code, and pronunciation in word lookups.
 
 ### Added
 
-- A word lookup (one to three words) shows how the original is pronounced, as an IPA transcription in square brackets on the second line. An unedited Word lookup prompt gets it by itself; an edited one keeps your text.
+- Pronunciation as an IPA transcription in square brackets: on the second line of a word lookup (one to three words) and of Explain for a word or phrase, and after the verdict of Check for up to three words. Unedited Word lookup, Explain and Check prompts get it by themselves; edited ones keep your text.
 
 ### Changed
 

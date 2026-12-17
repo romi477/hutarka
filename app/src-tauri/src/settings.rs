@@ -191,6 +191,7 @@ struct DefaultFile {
 struct PreviousPrompts {
     word: Vec<String>,
     explain: Vec<String>,
+    check: Vec<String>,
     meeting: Vec<String>,
 }
 
@@ -206,6 +207,7 @@ struct Shipped {
     previous_templates: Vec<String>,
     previous_word: Vec<String>,
     previous_explain: Vec<String>,
+    previous_check: Vec<String>,
     previous_meeting: Vec<String>,
     mode_template: PromptSpec,
     dictation_output_format: String,
@@ -253,6 +255,7 @@ fn shipped() -> &'static Shipped {
             previous_templates: f.previous_translate_templates,
             previous_word: f.previous_prompts.word,
             previous_explain: f.previous_prompts.explain,
+            previous_check: f.previous_prompts.check,
             previous_meeting: f.previous_prompts.meeting,
             mode_template: f.mode_template,
             dictation_output_format: f.dictation_output_format,
@@ -843,6 +846,9 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
     {
         s.prompts.explain.system = base.explain.system.clone();
     }
+    if shipped().previous_check.contains(&s.prompts.check.system) {
+        s.prompts.check.system = base.check.system.clone();
+    }
     (s, bad)
 }
 
@@ -1423,6 +1429,19 @@ mod tests {
         assert_eq!(s.prompts.word.system, defaults().prompts.word.system);
         assert_eq!(s.prompts.word.model, "claude-sonnet-5-5");
         assert_eq!(s.prompts.explain.system, "my explain");
+    }
+
+    #[test]
+    fn old_shipped_explain_and_check_prompts_get_the_new_ones() {
+        let mut stored = serde_json::to_value(defaults()).expect("value");
+        stored["prompts"]["explain"]["system"] = shipped().previous_explain[0].clone().into();
+        stored["prompts"]["check"]["system"] = shipped().previous_check[0].clone().into();
+        stored["prompts"]["check"]["effort"] = "high".into();
+        let (s, bad) = from_stored(stored);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.prompts.explain.system, defaults().prompts.explain.system);
+        assert_eq!(s.prompts.check.system, defaults().prompts.check.system);
+        assert_ne!(s.prompts.check.effort, defaults().prompts.check.effort);
     }
 
     #[test]
