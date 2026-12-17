@@ -10,10 +10,11 @@ interface Props {
   /** Put the caret in the field (an empty popup waiting for typing). */
   focus: boolean;
   error: string;
-  /** A translation is running: the Translate icon takes the accent colour. */
+  /** A lookup is running: the Run icon takes the accent colour. */
   busy: boolean;
   onToggle: () => void;
   onChange: (text: string) => void;
+  /** Runs the text again: translation, Explain or Check, as switched. */
   onTranslate: () => void;
   /** Empties the original and the answer. */
   onClear: () => void;
@@ -40,7 +41,9 @@ function Chevron({ open }: { open: boolean }) {
 
 /**
  * The text being translated. Collapsed: one dimmed line. Open: an editable
- * field; ⌘↵ or Translate sends what is in it, Clear empties it and the answer.
+ * field; ⌘↵ or Run sends what is in it, Clear empties it and the answer. Run
+ * sits at the right of the top line in both, so a lookup can be asked again
+ * without opening the field.
  * No length limit here: the whole draft is kept, and text over the limit
  * gets the backend's error when it is sent.
  */
@@ -56,6 +59,15 @@ export function SourceCell({
   onClear,
 }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
+  const run = (
+    <IconButton
+      icon="play"
+      label="Run (⌘↵): translate, explain or check, as switched above"
+      disabled={isBlank(text)}
+      onClick={onTranslate}
+      style={busy ? { color: "var(--accent)" } : undefined}
+    />
+  );
 
   // The field grows with its text, up to a limit, then scrolls.
   useEffect(() => {
@@ -74,22 +86,25 @@ export function SourceCell({
       className={`mx-3 mt-2 shrink-0 rounded-lg border ${open ? "" : "hover-outline"}`}
       style={{ borderColor: "var(--line)" }}
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[12px] outline-none"
-        style={{ color: "var(--muted)" }}
-      >
-        <Chevron open={open} />
-        {open ? (
-          <span>Original</span>
-        ) : (
-          <span className="truncate" style={{ color: text ? "var(--fg-2)" : "var(--muted)" }}>
-            {text || "Type text to translate"}
-          </span>
-        )}
-      </button>
+      <div className="flex items-center pr-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[12px] outline-none"
+          style={{ color: "var(--muted)" }}
+        >
+          <Chevron open={open} />
+          {open ? (
+            <span>Original</span>
+          ) : (
+            <span className="truncate" style={{ color: text ? "var(--fg-2)" : "var(--muted)" }}>
+              {text || "Type text to translate"}
+            </span>
+          )}
+        </button>
+        {run}
+      </div>
       {open && (
         <div className="flex flex-col gap-1.5 px-2.5 pb-2">
           <textarea
@@ -101,13 +116,6 @@ export function SourceCell({
             className="selectable field w-full resize-none rounded-md px-2 py-1.5 text-[13px] leading-normal"
           />
           <div className="flex items-center gap-2">
-            <IconButton
-              icon="translate"
-              label="Translate (⌘↵)"
-              disabled={isBlank(text)}
-              onClick={onTranslate}
-              style={busy ? { color: "var(--accent)" } : undefined}
-            />
             {error && (
               <span className="min-w-0 truncate text-[11px]" style={{ color: "var(--warn)" }}>
                 {error}

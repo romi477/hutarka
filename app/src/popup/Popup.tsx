@@ -207,14 +207,12 @@ export function Popup() {
     [snap, draft],
   );
 
-  // Explain or Check on asks again in that style. Off only takes the switch
-  // back for the next lookups (it is remembered): the answer on screen stays
-  // and nothing is sent. Explain and Check exclude each other.
+  // Explain or Check on asks again in that style; off asks again as a plain
+  // translation. Explain and Check exclude each other.
   const toggleStyle = useCallback(
     (style: "explain" | "check") => {
       if (!snap) return;
-      if (snap.style === style) popup.choose(snap.to, "plain");
-      else run(snap.to, style);
+      run(snap.to, snap.style === style ? "plain" : style);
     },
     [snap, run],
   );
@@ -224,7 +222,8 @@ export function Popup() {
       if (!snap) return;
       if (handleEditKey(e, answer.current)) return;
       const typing = (e.target as HTMLElement | null)?.tagName === "TEXTAREA";
-      if (typing && e.key === "Enter" && e.metaKey) {
+      // Run, from anywhere in the popup.
+      if (e.key === "Enter" && e.metaKey) {
         e.preventDefault();
         run(snap.to, snap.style);
         return;

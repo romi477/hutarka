@@ -12,6 +12,7 @@ Fixes found by a review of the whole code, and pronunciation in word lookups.
 
 ### Changed
 
+- The translator popup has a **Run** button (a play triangle) at the right of the original's line, open or folded, and ⌘↵ runs from anywhere in the popup. Turning Explain or Check off now asks again as a plain translation instead of only switching.
 - Running **Transcribe** again keeps the meeting's translations and corrections: only lines whose words changed lose theirs.
 - Going to another section of Settings, or to another mode in Settings › Speech, saves the edits first; if they cannot be saved you stay, with the message.
 
