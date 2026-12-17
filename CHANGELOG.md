@@ -2,6 +2,15 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.2.0 — 2026-12-17
+
+Check in the translator popup, and dictation modes that can be switched off.
+
+### Added
+
+- **Check** (tick icon in the popup's header, ⌘K): for a sentence you wrote. The answer starts with a verdict (✓ correct, ~ correct but unnatural, ✗ has mistakes), then the translation into the language chosen in the popup, and, when it is not ✓, a better version in the original language (or another sentence with the same meaning) and up to three short notes on what was wrong. Like Explain it is tinted while on and remembered, and the two exclude each other. It has its own prompt in Settings › Translation. There is no Replace for it: the answer is a verdict, not a text to paste.
+- A dictation mode can have **No key (inactive)** in Settings › Speech: it stays in the list, dimmed and marked `inactive · no key`, nothing starts it and the Dictate menu skips it.
+
 ## 1.1.0 — 2026-12-14
 
 A bookmark in the meeting window, and text size buttons.
