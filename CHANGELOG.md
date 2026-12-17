@@ -4,7 +4,11 @@ Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub 
 
 ## 1.2.1 — 2026-12-17
 
-Fixes found by a review of the whole code.
+Fixes found by a review of the whole code, and pronunciation in word lookups.
+
+### Added
+
+- A word lookup (one to three words) shows how the original is pronounced, as an IPA transcription in square brackets on the second line. An unedited Word lookup prompt gets it by itself; an edited one keeps your text.
 
 ### Changed
 
