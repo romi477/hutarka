@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::dictation::mode::{Mode, normalize_modes};
 use crate::settings_file::{self, Loaded};
-use crate::translator::{Kind, Lang, render};
+use crate::translator::{Kind, Lang, Style, render};
 
 const DEFAULTS_JSON: &str = include_str!("../resources/default-settings.json");
 const STORE_FILE: &str = "settings.json";
@@ -41,6 +41,8 @@ pub struct Target {
 pub struct Prompts {
     pub word: PromptSpec,
     pub explain: PromptSpec,
+    /// Checks a sentence: correct or not, and a better version.
+    pub check: PromptSpec,
     /// Translates one line of a meeting transcript into Russian.
     pub meeting: PromptSpec,
     /// Corrects the recognition errors of a batch of meeting lines.
@@ -57,6 +59,8 @@ pub struct Settings {
     /// Starts a meeting recording with a live transcript.
     pub record_live_hotkey: String,
     pub explain: bool,
+    /// The popup's Check switch; not on together with `explain`.
+    pub check: bool,
     /// Ordered as in Settings and in the popup menu. Never empty, no language
     /// twice, exactly one default (see `normalize`).
     pub targets: Vec<Target>,
@@ -230,6 +234,7 @@ fn shipped() -> &'static Shipped {
                 record_audio_hotkey: f.record_audio_hotkey,
                 record_live_hotkey: f.record_live_hotkey,
                 explain: f.explain,
+                check: false,
                 targets,
                 prompts: f.prompts,
                 modes: f.modes,
@@ -297,13 +302,14 @@ pub fn normalize(targets: Vec<Target>) -> Vec<Target> {
     out
 }
 
-/// One editable prompt: `"translate:ru"`, `"word"`, `"explain"`, `"meeting"`
-/// or `"correction"`.
+/// One editable prompt: `"translate:ru"`, `"word"`, `"explain"`, `"check"`,
+/// `"meeting"` or `"correction"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptId {
     Translate(Lang),
     Word,
     Explain,
+    Check,
     Meeting,
     Correction,
 }
@@ -313,6 +319,7 @@ impl Serialize for PromptId {
         match self {
             PromptId::Word => s.serialize_str("word"),
             PromptId::Explain => s.serialize_str("explain"),
+            PromptId::Check => s.serialize_str("check"),
             PromptId::Meeting => s.serialize_str("meeting"),
             PromptId::Correction => s.serialize_str("correction"),
             PromptId::Translate(lang) => {
@@ -329,6 +336,7 @@ impl<'de> Deserialize<'de> for PromptId {
         match raw.as_str() {
             "word" => Ok(PromptId::Word),
             "explain" => Ok(PromptId::Explain),
+            "check" => Ok(PromptId::Check),
             "meeting" => Ok(PromptId::Meeting),
             "correction" => Ok(PromptId::Correction),
             other => {
@@ -344,6 +352,22 @@ impl<'de> Deserialize<'de> for PromptId {
 }
 
 impl Settings {
+    /// The popup's remembered switch.
+    pub fn style(&self) -> Style {
+        if self.explain {
+            Style::Explain
+        } else if self.check {
+            Style::Check
+        } else {
+            Style::Plain
+        }
+    }
+
+    pub fn set_style(&mut self, style: Style) {
+        self.explain = style == Style::Explain;
+        self.check = style == Style::Check;
+    }
+
     /// The language every lookup starts with.
     pub fn default_target(&self) -> Lang {
         self.targets
@@ -364,6 +388,7 @@ impl Settings {
                 .map_or_else(|| translate_default(lang), |t| t.prompt.clone()),
             PromptId::Word => self.prompts.word.clone(),
             PromptId::Explain => self.prompts.explain.clone(),
+            PromptId::Check => self.prompts.check.clone(),
             PromptId::Meeting => self.prompts.meeting.clone(),
             PromptId::Correction => self.prompts.correction.clone(),
         }
@@ -379,6 +404,7 @@ impl Settings {
             }
             PromptId::Word => self.prompts.word = spec,
             PromptId::Explain => self.prompts.explain = spec,
+            PromptId::Check => self.prompts.check = spec,
             PromptId::Meeting => self.prompts.meeting = spec,
             PromptId::Correction => self.prompts.correction = spec,
         }
@@ -475,6 +501,7 @@ pub struct SettingsView {
     pub record_live_hotkey: String,
     pub record_live_hotkey_active: bool,
     pub explain: bool,
+    pub check: bool,
     pub targets: Vec<Target>,
     pub prompts: Prompts,
     pub modes: Vec<Mode>,
@@ -512,6 +539,7 @@ impl From<&Settings> for SettingsView {
             record_live_hotkey: s.record_live_hotkey.clone(),
             record_live_hotkey_active: true,
             explain: s.explain,
+            check: s.check,
             targets: s.targets.clone(),
             prompts: s.prompts.clone(),
             modes: s.modes.clone(),
@@ -536,6 +564,7 @@ pub fn default_prompt(id: PromptId) -> PromptSpec {
         PromptId::Translate(lang) => translate_default(lang),
         PromptId::Word => defaults().prompts.word.clone(),
         PromptId::Explain => defaults().prompts.explain.clone(),
+        PromptId::Check => defaults().prompts.check.clone(),
         PromptId::Meeting => defaults().prompts.meeting.clone(),
         PromptId::Correction => defaults().prompts.correction.clone(),
     }
@@ -547,6 +576,7 @@ pub fn build_request(settings: &Settings, text: &str, to: Lang, kind: Kind) -> R
         Kind::Text => PromptId::Translate(to),
         Kind::Word => PromptId::Word,
         Kind::Explain => PromptId::Explain,
+        Kind::Check => PromptId::Check,
     };
     let spec = settings.prompt(id);
     let mut req = Request::new(spec.model.clone(), render(&spec.system, to), text);
@@ -641,6 +671,10 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
         &mut bad,
     );
     take(obj.get("explain"), "explain", &mut s.explain, &mut bad);
+    take(obj.get("check"), "check", &mut s.check, &mut bad);
+    if s.explain && s.check {
+        s.check = false;
+    }
     // `meeting_mic` was the meetings-only choice of 0.2.0 builds.
     take(
         obj.get("microphone").or(obj.get("meeting_mic")),
@@ -764,6 +798,12 @@ fn from_stored(stored: Value) -> (Settings, Vec<String>) {
                 prompts.get("explain"),
                 "prompts.explain",
                 &mut s.prompts.explain,
+                &mut bad,
+            );
+            take(
+                prompts.get("check"),
+                "prompts.check",
+                &mut s.prompts.check,
                 &mut bad,
             );
             take(
@@ -920,6 +960,33 @@ mod tests {
         assert_eq!(s.microphone.as_deref(), Some("BuiltInHeadphoneInputDevice"));
         let (s, _) = from_stored(json!({"meeting_mic": "Old", "microphone": "New"}));
         assert_eq!(s.microphone.as_deref(), Some("New"));
+    }
+
+    #[test]
+    fn check_prompt_ships_and_the_switch_is_one_of_three() {
+        let d = defaults();
+        assert!(d.prompts.check.system.contains("{to}"));
+        let req = build_request(d, "I has a idea.", Lang::Ru, Kind::Check);
+        assert!(req.system.contains("Russian") && !req.system.contains("{to}"));
+        let mut s = d.clone();
+        assert_eq!(s.style(), Style::Plain);
+        s.set_style(Style::Check);
+        assert_eq!(s.style(), Style::Check);
+        s.set_style(Style::Explain);
+        assert_eq!((s.explain, s.check), (true, false));
+        s.set_style(Style::Plain);
+        assert_eq!((s.explain, s.check), (false, false));
+    }
+
+    #[test]
+    fn stored_explain_and_check_together_keep_explain() {
+        let mut stored = json!({"api_key": "k", "explain": true, "check": true});
+        let (s, bad) = from_stored(stored.clone());
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.style(), Style::Explain);
+        stored["explain"] = false.into();
+        let (s, _) = from_stored(stored.clone());
+        assert_eq!(s.style(), Style::Check);
     }
 
     #[test]
@@ -1175,7 +1242,7 @@ mod tests {
     #[test]
     fn default_prompts_ask_for_plain_text() {
         let p = &defaults().prompts;
-        for spec in [&p.word, &p.explain, &p.meeting] {
+        for spec in [&p.word, &p.explain, &p.check, &p.meeting] {
             assert!(spec.system.contains("no Markdown"), "{}", spec.system);
         }
     }
@@ -1349,6 +1416,20 @@ mod tests {
         assert!(bad.is_empty());
         assert_eq!(s.prompts.word.system, defaults().prompts.word.system);
         assert_eq!(s.prompts.word.model, "claude-sonnet-5-5");
+        assert_eq!(s.prompts.explain.system, "my explain");
+    }
+
+    #[test]
+    fn settings_stored_before_check_get_the_shipped_check_prompt() {
+        let mut stored = serde_json::to_value(defaults()).expect("value");
+        stored["prompts"]
+            .as_object_mut()
+            .expect("prompts")
+            .remove("check");
+        stored["prompts"]["explain"]["system"] = "my explain".into();
+        let (s, bad) = from_stored(stored);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.prompts.check, defaults().prompts.check);
         assert_eq!(s.prompts.explain.system, "my explain");
     }
 

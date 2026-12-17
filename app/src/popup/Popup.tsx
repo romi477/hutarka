@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { popup, type Lang, type Snapshot } from "@/lib/api";
+import { popup, type Lang, type Snapshot, type Style } from "@/lib/api";
 import { Icon, IconButton, ToggleButton } from "@/lib/icons";
 import { TargetMenu } from "./TargetMenu";
 import { SourceCell } from "./SourceCell";
@@ -187,34 +187,37 @@ export function Popup() {
    * otherwise the same text; with no text yet, only remembers the choice.
    */
   const run = useCallback(
-    (to: Lang, explain: boolean) => {
+    (to: Lang, style: Style) => {
       if (!snap) return;
       setMenu(false);
       const edited = !isBlank(draft) && draft !== snap.text;
       if (edited) {
         ownRun.current = true;
-        popup.translate(draft, to, explain, snap.from_selection).catch((e) => {
+        popup.translate(draft, to, style, snap.from_selection).catch((e) => {
           ownRun.current = false;
           setInputError(String(e));
         });
       } else if (snap.text) {
-        popup.rerun(to, explain);
+        popup.rerun(to, style);
       } else {
         // Nothing to translate yet: keep the choice for the first translation.
-        popup.choose(to, explain);
+        popup.choose(to, style);
       }
     },
     [snap, draft],
   );
 
-  // Explain on asks again as an explanation. Off only takes the switch back
-  // for the next lookups (it is remembered): the answer on screen stays and
-  // nothing is sent.
-  const toggleExplain = useCallback(() => {
-    if (!snap) return;
-    if (snap.explain) popup.choose(snap.to, false);
-    else run(snap.to, true);
-  }, [snap, run]);
+  // Explain or Check on asks again in that style. Off only takes the switch
+  // back for the next lookups (it is remembered): the answer on screen stays
+  // and nothing is sent. Explain and Check exclude each other.
+  const toggleStyle = useCallback(
+    (style: "explain" | "check") => {
+      if (!snap) return;
+      if (snap.style === style) popup.choose(snap.to, "plain");
+      else run(snap.to, style);
+    },
+    [snap, run],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -223,14 +226,14 @@ export function Popup() {
       const typing = (e.target as HTMLElement | null)?.tagName === "TEXTAREA";
       if (typing && e.key === "Enter" && e.metaKey) {
         e.preventDefault();
-        run(snap.to, snap.explain);
+        run(snap.to, snap.style);
         return;
       }
       // Inside the source field, plain keys and ⌘C / ⌘V edit text.
       if (
         typing &&
         e.key !== "Escape" &&
-        !(e.metaKey && "ep123456789".includes(e.key.toLowerCase()))
+        !(e.metaKey && "epk123456789".includes(e.key.toLowerCase()))
       )
         return;
       if (e.key === "Escape") {
@@ -248,7 +251,8 @@ export function Popup() {
       } else if (
         e.key === "Enter" &&
         snap.status === "done" &&
-        snap.from_selection
+        snap.from_selection &&
+        snap.kind !== "check"
       ) {
         e.preventDefault();
         replace();
@@ -257,16 +261,19 @@ export function Popup() {
         popup.pin(!pinned);
       } else if (e.metaKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
-        toggleExplain();
+        toggleStyle("explain");
+      } else if (e.metaKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        toggleStyle("check");
       } else if (e.metaKey && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         const target = snap.targets[Number(e.key) - 1];
-        if (target) run(target, snap.explain);
+        if (target) run(target, snap.style);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [snap, menu, run, draft, pinned, replace, copy, toggleExplain]);
+  }, [snap, menu, run, draft, pinned, replace, copy, toggleStyle]);
 
   if (!snap) return null;
 
@@ -353,7 +360,7 @@ export function Popup() {
                   <TargetMenu
                     current={snap.to}
                     targets={snap.targets}
-                    onPick={(d) => run(d, snap.explain)}
+                    onPick={(d) => run(d, snap.style)}
                     onEditPrompts={() => popup.openSettings("translator")}
                     maxHeight={menuRoom}
                   />
@@ -363,8 +370,14 @@ export function Popup() {
               <ToggleButton
                 icon="explain"
                 label="Explain: a deep explanation instead of a plain translation (⌘E)"
-                on={snap.explain}
-                onToggle={toggleExplain}
+                on={snap.style === "explain"}
+                onToggle={() => toggleStyle("explain")}
+              />
+              <ToggleButton
+                icon="check"
+                label="Check: is the text correct? A better version if not (⌘K)"
+                on={snap.style === "check"}
+                onToggle={() => toggleStyle("check")}
               />
               <span data-drag className="flex-1 self-stretch" />
               <span
@@ -387,7 +400,11 @@ export function Popup() {
                     >
                       <path d="M6 1.5a4.5 4.5 0 1 1-4.5 4.5" />
                     </svg>
-                    {snap.kind === "explain" ? "Explaining…" : "Translating…"}
+                    {snap.kind === "explain"
+                      ? "Explaining…"
+                      : snap.kind === "check"
+                        ? "Checking…"
+                        : "Translating…"}
                   </>
                 ) : (
                   done &&
@@ -416,7 +433,7 @@ export function Popup() {
                 setInputError("");
                 setDraft(t);
               }}
-              onTranslate={() => run(snap.to, snap.explain)}
+              onTranslate={() => run(snap.to, snap.style)}
               onClear={() => {
                 setDraft("");
                 setInputError("");
@@ -434,7 +451,7 @@ export function Popup() {
                 <IconButton
                   icon="retry"
                   label="Retry"
-                  onClick={() => run(snap.to, snap.explain)}
+                  onClick={() => run(snap.to, snap.style)}
                   style={{ color: "var(--accent)" }}
                 />
               </div>
@@ -476,7 +493,7 @@ export function Popup() {
                 disabled={!done}
                 onClick={copy}
               />
-              {snap.from_selection && (
+              {snap.from_selection && snap.kind !== "check" && (
                 <IconButton
                   icon="replace"
                   label="Replace: paste the answer over the selection (↵)"

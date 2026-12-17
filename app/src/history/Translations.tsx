@@ -9,6 +9,7 @@ const KIND: Record<LookupEntry["mode"], string> = {
   text: "translation",
   word: "word",
   explain: "explanation",
+  check: "check",
 };
 
 function Entry({ r }: { r: LookupEntry }) {

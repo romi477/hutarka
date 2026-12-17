@@ -12,6 +12,18 @@ pub enum Kind {
     Word,
     /// Deep explanation with example sentences.
     Explain,
+    /// Whether the text is correct in its own language, and a better version.
+    Check,
+}
+
+/// How the popup answers: the switch the user remembers between lookups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    /// Translation, or a dictionary entry for a word.
+    Plain,
+    Explain,
+    Check,
 }
 
 /// Longest selection sent to the model.
@@ -72,11 +84,13 @@ pub fn prepare_text(raw: &str) -> Result<String, TextError> {
     Ok(raw.to_string())
 }
 
-/// Explain when asked; a word or short phrase (up to three words, 40
-/// characters, no sentence punctuation) gets a dictionary entry.
-pub fn kind_for(text: &str, explain: bool) -> Kind {
-    if explain {
-        return Kind::Explain;
+/// Explain or Check when asked; a word or short phrase (up to three words,
+/// 40 characters, no sentence punctuation) gets a dictionary entry.
+pub fn kind_for(text: &str, style: Style) -> Kind {
+    match style {
+        Style::Explain => return Kind::Explain,
+        Style::Check => return Kind::Check,
+        Style::Plain => {}
     }
     let trimmed = text.trim();
     let short = trimmed.split_whitespace().count() <= 3 && trimmed.chars().count() <= 40;
@@ -105,29 +119,32 @@ mod tests {
 
     #[test]
     fn explain_wins() {
-        assert_eq!(kind_for("leverage", true), Kind::Explain);
-        assert_eq!(kind_for("We can leverage it.", true), Kind::Explain);
+        assert_eq!(kind_for("leverage", Style::Explain), Kind::Explain);
+        assert_eq!(
+            kind_for("We can leverage it.", Style::Explain),
+            Kind::Explain
+        );
     }
 
     #[test]
     fn single_word_is_word() {
-        assert_eq!(kind_for("leverage", false), Kind::Word);
+        assert_eq!(kind_for("leverage", Style::Plain), Kind::Word);
     }
 
     #[test]
     fn three_words_is_word() {
-        assert_eq!(kind_for("gain the upper", false), Kind::Word);
+        assert_eq!(kind_for("gain the upper", Style::Plain), Kind::Word);
     }
 
     #[test]
     fn four_words_is_text() {
-        assert_eq!(kind_for("gain the upper hand", false), Kind::Text);
+        assert_eq!(kind_for("gain the upper hand", Style::Plain), Kind::Text);
     }
 
     #[test]
     fn sentence_is_text() {
-        assert_eq!(kind_for("We can leverage it.", false), Kind::Text);
-        assert_eq!(kind_for("Really?", false), Kind::Text);
+        assert_eq!(kind_for("We can leverage it.", Style::Plain), Kind::Text);
+        assert_eq!(kind_for("Really?", Style::Plain), Kind::Text);
     }
 
     #[test]
@@ -170,7 +187,15 @@ mod tests {
     }
 
     #[test]
+    fn check_wins_even_for_one_word() {
+        assert_eq!(kind_for("leverage", Style::Check), Kind::Check);
+        assert_eq!(kind_for("We can leverage it.", Style::Check), Kind::Check);
+    }
+
+    #[test]
     fn kind_serde_lowercase() {
+        assert_eq!(serde_json::to_string(&Kind::Check).unwrap(), "\"check\"");
+        assert_eq!(serde_json::to_string(&Style::Check).unwrap(), "\"check\"");
         assert_eq!(
             serde_json::to_string(&Kind::Explain).unwrap(),
             "\"explain\""

@@ -32,6 +32,7 @@ function itemsOf(view: SettingsView): Item[] {
     })),
     { group: "Any language", id: "word", label: "Word lookup" },
     { group: "Any language", id: "explain", label: "Explain" },
+    { group: "Any language", id: "check", label: "Check" },
     { group: "Meetings", id: "meeting", label: "Meeting lines" },
     { group: "Meetings", id: "correction", label: "Meeting correction" },
   ];
@@ -41,6 +42,7 @@ function itemsOf(view: SettingsView): Item[] {
 function specOf(view: SettingsView, id: PromptId): PromptSpec | undefined {
   if (id === "word") return view.prompts.word;
   if (id === "explain") return view.prompts.explain;
+  if (id === "check") return view.prompts.check;
   if (id === "meeting") return view.prompts.meeting;
   if (id === "correction") return view.prompts.correction;
   const lang = id.slice("translate:".length);

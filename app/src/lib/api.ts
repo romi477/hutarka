@@ -1,7 +1,9 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Kind = "text" | "word" | "explain";
+export type Kind = "text" | "word" | "explain" | "check";
+/** The popup's remembered switch: plain, Explain or Check. */
+export type Style = "plain" | "explain" | "check";
 export type Status = "idle" | "streaming" | "done" | "error";
 export type ErrorKind =
   | "no_key"
@@ -33,7 +35,7 @@ export interface Snapshot {
   /** Every target card in Settings order: the menu and ⌘1…⌘9. */
   targets: Lang[];
   kind: Kind;
-  explain: boolean;
+  style: Style;
   result: string;
   model: string;
   ms: number;
@@ -48,15 +50,14 @@ export const popup = {
   snapshot: () => invoke<Snapshot | null>("popup_snapshot"),
   onSnapshot: (cb: (s: Snapshot) => void): Promise<UnlistenFn> =>
     listen<Snapshot>("popup:snapshot", (e) => cb(e.payload)),
-  rerun: (to: Lang, explain: boolean) => invoke("rerun", { to, explain }),
-  choose: (to: Lang, explain: boolean) =>
-    invoke("choose_target", { to, explain }),
+  rerun: (to: Lang, style: Style) => invoke("rerun", { to, style }),
+  choose: (to: Lang, style: Style) => invoke("choose_target", { to, style }),
   translate: (
     text: string,
     to: Lang,
-    explain: boolean,
+    style: Style,
     fromSelection: boolean,
-  ) => invoke("translate_text", { text, to, explain, fromSelection }),
+  ) => invoke("translate_text", { text, to, style, fromSelection }),
   copy: () => invoke("copy_result"),
   clear: () => invoke("clear_popup"),
   pin: (pinned: boolean) => invoke("pin_popup", { pinned }),
@@ -82,7 +83,13 @@ export const popup = {
   openAccessibility: () => invoke("open_accessibility"),
 };
 
-export type PromptId = `translate:${Lang}` | "word" | "explain" | "meeting" | "correction";
+export type PromptId =
+  | `translate:${Lang}`
+  | "word"
+  | "explain"
+  | "check"
+  | "meeting"
+  | "correction";
 
 export interface PromptSpec {
   system: string;
@@ -113,10 +120,12 @@ export interface SettingsView {
   record_live_hotkey: string;
   record_live_hotkey_active: boolean;
   explain: boolean;
+  check: boolean;
   targets: Target[];
   prompts: {
     word: PromptSpec;
     explain: PromptSpec;
+    check: PromptSpec;
     meeting: PromptSpec;
     correction: PromptSpec;
   };
@@ -354,7 +363,7 @@ export interface DictationRecord {
 /** One line of ~/Hutarka/lookups (Rust `LookupEntry`). */
 export interface LookupEntry {
   ts: string;
-  mode: "text" | "word" | "explain";
+  mode: "text" | "word" | "explain" | "check";
   to: Lang;
   text: string;
   result: string;

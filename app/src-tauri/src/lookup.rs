@@ -14,7 +14,7 @@ use crate::journal::{LookupRecord, append_lookup, journal_root};
 use crate::selection::{Anchor, SelectionError, Spot, Target, read_selection};
 use crate::session::Sessions;
 use crate::settings::{self, Settings, build_request};
-use crate::translator::{Kind, Lang, TextError, kind_for, prepare_text};
+use crate::translator::{Kind, Lang, Style, TextError, kind_for, prepare_text};
 use crate::{paste, popup};
 
 /// Why a lookup produced no answer; the popup picks its message and button.
@@ -49,7 +49,7 @@ pub struct Snapshot {
     /// Every target card, in Settings order: the popup's menu and ⌘1…⌘9.
     pub targets: Vec<Lang>,
     pub kind: Kind,
-    pub explain: bool,
+    pub style: Style,
     pub result: String,
     pub model: String,
     pub ms: u64,
@@ -139,13 +139,13 @@ impl AppState {
 
     /// Sets the language and Explain of the lookup the popup shows, for a
     /// popup with nothing to translate yet: the first translation uses them.
-    fn choose(&self, to: Lang, explain: bool) -> Option<Snapshot> {
+    fn choose(&self, to: Lang, style: Style) -> Option<Snapshot> {
         let mut snap = self.snapshot.lock().ok()?;
         if !self.sessions.is_current(snap.id) {
             return None;
         }
         snap.to = to;
-        snap.explain = explain;
+        snap.style = style;
         Some(snap.clone())
     }
 
@@ -217,7 +217,7 @@ pub fn trigger(app: &AppHandle) {
                             anchor: Anchor::of(&raw),
                         });
                     }
-                    let kind = kind_for(&text, settings.explain);
+                    let kind = kind_for(&text, settings.style());
                     popup::show_near_cursor(&app, Some(&Spot::read()));
                     start(&app, text, settings.default_target(), kind, true);
                 }
@@ -240,7 +240,7 @@ fn fresh(id: u64, settings: &Settings, to: Lang, status: Status) -> Snapshot {
         to,
         targets: settings.targets.iter().map(|t| t.lang).collect(),
         kind: Kind::Text,
-        explain: settings.explain,
+        style: settings.style(),
         result: String::new(),
         model: String::new(),
         ms: 0,
@@ -416,11 +416,11 @@ pub(crate) fn save_settings(
     Ok(())
 }
 
-/// The popup's Explain switch: remembered for the next lookup when it can
-/// be saved; the lookup itself runs either way.
-fn remember_explain(app: &AppHandle, explain: bool) {
+/// The popup's Explain / Check switch: remembered for the next lookup when it
+/// can be saved; the lookup itself runs either way.
+fn remember_style(app: &AppHandle, style: Style) {
     let _ = save_settings(app, |s| {
-        s.explain = explain;
+        s.set_style(style);
         Ok(())
     });
 }
@@ -430,23 +430,23 @@ pub fn popup_snapshot(state: tauri::State<'_, AppState>) -> Option<Snapshot> {
     state.snapshot()
 }
 
-/// Same text again into another language or with the Explain switch. The
+/// Same text again into another language or with the Explain / Check switch. The
 /// language applies to this lookup only; the next starts with the default.
 #[tauri::command]
-pub fn rerun(app: AppHandle, to: Lang, explain: bool) {
-    remember_explain(&app, explain);
+pub fn rerun(app: AppHandle, to: Lang, style: Style) {
+    remember_style(&app, style);
     let Some(snap) = app.state::<AppState>().snapshot() else {
         return;
     };
     if snap.text.is_empty() {
         return;
     }
-    let kind = kind_for(&snap.text, explain);
+    let kind = kind_for(&snap.text, style);
     start(&app, snap.text, to, kind, snap.from_selection);
 }
 
 /// The popup emptied by Clear: lookup `id` with no text and no answer,
-/// keeping the chosen language and Explain. Typed text from here on, so
+/// keeping the chosen language and Explain / Check. Typed text from here on, so
 /// Replace has nothing to paste over.
 fn cleared(snap: &Snapshot, id: u64) -> Snapshot {
     Snapshot {
@@ -456,7 +456,7 @@ fn cleared(snap: &Snapshot, id: u64) -> Snapshot {
         to: snap.to,
         targets: snap.targets.clone(),
         kind: Kind::Text,
-        explain: snap.explain,
+        style: snap.style,
         result: String::new(),
         model: String::new(),
         ms: 0,
@@ -480,11 +480,11 @@ pub fn clear_popup(app: AppHandle) {
     state.reset(&app, cleared(&snap, id));
 }
 
-/// A language or Explain picked in a popup with no text yet.
+/// A language, Explain or Check picked in a popup with no text yet.
 #[tauri::command]
-pub fn choose_target(app: AppHandle, to: Lang, explain: bool) {
-    remember_explain(&app, explain);
-    if let Some(snap) = app.state::<AppState>().choose(to, explain) {
+pub fn choose_target(app: AppHandle, to: Lang, style: Style) {
+    remember_style(&app, style);
+    if let Some(snap) = app.state::<AppState>().choose(to, style) {
         let _ = app.emit_to(popup::LABEL, "popup:snapshot", snap);
     }
 }
@@ -501,7 +501,7 @@ pub fn translate_text(
     app: AppHandle,
     text: String,
     to: Lang,
-    explain: bool,
+    style: Style,
     from_selection: bool,
 ) -> Result<(), String> {
     let text = match prepare_text(&text) {
@@ -509,8 +509,8 @@ pub fn translate_text(
         Err(TextError::Blank) => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
-    remember_explain(&app, explain);
-    let kind = kind_for(&text, explain);
+    remember_style(&app, style);
+    let kind = kind_for(&text, style);
     start(&app, text, to, kind, from_selection);
     Ok(())
 }
@@ -741,24 +741,24 @@ mod tests {
         let mut idle = snapshot_for(&state, a);
         idle.status = Status::Idle;
         state.replace(idle);
-        let snap = state.choose(Lang::Pl, true).expect("snapshot");
-        assert_eq!((snap.to, snap.explain), (Lang::Pl, true));
+        let snap = state.choose(Lang::Pl, Style::Explain).expect("snapshot");
+        assert_eq!((snap.to, snap.style), (Lang::Pl, Style::Explain));
         assert_eq!(state.snapshot().expect("snapshot").to, Lang::Pl);
     }
 
     #[test]
-    fn clearing_keeps_language_and_explain_only() {
+    fn clearing_keeps_language_and_style_only() {
         let state = AppState::new(crate::settings::defaults().clone());
         let mut snap = snapshot_for(&state, 3);
         snap.text = "привет".into();
         snap.result = "hello".into();
         snap.status = Status::Done;
         snap.to = Lang::De;
-        snap.explain = true;
+        snap.style = Style::Check;
         snap.from_selection = true;
         let empty = cleared(&snap, 4);
         assert_eq!((empty.id, empty.status), (4, Status::Idle));
-        assert_eq!((empty.to, empty.explain), (Lang::De, true));
+        assert_eq!((empty.to, empty.style), (Lang::De, Style::Check));
         assert_eq!(empty.targets, snap.targets);
         assert!(empty.text.is_empty() && empty.result.is_empty());
         assert!(!empty.from_selection);
