@@ -2,6 +2,33 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.2.1 — 2026-12-17
+
+Fixes found by a review of the whole code.
+
+### Changed
+
+- Running **Transcribe** again keeps the meeting's translations and corrections: only lines whose words changed lose theirs.
+- Going to another section of Settings, or to another mode in Settings › Speech, saves the edits first; if they cannot be saved you stay, with the message.
+
+### Fixed
+
+- A `meeting.json` that cannot be read (a hand edit with a typo) is no longer overwritten by the next change, which wiped the name, voice names and topic; the change fails instead.
+- A bookmark is now kept on a meeting that has nothing else in `meeting.json`.
+- Opening another meeting while one plays no longer moves the new meeting's bookmark.
+- Settings that are partly invalid (a field or a mode that does not load) are copied to `settings.json.broken-<time>` before defaults are used.
+- A line cut short in the dictation or translator journal (a crash) no longer hides that whole day from History, and the next entry is not glued onto it.
+- **Cancel** stops a long Parakeet run (English Transcribe, Correct's second opinion) at once.
+- A dictation is pasted only if its app is still in front right before the paste; an open translator popup holding the keyboard closes first, so the text goes to the app.
+- Closing the meeting window while the sound plays lets the display sleep again, and Auto stops translating that meeting.
+- Renaming a meeting keeps the window as it is: the same text, place and sound.
+- A line being translated when the meeting folder is renamed is translated again under the new name instead of being dropped.
+- A long streamed answer (Explain on a slower model) is no longer cut off after two minutes.
+- History and the meeting window no longer freeze the app while reading many meetings, and playing a long meeting no longer redraws every line ten times a second.
+- Two meetings started in the same minute are listed newest first.
+- A meeting imported from YouTube shows in **Open Meeting** right away.
+- **Show older** in History no longer repeats an entry.
+
 ## 1.2.0 — 2026-12-17
 
 Check in the translator popup, and dictation modes that can be switched off.
