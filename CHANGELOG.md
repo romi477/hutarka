@@ -2,6 +2,14 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.3.0 — 2026-12-18
+
+A hotkey per language.
+
+### Added
+
+- A language in Settings › Translation can have its own **Hotkey**: it translates the selection straight into that language (nothing selected: the empty popup set to it). The Translate hotkey still starts with the default language.
+
 ## 1.2.1 — 2026-12-17
 
 Fixes found by a review of the whole code, and pronunciation in word lookups.
