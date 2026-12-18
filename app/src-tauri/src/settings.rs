@@ -34,6 +34,9 @@ pub struct Target {
     /// Every lookup starts with the default card; exactly one has it.
     pub default: bool,
     pub prompt: PromptSpec,
+    /// Translates the selection straight into this language; empty for none.
+    #[serde(default)]
+    pub hotkey: String,
 }
 
 /// The prompts shared by every target.
@@ -227,6 +230,7 @@ fn shipped() -> &'static Shipped {
                 lang: t.lang,
                 default: t.default,
                 prompt: template_for(&template, t.lang),
+                hotkey: String::new(),
             })
             .collect();
         Shipped {
@@ -422,6 +426,7 @@ impl Settings {
             lang,
             default: false,
             prompt: translate_default(lang),
+            hotkey: String::new(),
         });
         Ok(())
     }
@@ -503,6 +508,9 @@ pub struct SettingsView {
     pub record_audio_hotkey_active: bool,
     pub record_live_hotkey: String,
     pub record_live_hotkey_active: bool,
+    /// Cards whose hotkey is set but not registered (another app has it).
+    /// Filled in by the command.
+    pub inactive_target_hotkeys: Vec<Lang>,
     pub explain: bool,
     pub check: bool,
     pub targets: Vec<Target>,
@@ -541,6 +549,7 @@ impl From<&Settings> for SettingsView {
             record_audio_hotkey_active: true,
             record_live_hotkey: s.record_live_hotkey.clone(),
             record_live_hotkey_active: true,
+            inactive_target_hotkeys: vec![],
             explain: s.explain,
             check: s.check,
             targets: s.targets.clone(),
@@ -862,6 +871,8 @@ fn stored_target(card: &Value) -> Option<Target> {
         #[serde(default)]
         default: bool,
         prompt: Option<PromptSpec>,
+        #[serde(default)]
+        hotkey: String,
     }
     let c: Stored = serde_json::from_value(card.clone()).ok()?;
     let mut prompt = c.prompt.unwrap_or_else(|| translate_default(c.lang));
@@ -876,6 +887,7 @@ fn stored_target(card: &Value) -> Option<Target> {
         lang: c.lang,
         default: c.default,
         prompt,
+        hotkey: c.hotkey,
     })
 }
 
@@ -896,6 +908,7 @@ mod tests {
             lang,
             default,
             prompt: translate_default(lang),
+            hotkey: String::new(),
         }
     }
 
@@ -1307,6 +1320,26 @@ mod tests {
         assert!(s.explain);
         assert_eq!(s.prompts.word.system, "my word prompt {from}");
         assert_eq!(s.targets, defaults().targets);
+    }
+
+    #[test]
+    fn cards_stored_before_card_hotkeys_have_none() {
+        let mut stored = serde_json::to_value(defaults()).expect("value");
+        for card in stored["targets"].as_array_mut().expect("targets") {
+            card.as_object_mut().expect("card").remove("hotkey");
+        }
+        let (s, bad) = from_stored(stored);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert!(s.targets.iter().all(|t| t.hotkey.is_empty()));
+    }
+
+    #[test]
+    fn a_card_hotkey_is_kept() {
+        let mut stored = serde_json::to_value(defaults()).expect("value");
+        stored["targets"][1]["hotkey"] = "Ctrl+Alt+P".into();
+        let (s, bad) = from_stored(stored);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.targets[1].hotkey, "Ctrl+Alt+P");
     }
 
     #[test]

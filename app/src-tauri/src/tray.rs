@@ -605,7 +605,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu(app)?)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "translate" => crate::lookup::trigger(app),
+            "translate" => crate::lookup::trigger(app, None),
             "history" => windows::open_history(app),
             "dictionary" => crate::dictionary::open_from_menu(app),
             "settings" => windows::open_settings(app, None),

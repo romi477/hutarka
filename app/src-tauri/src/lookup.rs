@@ -175,7 +175,8 @@ impl AppState {
 }
 
 /// Hotkey or menu: read the selection, open the popup, translate.
-pub fn trigger(app: &AppHandle) {
+/// `to`: the language of a card's own hotkey; None for the default card.
+pub fn trigger(app: &AppHandle, to: Option<Lang>) {
     let app = app.clone();
     // Reading the selection sleeps and sends keys: keep it off the main thread.
     // The press takes its id now: a slower read of an earlier press (⌘C
@@ -209,7 +210,7 @@ pub fn trigger(app: &AppHandle) {
                     "Hutarka needs Accessibility permission to read the selection.".to_string(),
                 );
             }
-            Err(SelectionError::Nothing) => compose(&app),
+            Err(SelectionError::Nothing) => compose(&app, to),
             Ok(raw) => match prepare_text(&raw) {
                 Ok(text) => {
                     if let Ok(mut origin) = state.origin.lock() {
@@ -221,9 +222,10 @@ pub fn trigger(app: &AppHandle) {
                     }
                     let kind = kind_for(&text, settings.style());
                     popup::show_near_cursor(&app, Some(&Spot::read()));
-                    start(&app, text, settings.default_target(), kind, true);
+                    let to = to.unwrap_or_else(|| settings.default_target());
+                    start(&app, text, to, kind, true);
                 }
-                Err(TextError::Blank) => compose(&app),
+                Err(TextError::Blank) => compose(&app, to),
                 Err(e @ TextError::TooLong(_)) => {
                     popup::show_near_cursor(&app, Some(&Spot::read()));
                     fail(&app, ErrorKind::TooLong, e.to_string());
@@ -254,7 +256,7 @@ fn fresh(id: u64, settings: &Settings, to: Lang, status: Status) -> Snapshot {
 }
 
 /// Opens the popup with an empty source field to type into.
-fn compose(app: &AppHandle) {
+fn compose(app: &AppHandle, to: Option<Lang>) {
     let state = app.state::<AppState>();
     state.abort_task();
     let id = state.sessions.begin();
@@ -262,7 +264,12 @@ fn compose(app: &AppHandle) {
     popup::show_near_cursor(app, None);
     state.reset(
         app,
-        fresh(id, &settings, settings.default_target(), Status::Idle),
+        fresh(
+            id,
+            &settings,
+            to.unwrap_or_else(|| settings.default_target()),
+            Status::Idle,
+        ),
     );
 }
 

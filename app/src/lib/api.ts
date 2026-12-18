@@ -101,10 +101,17 @@ export interface Target {
   lang: Lang;
   default: boolean;
   prompt: PromptSpec;
+  /** Translates straight into this language; empty for none. */
+  hotkey: string;
 }
 
-/** Global hotkeys in Settings › General. */
-export type HotkeyId = "translate" | "record_audio" | "record_live";
+/** Global hotkeys: the fixed ones in Settings › General, a language card's
+ * own in Settings › Translation. */
+export type HotkeyId =
+  | "translate"
+  | "record_audio"
+  | "record_live"
+  | { translate_into: Lang };
 
 export interface SettingsView {
   /** The app's version. */
@@ -119,6 +126,8 @@ export interface SettingsView {
   record_audio_hotkey_active: boolean;
   record_live_hotkey: string;
   record_live_hotkey_active: boolean;
+  /** Cards whose hotkey is set but not active (taken by another app). */
+  inactive_target_hotkeys: Lang[];
   explain: boolean;
   check: boolean;
   targets: Target[];

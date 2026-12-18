@@ -4,19 +4,23 @@ import { ApiKeySection } from "./ApiKeySection";
 import { MicrophoneSection } from "./MicrophoneSection";
 import { useFlush } from "./saveBus";
 
-function HotkeyField({
+export function HotkeyField({
   id,
   label,
   saved,
   active,
+  optional = false,
   onChange,
 }: {
   id: HotkeyId;
   label: string;
   saved: string;
   active: boolean;
+  /** May be emptied (a language card's): saving it empty removes it. */
+  optional?: boolean;
   onChange: () => void;
 }) {
+  const fieldId = `hotkey-${typeof id === "string" ? id : id.translate_into}`;
   const [hotkey, setHotkey] = useState(saved);
   const [error, setError] = useState("");
 
@@ -24,13 +28,14 @@ function HotkeyField({
 
   // Like the API key's Save: only when there is something to save. The same
   // hotkey can be saved again while it is not active, to register it.
-  const canSave = hotkey.trim() !== "" && (hotkey.trim() !== saved || !active);
+  const typed = hotkey.trim();
+  const canSave = (typed !== "" || optional) && (typed !== saved || (!active && typed !== ""));
 
   // Save and Close: a hotkey typed but not saved yet. Unlike Save, an
   // unchanged hotkey that is not active is left alone: it must not keep the
   // window from closing.
   useFlush(async () => {
-    if (hotkey.trim() === "" || hotkey.trim() === saved) return null;
+    if ((typed === "" && !optional) || typed === saved) return null;
     try {
       await settings.setHotkey(id, hotkey);
       onChange();
@@ -55,12 +60,13 @@ function HotkeyField({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
-        <label htmlFor={`hotkey-${id}`} className="w-44 shrink-0">
+        <label htmlFor={fieldId} className={optional ? "shrink-0" : "w-44 shrink-0"}>
           {label}
         </label>
         <input
-          id={`hotkey-${id}`}
+          id={fieldId}
           value={hotkey}
+          placeholder={optional ? "None" : undefined}
           onChange={(e) => {
             setError("");
             setHotkey(e.target.value);
@@ -81,7 +87,8 @@ function HotkeyField({
       {error ? (
         <span style={{ color: "var(--warn)" }}>{error}</span>
       ) : (
-        !active && (
+        !active &&
+        saved && (
           <span style={{ color: "var(--warn)" }}>
             {saved} is not active: another app may be using it. Free it and press Save, or choose
             another.

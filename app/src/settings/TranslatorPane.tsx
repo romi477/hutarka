@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import {
   LANG_NAMES,
   MODELS,
@@ -9,7 +9,8 @@ import {
   type PromptSpec,
   type SettingsView,
 } from "@/lib/api";
-import { useFlush } from "./saveBus";
+import { SaveBusContext, useFlush } from "./saveBus";
+import { HotkeyField } from "./GeneralPane";
 import { IconButton } from "@/lib/icons";
 
 interface Item {
@@ -60,6 +61,7 @@ export function TranslatorPane({
   const [selected, setSelected] = useState<PromptId>("explain");
   const [spec, setSpec] = useState<PromptSpec>(view.prompts.explain);
   const [status, setStatus] = useState("");
+  const bus = useContext(SaveBusContext);
 
   const items = itemsOf(view);
   const current = items.find((i) => i.id === selected);
@@ -131,9 +133,11 @@ export function TranslatorPane({
     onChange();
   };
 
-  const pick = (id: PromptId) => {
+  // A hotkey typed but not saved is saved first; if it cannot be, stay.
+  const pick = async (id: PromptId) => {
+    if (id === selected) return;
     setStatus("");
-    setSelected(id);
+    if (!(await bus.flushAll())) setSelected(id);
   };
 
 
@@ -224,6 +228,23 @@ export function TranslatorPane({
                   />
                 </>
               )}
+            </div>
+          )}
+          {current?.lang && (
+            <div className="flex flex-col gap-1">
+              <HotkeyField
+                key={current.lang}
+                id={{ translate_into: current.lang }}
+                label="Hotkey"
+                saved={view.targets.find((t) => t.lang === current.lang)?.hotkey ?? ""}
+                active={!view.inactive_target_hotkeys.includes(current.lang)}
+                optional
+                onChange={onChange}
+              />
+              <span className="text-[12px]" style={{ color: "var(--muted)" }}>
+                Translates the selection straight into {current.label}, besides the Translate hotkey
+                ({view.hotkey}) that starts with the default. Empty for none.
+              </span>
             </div>
           )}
           <div className="tools-clip">

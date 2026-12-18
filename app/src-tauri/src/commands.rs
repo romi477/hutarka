@@ -16,6 +16,14 @@ pub fn get_settings(app: AppHandle) -> SettingsView {
     view.hotkey_active = hotkeys::active(&app, &s, HotkeyId::Translate);
     view.record_audio_hotkey_active = hotkeys::active(&app, &s, HotkeyId::RecordAudio);
     view.record_live_hotkey_active = hotkeys::active(&app, &s, HotkeyId::RecordLive);
+    view.inactive_target_hotkeys = s
+        .targets
+        .iter()
+        .filter(|t| {
+            !t.hotkey.is_empty() && !hotkeys::active(&app, &s, HotkeyId::TranslateInto(t.lang))
+        })
+        .map(|t| t.lang)
+        .collect();
     view
 }
 
@@ -57,7 +65,12 @@ pub fn add_target(app: AppHandle, lang: Lang) -> Result<(), String> {
 /// Removes a card; the default one is refused.
 #[tauri::command]
 pub fn remove_target(app: AppHandle, lang: Lang) -> Result<(), String> {
-    save_settings(&app, |s| s.remove_target(lang))
+    let hotkey = hotkeys::HotkeyId::TranslateInto(lang)
+        .of(&app.state::<AppState>().settings())
+        .to_string();
+    save_settings(&app, |s| s.remove_target(lang))?;
+    hotkeys::forget(&app, &hotkey);
+    Ok(())
 }
 
 /// Makes `lang` the language every lookup starts with.
