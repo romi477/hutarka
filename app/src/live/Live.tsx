@@ -1228,7 +1228,9 @@ export function Live() {
 
   // The line at the cursor stays in view while the sound plays: when it
   // reaches the last FOLLOW_BELOW rows of the window (or is out of it), the
-  // list scrolls so that it becomes the FOLLOW_ABOVE + 1st row from the top.
+  // list scrolls so that it becomes the FOLLOW_ABOVE + 1st row from the top,
+  // or higher when large text leaves no room for FOLLOW_BELOW whole rows
+  // under it there (else the scroll would not move it at all).
   // Not while the user is scrolling by hand.
   useEffect(() => {
     const el = scroller.current;
@@ -1262,8 +1264,20 @@ export function Live() {
       prev = prev.previousElementSibling, i += 1
     )
       above += prev.getBoundingClientRect().height;
+    // The bottom of the last row that must fit whole under the line.
+    let last: Element = unit;
+    for (
+      let next = unit.nextElementSibling, i = 0;
+      next && i < FOLLOW_BELOW;
+      next = next.nextElementSibling, i += 1
+    )
+      last = next;
+    const pad = parseFloat(getComputedStyle(el).paddingBottom) || 0;
+    const room = last.getBoundingClientRect().bottom + pad - box.bottom;
+    const top = at.top - box.top;
     ownScroll.current = Date.now() + 1500;
-    el.scrollBy({ top: at.top - box.top - above, behavior: "smooth" });
+    // The line itself never goes above the window's top.
+    el.scrollBy({ top: Math.min(top, Math.max(top - above, room)), behavior: "smooth" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cursorLine, cursor.jumps]);
 
@@ -1307,17 +1321,6 @@ export function Live() {
     seekedAt.current = { node: at.node, offset: at.offset };
     stayUntil.current = Date.now() + 500;
     player.current?.seekTo(at.ms);
-  };
-
-  // A double click on the text selects a word and plays from where it was
-  // said: the same as selecting it and pressing play.
-  const playSelection = (e: React.MouseEvent) => {
-    if (liveNow || onControl(e)) return;
-    const at = selectionAt();
-    if (!at) return;
-    seekedAt.current = { node: at.node, offset: at.offset };
-    stayUntil.current = Date.now() + 500;
-    player.current?.playFrom(at.ms);
   };
 
   const pickKey = (n: number) => `${status?.folder}|${source}|${n}`;
@@ -1929,7 +1932,6 @@ export function Live() {
           ref={scroller}
           onScroll={onScroll}
           onMouseUp={selectToCursor}
-          onDoubleClick={playSelection}
           onClick={pickLine}
           onWheel={leaveFollow}
           onTouchMove={leaveFollow}

@@ -32,8 +32,6 @@ const LIVE_SPAN_MS = 60_000;
 const TICKS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
 export type PlayerHandle = {
-  /** Moves the cursor to `ms` and plays from there. */
-  playFrom: (ms: number) => void;
   /** Puts the cursor at `ms` (the strip shows it), without playing. */
   seekTo: (ms: number) => void;
 };
@@ -290,7 +288,6 @@ export const Player = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
-      playFrom: (ms) => play(ms),
       seekTo: (ms) => {
         const v = view.current;
         if (ms < v.start || ms > v.start + v.span)
