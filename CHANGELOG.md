@@ -2,6 +2,21 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.3.1 — 2026-12-19
+
+Small fixes in the meeting window and the translator popup.
+
+### Changed
+
+- The translator popup can be resized from its bottom-left corner too: the left edge follows the mouse, the right edge stays.
+- Outlines are thinner: one pixel around buttons, and History rows, the popup's folded original under the pointer and text fields being typed in get the light cyan outline of a picked meeting line. **Save and Close** in Settings is a plain bordered button, and the chosen History tab is outlined without cyan text.
+- A double click on a meeting line selects a word and no longer plays; Space starts and stops the sound.
+
+### Fixed
+
+- With large text in the meeting window, the list scrolls again as the sound goes on, keeping two lines above the playing one and room for three below.
+- A popup shown again no longer lights the × (or another button) that was under the mouse when it was last closed.
+
 ## 1.3.0 — 2026-12-18
 
 A hotkey per language.
