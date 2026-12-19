@@ -16,7 +16,9 @@
   /* The app's one color: a light cyan (Apple's system cyan). */
   --accent: #0b9fd1;
   --accent-soft: rgba(11, 159, 209, 0.14);
-  --accent-ring: rgba(11, 159, 209, 0.35);
+  /* The light outline of a picked line, a row or box under the pointer, and
+     a field being typed in. */
+  --picked: color-mix(in srgb, var(--accent) 50%, transparent);
   --sidebar: #f2f1f0;
   /* Header and footer of a window, apart from its content. */
   --chrome: #f5f5f7;
@@ -56,7 +58,6 @@
     --field-border: rgba(255, 255, 255, 0.26);
     --accent: #64d2ff;
     --accent-soft: rgba(100, 210, 255, 0.16);
-    --accent-ring: rgba(100, 210, 255, 0.4);
     --warn: #ff9f0a;
     --off: #ff453a;
     --voice-1: #f2a66b;
@@ -65,6 +66,10 @@
     --voice-4: #df9ad3;
   }
 }
+
+/* A hidden window keeps the hover of the button last under the mouse (the
+   popup's × after a click on it), so a window that is shown again marks
+   html.stale-hover until the mouse moves, and hover lights nothing until then. */
 
 /* Buttons are never filled, so they stay quiet; hover outlines them in cyan.
    .btn has a border, .btn-primary is the same with cyan text, .btn-quiet has
@@ -75,7 +80,7 @@
   background: transparent;
   color: var(--fg);
   border: 1px solid var(--button-border);
-  transition: border-color 0.12s, box-shadow 0.12s, color 0.12s;
+  transition: border-color 0.12s, color 0.12s;
 }
 .btn-primary {
   color: var(--accent);
@@ -85,46 +90,49 @@
   color: var(--muted);
   border-color: transparent;
 }
-:is(.btn, .btn-primary, .btn-quiet):is(:hover, :focus-visible):not(:disabled) {
+:is(.btn, .btn-primary, .btn-quiet):is(:where(:root:not(.stale-hover) *):hover, :focus-visible):not(:disabled) {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-ring);
   outline: none;
 }
-.btn-quiet:is(:hover, :focus-visible):not(:disabled) {
+.btn-quiet:is(:where(:root:not(.stale-hover) *):hover, :focus-visible):not(:disabled) {
   color: var(--fg);
 }
 /* A toggle that is on: tinted, its outline never lit. */
 .btn-quiet[aria-pressed="true"],
-.btn-quiet[aria-pressed="true"]:is(:hover, :focus-visible):not(:disabled) {
+.btn-quiet[aria-pressed="true"]:is(:where(:root:not(.stale-hover) *):hover, :focus-visible):not(:disabled) {
   background: var(--accent-soft);
   color: var(--accent);
   border-color: transparent;
-  box-shadow: none;
 }
 :is(.btn, .btn-primary, .btn-quiet):disabled {
   opacity: 0.45;
 }
 
-/* A box that is one big button: outlined in cyan when pointed at or focused,
-   like the buttons. */
+/* A box that is one big button: outlined in light cyan when pointed at or
+   focused, like a picked meeting line. */
 .hover-outline {
-  transition: border-color 0.12s, box-shadow 0.12s;
+  transition: border-color 0.12s;
 }
-.hover-outline:is(:hover, :has(:focus-visible)) {
-  border-color: var(--accent) !important;
-  box-shadow: 0 0 0 1px var(--accent-ring);
+.hover-outline:is(:where(:root:not(.stale-hover) *):hover, :has(:focus-visible)) {
+  border-color: var(--picked) !important;
 }
 
 /* Text fields: brighter than the panel and outlined, so they read as inputs;
-   thin cyan border while typing. */
+   a light cyan border while typing. */
 .field {
   background: var(--field);
   border: 1px solid var(--field-border);
   outline: none;
-  transition: border-color 0.12s, box-shadow 0.12s;
+  transition: border-color 0.12s;
 }
 .field:focus {
-  border-color: var(--accent);
+  border-color: var(--picked);
+}
+
+/* A list row under the pointer: the light outline of a picked meeting line. */
+.row-hover:hover {
+  outline: 1px solid var(--picked);
+  outline-offset: -1px;
 }
 
 /* A title or note that looks like plain text until hovered or edited. */

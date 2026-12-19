@@ -78,7 +78,7 @@ function Row({ m, onError }: { m: MeetingRow; onError: (e: string) => void }) {
   const hasText = m.lines > 0 || m.transcriptLines > 0;
   return (
     <div
-      className="flex flex-col gap-1.5 border-b px-5 py-3 hover:shadow-[inset_0_0_0_1px_var(--accent)]"
+      className="flex flex-col gap-1.5 border-b px-5 py-3 row-hover"
       style={{ borderColor: "var(--line)" }}
     >
       <div className="selectable truncate text-[13px] font-medium">

@@ -42,7 +42,7 @@ export function History() {
             className="h-6 rounded-md border px-3 text-[12px] font-medium"
             style={
               tab === t.id
-                ? { borderColor: "var(--accent)", color: "var(--accent)" }
+                ? { borderColor: "var(--accent)", color: "var(--fg)" }
                 : { borderColor: "transparent", color: "var(--fg-2)" }
             }
           >
@@ -71,7 +71,7 @@ function Entry({ r }: { r: DictationRecord }) {
   ];
   return (
     <div
-      className="flex flex-col gap-1.5 border-b px-5 py-3 hover:shadow-[inset_0_0_0_1px_var(--accent)]"
+      className="flex flex-col gap-1.5 border-b px-5 py-3 row-hover"
       style={{ borderColor: "var(--line)" }}
     >
       <div

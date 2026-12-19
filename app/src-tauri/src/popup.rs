@@ -87,9 +87,18 @@ pub struct Placed {
     /// set, the page's own idea of the size is ignored. Reset when the popup
     /// closes.
     fixed: Option<(f64, f64)>,
-    /// A resize in progress: the mouse and the window's logical size when it
-    /// began.
-    grow: Option<(PhysicalPosition<f64>, (f64, f64))>,
+    /// A resize in progress.
+    grow: Option<Grow>,
+}
+
+/// A resize in progress: the mouse and the window's logical size when it
+/// began, and for the left grip the window's right edge (physical), which
+/// stays put while the left edge follows the mouse.
+#[derive(Clone, Copy)]
+struct Grow {
+    from: PhysicalPosition<f64>,
+    size: (f64, f64),
+    right: Option<f64>,
 }
 
 /// A monitor's work area, physical pixels.
@@ -378,26 +387,43 @@ fn set_fixed(app: &AppHandle, size: Option<(f64, f64)>) {
     }
 }
 
-/// The page saw a press on the resize grip: the window grows with the mouse
-/// from here ([`resize_to`]).
-pub fn resize_start(app: &AppHandle) {
-    let scale = app.get_webview_window(LABEL).and_then(|w| {
+/// The page saw a press on a resize grip (`left`: the bottom-left one): the
+/// window grows with the mouse from here ([`resize_to`]).
+pub fn resize_start(app: &AppHandle, left: bool) {
+    let window = app.get_webview_window(LABEL);
+    let scale = window.as_ref().and_then(|w| {
         let scale = w.scale_factor().ok()?;
         let size = w.inner_size().ok()?;
         Some((size.width as f64 / scale, size.height as f64 / scale))
     });
+    let right = window.as_ref().filter(|_| left).and_then(|w| {
+        let pos = w.outer_position().ok()?;
+        let size = w.outer_size().ok()?;
+        Some(pos.x as f64 + size.width as f64)
+    });
     let mouse = app.cursor_position().ok();
+    if left && right.is_none() {
+        // Without the right edge the window would grow the wrong way.
+        return;
+    }
     if let Ok(mut placed) = app.state::<Anchor>().0.lock() {
         // Where it is now stays: the window is the user's from here on.
         placed.dragged = true;
-        placed.grow = mouse.zip(scale);
+        placed.grow = mouse
+            .zip(scale)
+            .map(|(from, size)| Grow { from, size, right });
     }
 }
 
 /// The mouse moved while the grip is held: the window's size follows by the
 /// same distance.
 pub fn resize_to(app: &AppHandle) {
-    let Some((from, (w0, h0))) = app.state::<Anchor>().0.lock().ok().and_then(|p| p.grow) else {
+    let Some(Grow {
+        from,
+        size: (w0, h0),
+        right,
+    }) = app.state::<Anchor>().0.lock().ok().and_then(|p| p.grow)
+    else {
         return;
     };
     let (Ok(now), Some(window)) = (app.cursor_position(), app.get_webview_window(LABEL)) else {
@@ -406,7 +432,12 @@ pub fn resize_to(app: &AppHandle) {
     let Ok(scale) = window.scale_factor() else {
         return;
     };
-    let width = (w0 + (now.x - from.x) / scale).max(MIN_WIDTH);
+    let dx = if right.is_some() {
+        from.x - now.x
+    } else {
+        now.x - from.x
+    };
+    let width = (w0 + dx / scale).max(MIN_WIDTH);
     let height = (h0 + (now.y - from.y) / scale).max(MIN_FIXED_HEIGHT);
     set_fixed(app, Some((width, height)));
     place(app, height, width, false);
@@ -442,12 +473,16 @@ fn place(app: &AppHandle, height: f64, width: f64, menu: bool) {
         return;
     };
     let anchor = app.state::<Anchor>();
-    let Some((mouse, above, dragged, kept, fixed)) = anchor
-        .0
-        .lock()
-        .ok()
-        .and_then(|p| Some((p.mouse?, p.above, p.dragged, p.side, p.fixed)))
-    else {
+    let Some((mouse, above, dragged, kept, fixed, right)) = anchor.0.lock().ok().and_then(|p| {
+        Some((
+            p.mouse?,
+            p.above,
+            p.dragged,
+            p.side,
+            p.fixed,
+            p.grow.and_then(|g| g.right),
+        ))
+    }) else {
         return;
     };
     // The user's size wins over the page's.
@@ -493,7 +528,11 @@ fn place(app: &AppHandle, height: f64, width: f64, menu: bool) {
         return;
     }
     let side = match (dragged, current) {
-        (true, Some(now)) => Side::Dropped(now.x as f64, now.y as f64),
+        // The left grip moves the left edge: the right one stays.
+        (true, Some(now)) => Side::Dropped(
+            right.map_or(now.x as f64, |r| r - width * scale),
+            now.y as f64,
+        ),
         _ => kept,
     };
     let ((x, y), side) = origin(

@@ -661,8 +661,8 @@ pub fn popup_drag_end(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn popup_resize_start(app: AppHandle) {
-    popup::resize_start(&app);
+pub fn popup_resize_start(app: AppHandle, left: Option<bool>) {
+    popup::resize_start(&app, left.unwrap_or(false));
 }
 
 #[tauri::command]

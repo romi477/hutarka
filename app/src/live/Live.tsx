@@ -346,7 +346,7 @@ function VoiceLabel({
 /** The light outline of the line the user clicked: its cell, or with a
  * translation one box around both cells, so the divider is not outlined. */
 const PICKED = {
-  outline: "1px solid color-mix(in srgb, var(--accent) 50%, transparent)",
+  outline: "1px solid var(--picked)",
   outlineOffset: -1,
 } as const;
 

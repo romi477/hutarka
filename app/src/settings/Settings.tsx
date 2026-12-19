@@ -104,7 +104,7 @@ export function Settings() {
               type="button"
               onClick={saveAndClose}
               disabled={closing}
-              className="btn-primary h-7 shrink-0 rounded-md px-3 text-[12px]"
+              className="btn h-7 shrink-0 rounded-md px-3 text-[12px]"
             >
               Save and Close
             </button>

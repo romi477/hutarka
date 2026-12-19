@@ -108,14 +108,22 @@ export function Popup() {
   const [pinned, setPinned] = useState(false);
   // The user gave the window a size: the card fills it and the answer scrolls.
   // A popup that opens keeps no button lit: when the window gets the
-  // keyboard, whatever button the webview focused (the ×, usually) is let go.
+  // keyboard, whatever button the webview focused (the ×, usually) is let go,
+  // and the hover it kept from before it was hidden waits for the mouse.
   useEffect(() => {
+    const root = document.documentElement;
     const unfocus = () => {
       if (document.activeElement instanceof HTMLButtonElement)
         document.activeElement.blur();
+      root.classList.add("stale-hover");
     };
+    const moved = () => root.classList.remove("stale-hover");
     window.addEventListener("focus", unfocus);
-    return () => window.removeEventListener("focus", unfocus);
+    window.addEventListener("pointermove", moved);
+    return () => {
+      window.removeEventListener("focus", unfocus);
+      window.removeEventListener("pointermove", moved);
+    };
   }, []);
   const [fixed, setFixed] = useState(false);
   useEffect(() => {
@@ -470,7 +478,7 @@ export function Popup() {
               </div>
             )}
             <div
-              className="flex shrink-0 items-center gap-1.5 rounded-b-xl border-t py-2 pr-5 pl-2.5"
+              className="flex shrink-0 items-center gap-1.5 rounded-b-xl border-t py-2 pr-5 pl-5"
               style={{
                 borderColor: "var(--line)",
                 background: "var(--footer)",
@@ -501,6 +509,7 @@ export function Popup() {
                 />
               )}
             </div>
+            <ResizeGrip left />
             <ResizeGrip />
           </>
         )}
@@ -509,8 +518,9 @@ export function Popup() {
   );
 }
 
-/** The corner that resizes the window; the size then stays until the popup closes. */
-function ResizeGrip() {
+/** A bottom corner that resizes the window (`left`: the bottom-left one, which
+ * moves the left edge); the size then stays until the popup closes. */
+function ResizeGrip({ left = false }: { left?: boolean }) {
   return (
     <div
       title="Resize"
@@ -518,7 +528,7 @@ function ResizeGrip() {
         if (e.button !== 0) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        popup.resizeStart();
+        popup.resizeStart(left);
       }}
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) popup.resizeTo();
@@ -530,8 +540,8 @@ function ResizeGrip() {
         }
       }}
       onPointerCancel={() => popup.resizeEnd()}
-      className="absolute right-0 bottom-0 flex h-4 w-4 items-end justify-end"
-      style={{ cursor: "nwse-resize", color: "var(--muted)" }}
+      className={`absolute bottom-0 flex h-4 w-4 items-end ${left ? "left-0 justify-start" : "right-0 justify-end"}`}
+      style={{ cursor: left ? "nesw-resize" : "nwse-resize", color: "var(--muted)" }}
     >
       <svg
         width="10"
@@ -542,7 +552,7 @@ function ResizeGrip() {
         strokeWidth="1.2"
         strokeLinecap="round"
         aria-hidden="true"
-        className="pointer-events-none mr-1 mb-1"
+        className={`pointer-events-none mb-1 ${left ? "ml-1 -scale-x-100" : "mr-1"}`}
       >
         <path d="M9 3L3 9M9 6.5L6.5 9" />
       </svg>
@@ -558,7 +568,10 @@ function CloseButton() {
       title="Close (Esc)"
       aria-label="Close"
       tabIndex={-1}
-      onClick={() => popup.close()}
+      onClick={() => {
+        document.documentElement.classList.add("stale-hover");
+        popup.close();
+      }}
       className="btn-quiet flex h-6 w-7 shrink-0 items-center justify-center rounded-md"
     >
       <Icon name="close" />
