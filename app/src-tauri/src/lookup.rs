@@ -219,6 +219,17 @@ pub fn trigger(app: &AppHandle, to: Option<Lang>) {
                             // The text as read, not as trimmed for the lookup.
                             anchor: Anchor::of(&raw),
                         });
+                        if let Some(o) = origin.as_ref() {
+                            log::info!(
+                                "lookup source: {}, selection {}",
+                                o.target.bundle(),
+                                match &o.anchor {
+                                    Some(a) if a.has_range() => "reported with its place",
+                                    Some(_) => "reported without a place",
+                                    None => "not reported (read by ⌘C or changed)",
+                                }
+                            );
+                        }
                     }
                     let kind = kind_for(&text, settings.style());
                     popup::show_near_cursor(&app, Some(&Spot::read()));
@@ -564,6 +575,11 @@ pub fn clipboard_text(app: AppHandle) -> String {
 /// and selection the text came from are unchanged (a pinned popup outlives a
 /// switch to another document or another selection); otherwise the answer
 /// stays for Copy. The selection is checked again right before ⌘V.
+///
+/// The popup goes away before anything is checked: while it holds the
+/// keyboard (after the click on Replace or ↵), some apps (Electron ones such
+/// as Claude) report no focused element at all. It comes back with the
+/// reason when the check fails.
 #[tauri::command]
 pub fn replace_result(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -576,6 +592,42 @@ pub fn replace_result(app: AppHandle) -> Result<(), String> {
     if !snap.from_selection {
         return Ok(());
     }
+    popup::hide(&app);
+    // Let the source app's window take the keyboard back.
+    thread::sleep(Duration::from_millis(80));
+    let pasted = check_source(&app).and_then(|()| {
+        // The last check is made with the clipboard already ours, right before ⌘V.
+        paste::paste_checked(&app, &result, || {
+            let state = app.state::<AppState>();
+            let origin = state.origin.lock().map_err(|_| {
+                "Replace state is unavailable. Copy the translation instead.".to_string()
+            })?;
+            let still = origin.as_ref().is_some_and(|origin| {
+                Target::capture().is_some_and(|now| origin.target.same(&now))
+                    && origin
+                        .anchor
+                        .as_ref()
+                        .zip(Anchor::read().as_ref())
+                        .is_some_and(|(then, now)| then.same(now))
+            });
+            if still {
+                Ok(())
+            } else {
+                log::info!("replace stopped before pasting: the selection changed");
+                Err("The selection changed. Copy the translation instead.".into())
+            }
+        })
+    });
+    if pasted.is_err() {
+        popup::show_again(&app);
+    }
+    pasted
+}
+
+/// Whether the app, window, field and selection the text came from are the
+/// ones in front now.
+fn check_source(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
     let (target_now, anchor_now) = (Target::capture(), Anchor::read());
     let (same, unknown, anchored) = state
         .origin
@@ -601,42 +653,36 @@ pub fn replace_result(app: AppHandle) -> Result<(), String> {
         );
     }
     if !same {
-        log::info!("replace refused: the selection's app or window is no longer in front");
+        let why = state
+            .origin
+            .lock()
+            .ok()
+            .and_then(|o| Some(o.as_ref()?.target.mismatch(target_now.as_ref()?)))
+            .unwrap_or_else(|| "no source or no app in front".into());
+        log::info!("replace refused: the selection's app or window is no longer in front: {why}");
         return Err(
             "The text came from another app or window. Copy the translation instead.".into(),
         );
     }
     if !anchored {
-        log::info!("replace refused: the selection is not the one the text came from");
+        let why = state
+            .origin
+            .lock()
+            .ok()
+            .map(|o| {
+                Anchor::mismatch(
+                    o.as_ref().and_then(|o| o.anchor.as_ref()),
+                    anchor_now.as_ref(),
+                )
+            })
+            .unwrap_or_default();
+        log::info!("replace refused: the selection is not the one the text came from: {why}");
         return Err(
             "The selection is not the one that was translated, or this app does not report it. Copy the translation instead."
                 .into(),
         );
     }
-    popup::hide(&app);
-    // Let the source app's window take the keyboard back before ⌘V.
-    thread::sleep(Duration::from_millis(80));
-    // The last check is made with the clipboard already ours, right before ⌘V.
-    paste::paste_checked(&app, &result, || {
-        let state = app.state::<AppState>();
-        let origin = state.origin.lock().map_err(|_| {
-            "Replace state is unavailable. Copy the translation instead.".to_string()
-        })?;
-        let still = origin.as_ref().is_some_and(|origin| {
-            Target::capture().is_some_and(|now| origin.target.same(&now))
-                && origin
-                    .anchor
-                    .as_ref()
-                    .zip(Anchor::read().as_ref())
-                    .is_some_and(|(then, now)| then.same(now))
-        });
-        if still {
-            Ok(())
-        } else {
-            log::info!("replace stopped before pasting: the selection changed");
-            Err("The selection changed. Copy the translation instead.".into())
-        }
-    })
+    Ok(())
 }
 
 #[tauri::command]

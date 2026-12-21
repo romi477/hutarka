@@ -46,6 +46,8 @@ pub fn open_accessibility_settings() {
 /// is unchanged.
 pub struct Target {
     pid: i32,
+    /// The app's bundle id, for the log.
+    bundle: String,
     window: Option<CFRetained<AXUIElement>>,
     element: Option<CFRetained<AXUIElement>>,
 }
@@ -77,6 +79,27 @@ impl Target {
         self.pid == now.pid && window && element
     }
 
+    pub fn bundle(&self) -> &str {
+        &self.bundle
+    }
+
+    /// For the log: what differs when [`Target::same`] says no.
+    pub fn mismatch(&self, now: &Target) -> String {
+        if self.pid != now.pid {
+            return format!("another app is in front ({})", now.bundle);
+        }
+        match (&self.window, &now.window) {
+            (Some(then), Some(now)) if **then != **now => return "another window".into(),
+            (Some(_), Some(_)) => {}
+            _ => return "the front window was not reported".into(),
+        }
+        match (&self.element, &now.element) {
+            (Some(_), None) => "the focused element is not reported now".into(),
+            (Some(_), Some(_)) => "another focused element".into(),
+            (None, _) => "nothing".into(),
+        }
+    }
+
     /// The frontmost (active) app with its focused window and element. The
     /// popup and the dictation panel are non-activating, so they never count
     /// as frontmost; None when Hutarka itself is in front (its own window
@@ -87,6 +110,10 @@ impl Target {
         if pid == std::process::id() as i32 {
             return None;
         }
+        let bundle = app
+            .bundleIdentifier()
+            .map(|b| b.to_string())
+            .unwrap_or_default();
         // SAFETY: returns a new reference to the app's element.
         let element = unsafe { AXUIElement::new_application(pid) };
         let window =
@@ -95,6 +122,7 @@ impl Target {
             .and_then(|e| e.downcast::<AXUIElement>().ok());
         Some(Target {
             pid,
+            bundle,
             window,
             element: focused,
         })
@@ -107,6 +135,7 @@ impl Target {
         let ax = |n: Option<i32>| n.map(|n| unsafe { AXUIElement::new_application(n) });
         Target {
             pid,
+            bundle: String::new(),
             window: ax(window),
             element: ax(element),
         }
@@ -163,6 +192,31 @@ impl Anchor {
     /// the same place when the app tells the place (at both ends or neither).
     pub fn same(&self, now: &Anchor) -> bool {
         self.text == now.text && self.range == now.range
+    }
+
+    /// For the log (lengths and places, never the text): how the selection
+    /// the lookup came from and the one now differ.
+    pub fn mismatch(then: Option<&Anchor>, now: Option<&Anchor>) -> String {
+        match (then, now) {
+            (None, _) => "the app did not report the selection when it was read".into(),
+            (Some(_), None) => "the app does not report a selection now".into(),
+            (Some(then), Some(now)) => format!(
+                "then {} chars at {:?}, now {} chars at {:?}{}",
+                then.text.chars().count(),
+                then.range,
+                now.text.chars().count(),
+                now.range,
+                if then.text == now.text {
+                    ", same text"
+                } else {
+                    ""
+                }
+            ),
+        }
+    }
+
+    pub fn has_range(&self) -> bool {
+        self.range.is_some()
     }
 
     /// The anchor of a selection read as `text`: None unless the focused

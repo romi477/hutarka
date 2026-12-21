@@ -314,6 +314,18 @@ pub fn step_aside(app: &AppHandle) {
     }
 }
 
+/// Shows the popup again where it was, with the keyboard (Replace hid it
+/// and then could not paste).
+pub fn show_again(app: &AppHandle) {
+    HIDDEN.store(false, Ordering::SeqCst);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Ok(panel) = handle.get_webview_panel(LABEL) {
+            panel.show_and_make_key();
+        }
+    });
+}
+
 /// Closes the popup and unpins it. The window goes first and the Space
 /// behavior changes after: switching a visible window from every Space to
 /// the active one can leave it counted as not on screen, and a hide that
