@@ -10,32 +10,46 @@ use crate::{Error, Request, build_body, parse_response};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
+/// A whole answer at once: enough for a Correct batch of 8192 tokens on a
+/// slower model.
+const WHOLE_ANSWER: Duration = Duration::from_secs(240);
+/// A streamed answer may run as long as it keeps sending.
+const STREAM_SILENCE: Duration = Duration::from_secs(60);
 
-/// Anthropic Messages API client. Cheap to clone: clones share one
-/// connection pool, so keeping one client avoids a new TLS handshake per call.
+/// Anthropic Messages API client. Cheap to clone: clones share their
+/// connection pools, so keeping one client avoids a new TLS handshake per call.
 #[derive(Clone)]
 pub struct Client {
+    /// For whole answers: limited by [`WHOLE_ANSWER`] only.
     http: reqwest::Client,
+    /// For streamed answers: silence ends them.
+    streaming: reqwest::Client,
     base_url: String,
     api_key: String,
 }
 
 impl Client {
-    /// Connect timeout 10 s. A streamed answer may run as long as it keeps
-    /// sending (60 s of silence ends it); a whole answer at once has 240 s,
-    /// enough for a Correct batch of 8192 tokens on a slower model.
-    /// Redirects are not followed:
-    /// reqwest would resend `x-api-key` (and the text) to whatever host a
-    /// redirect names, and the API never redirects.
+    /// Connect timeout 10 s; the other limits are [`WHOLE_ANSWER`] and
+    /// [`STREAM_SILENCE`].
     pub fn new(api_key: String, base_url: String) -> Result<Self, Error> {
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|e| Error::Setup(e.to_string()))?;
+        Self::with_silence(api_key, base_url, STREAM_SILENCE)
+    }
+
+    /// The silence limit cannot be on the client that waits for whole
+    /// answers: reqwest counts the wait for the answer as silence too.
+    fn with_silence(api_key: String, base_url: String, silence: Duration) -> Result<Self, Error> {
+        // Redirects are not followed: reqwest would resend `x-api-key` (and
+        // the text) to whatever host a redirect names, and the API never
+        // redirects.
+        let builder = || {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(10))
+        };
+        let setup = |e: reqwest::Error| Error::Setup(e.to_string());
         Ok(Client {
-            http,
+            http: builder().build().map_err(setup)?,
+            streaming: builder().read_timeout(silence).build().map_err(setup)?,
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
         })
@@ -64,7 +78,7 @@ impl Client {
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", API_VERSION)
             .json(&build_body(req))
-            .timeout(Duration::from_secs(240))
+            .timeout(WHOLE_ANSWER)
             .send()
             .await
             .map_err(network_error)?;
@@ -89,7 +103,7 @@ impl Client {
         mut on_text: F,
     ) -> Result<String, Error> {
         let response = self
-            .http
+            .streaming
             .post(format!("{}/v1/messages", self.base_url))
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", API_VERSION)
@@ -167,4 +181,33 @@ fn api_message(status: reqwest::StatusCode, body: &str) -> String {
             .to_string();
     }
     line.chars().take(200).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    /// A model that thinks longer than a stream may be silent.
+    #[tokio::test]
+    async fn silence_ends_a_stream_but_not_the_wait_for_a_whole_answer() {
+        let server = MockServer::start().await;
+        let answer =
+            json!({"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn"});
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(answer)
+                    .set_delay(Duration::from_millis(600)),
+            )
+            .mount(&server)
+            .await;
+        let client = Client::with_silence("k".into(), server.uri(), Duration::from_millis(150))
+            .expect("client");
+        let req = Request::new("m", "s", "t");
+        assert_eq!(client.complete(&req).await.expect("answer"), "ok");
+        let err = client.stream(&req, |_| {}).await.unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+    }
 }
