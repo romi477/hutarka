@@ -33,7 +33,7 @@ check_tools() {
 build() {
     check_tools
     cd "$APP_DIR"
-    [ -d node_modules ] || npm install
+    npm install --no-audit --no-fund
     npx tauri build --bundles app
     codesign --verify --strict "$BUNDLE" || die "the built app's signature does not verify"
     # The meeting recorder needs the mic entitlement, or macOS gives it silence.

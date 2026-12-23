@@ -1,7 +1,8 @@
 // Copied from Yogurt (MIT), app/native/yogurt-audio/main.swift:
 // https://github.com/FrigadeHQ/yogurt/blob/26e49a41f7a3d87acb9761ca76d5d27314d963d3/app/native/yogurt-audio/main.swift
 // Changed in Hutarka: the error and system-audio lines below; Stop pads both files to the meeting's time; join skips an
-// empty first part too; mute and unmute; a pause cuts the meeting's time (nothing is written, the clock stands still).
+// empty first part too; mute and unmute; a pause cuts the meeting's time (nothing is written, the clock stands still);
+// Apple speech, the decode, inspect and compact commands and the test probes are left out.
 //
 // Yogurt's recorder: the microphone (AVAudioEngine, shared with the call app: no voice processing, which silenced
 // Zoom's mic) and the computer's sound (a Core Audio process tap on every process except Yogurt,
@@ -22,13 +23,10 @@
 //   {"t":"mic","uid":string|null,"name":string|null}   the mic recording now, after each start: uid null is Auto (the Mac's default input)
 //   {"t":"system-audio"}   the computer's sound is being captured (after each start of the tap)
 //   {"t":"error","track":"me"|"them","message":string}   that track's file could not be opened, written or finished
-//   {"t":"speech","track":"me"|"them","final":bool,"startMs","endMs","text","words":[{"text","startMs","endMs"}]}  Apple's on-device speech (record --speech LOCALE, macOS 26)
-// yogurt-audio speech-locales → {"available","supported":[bcp47],"installed":[bcp47]}; speech-install LOCALE → {"installed":bool}
 // stdin: pause, resume, stop (end of input also stops), mute, unmute (the microphone alone: nothing of it is recorded, its time
 // is silence in me.m4a and its level 0; the computer's sound goes on), mic UID or mic auto (switch without stopping).
 // Problems go to stderr.
 import AVFoundation
-import Speech
 import CoreAudio
 import Darwin
 import Foundation
@@ -146,16 +144,12 @@ final class Track {
   /// meeting time the device's last buffer ended at, when it says (the computer's sound does)
   var lastHeardEnd: Double?
   var sumSq: Double = 0, count = 0
-  /// false: no pcm frames out (speech-file --live feeds Apple's speech only)
-  var stream = true
 
   /// false for a file this run did not start (never delete what is already there)
   let fresh: Bool
   /// a recording's track: its file problems go out as error lines (join's are only logged)
   var reports = false
   var faulted = false
-  /// the 16 kHz audio with the meeting time it starts at (Apple speech listens here too)
-  var onPcm16: ((AVAudioPCMBuffer, Double) -> Void)?
 
   init(_ name: String, dir: URL) { self.name = name; fresh = part == 0; reports = true; url = dir.appendingPathComponent(part == 0 ? "\(name).m4a" : "\(name).\(part).m4a") }
 
@@ -218,7 +212,6 @@ final class Track {
     }
     if let c = conv48, let b = convert(c, buf) { write(b) }
     if let c = conv16, let b = convert(c, buf), b.frameLength > 0 {
-      onPcm16?(b, (baseMs ?? 0) + Double(sentSince + Int64(pending.count)) / 16)
       let p = b.floatChannelData![0]
       for i in 0..<Int(b.frameLength) { let x = p[i]; pending.append(x); sumSq += Double(x * x) }
       count += Int(b.frameLength)
@@ -233,7 +226,6 @@ final class Track {
     pending.removeFirst(n)
     let ms = (startOffsetMs + base + Double(sentSince) / 16).rounded()
     sentSince += Int64(n)
-    if !stream { return }
     let payload = chunk.withUnsafeBufferPointer { Data(buffer: $0) }
     send(["t": "pcm", "track": name, "ms": Int(ms), "n": n], payload: payload)
   }
@@ -587,140 +579,7 @@ final class Mic {
   }
 }
 
-// MARK: Apple speech (macOS 26): live words on the Neural Engine, on this Mac only
-
-/// Where each buffer goes on the analyzer's timeline, in samples. The analyzer stops for good on a buffer that starts
-/// before the last one ended, and meeting times in whole ms did that within a second (a 48 kHz tap gives 16 kHz buffers
-/// of 170.67 samples). So buffers follow on back to back, and only a real jump ahead (a pause, a rebuilt device) moves on.
-struct SpeechClock {
-  let rate: Double
-  var next: Int64? = nil
-  init(rate: Double) { self.rate = rate }
-  mutating func place(atMs ms: Double, frames: Int) -> Int64 {
-    var at = Int64((ms * rate / 1000).rounded())
-    // within 50 ms ahead (rounding, a resampler's slack) or anywhere behind: right after the last one
-    if let n = next, at < n + Int64(rate / 20) { at = n }
-    next = at + Int64(frames)
-    return at
-  }
-}
-
-// Older developer tools can build capture and Whisper without the optional macOS 26 speech APIs.
-#if compiler(>=6.2)
-/// Never SFSpeechRecognizer (it may send audio away): SpeechAnalyzer and SpeechTranscriber run on the Mac. One per track,
-/// fed the same 16 kHz audio as the pcm stream, on meeting time, so its words line up with whisper's.
-/// If it stops anyway it starts again (a few times), so the live words never stay with whisper's slower ones.
-@available(macOS 26, *)
-final class LiveSpeech {
-  let track: String
-  let locale: Locale
-  // feed comes from the audio queue, a restart from the results task
-  let lock = NSLock()
-  var analyzer: SpeechAnalyzer?
-  var input: AsyncStream<AnalyzerInput>.Continuation?
-  var format: AVAudioFormat?
-  var conv: AVAudioConverter?
-  var clock = SpeechClock(rate: 16000)
-  var task: Task<Void, Never>?
-  var started = false, finishing = false
-  var restarts = 0
-  static let maxRestarts = 5
-
-  init(track: String, locale: Locale) { self.track = track; self.locale = locale }
-
-  func start() async -> Bool {
-    let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange])
-    let an = SpeechAnalyzer(modules: [transcriber])
-    guard let f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { log("speech: no audio format"); return false }
-    let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
-    let name = track
-    let t = Task { [weak self] in
-      do {
-        for try await r in transcriber.results {
-          let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-          if text.isEmpty { continue }
-          let s = CMTimeGetSeconds(r.range.start) * 1000, e = CMTimeGetSeconds(CMTimeRangeGetEnd(r.range)) * 1000
-          // each run's time: a final has a run a word, so a whisper line can take exactly its own words off the live view
-          var words: [[String: Any]] = []
-          for run in r.text.runs {
-            guard let tr = run.audioTimeRange else { continue }
-            words.append(["text": String(r.text[run.range].characters), "startMs": (CMTimeGetSeconds(tr.start) * 1000).rounded(), "endMs": (CMTimeGetSeconds(CMTimeRangeGetEnd(tr)) * 1000).rounded()])
-          }
-          send(["t": "speech", "track": name, "final": r.isFinal, "startMs": s.rounded(), "endMs": e.rounded(), "text": text, "words": words])
-        }
-      } catch {
-        log("speech \(name) stopped: \(error.localizedDescription)")
-        await self?.again()
-      }
-    }
-    do { try await an.start(inputSequence: stream) } catch { log("speech \(track) failed to start: \(error.localizedDescription)"); t.cancel(); return false }
-    lock.withLock {
-      analyzer = an; input = cont; format = f; task = t
-      conv = AVAudioConverter(from: mono16, to: f)
-      clock = SpeechClock(rate: f.sampleRate)
-      started = true
-    }
-    return true
-  }
-
-  /// A new analyzer after one stopped; the audio meanwhile is skipped, the meeting time carries on
-  func again() async {
-    let go: Bool = lock.withLock {
-      if finishing || restarts >= LiveSpeech.maxRestarts { return false }
-      restarts += 1; started = false; input?.finish(); input = nil
-      return true
-    }
-    guard go else { log("speech \(track): not starting again"); return }
-    if await start() { log("speech \(track) started again (\(restarts) of \(LiveSpeech.maxRestarts))") }
-  }
-
-  /// a 16 kHz mono buffer that begins at meeting time ms
-  func feed(_ b: AVAudioPCMBuffer, atMs ms: Double) {
-    lock.withLock {
-      guard started, let f = format else { return }
-      var out: AVAudioPCMBuffer? = b
-      if f.sampleRate != mono16.sampleRate || f.commonFormat != mono16.commonFormat || f.channelCount != 1 { guard let c = conv else { return }; out = convert(c, b) }
-      guard let o = out, o.frameLength > 0 else { return }
-      let at = clock.place(atMs: ms, frames: Int(o.frameLength))
-      input?.yield(AnalyzerInput(buffer: o, bufferStartTime: CMTime(value: at, timescale: CMTimeScale(f.sampleRate))))
-    }
-  }
-
-  /// Local measurement only: a buffer at time zero, which the analyzer refuses as it refused the old whole-ms times
-  func testOverlap(_ b: AVAudioPCMBuffer) {
-    lock.withLock {
-      guard started, let c = conv, let o = convert(c, b), o.frameLength > 0 else { return }
-      input?.yield(AnalyzerInput(buffer: o, bufferStartTime: .zero))
-    }
-  }
-
-  func finish() async {
-    let (i, an, t): (AsyncStream<AnalyzerInput>.Continuation?, SpeechAnalyzer?, Task<Void, Never>?) = lock.withLock {
-      finishing = true
-      return (input, analyzer, task)
-    }
-    i?.finish()
-    try? await an?.finalizeAndFinishThroughEndOfInput()
-    t?.cancel()
-  }
-}
-
-/// The locale Apple lists for this one (the exact tag, else the same language and region, else the same language)
-@available(macOS 26, *)
-func speechLocale(_ wanted: String, in list: [Locale]) -> Locale? {
-  let w = Locale(identifier: wanted)
-  let ordered = list.sorted { $0.identifier(.bcp47) < $1.identifier(.bcp47) }
-  if let exact = ordered.first(where: { $0.identifier(.bcp47).lowercased() == w.identifier(.bcp47).lowercased() }) { return exact }
-  guard let language = w.language.languageCode?.identifier else { return nil }
-  if let region = w.language.region?.identifier, let r = ordered.first(where: { $0.language.languageCode?.identifier == language && $0.language.region?.identifier == region }) { return r }
-  return ordered.first { $0.language.languageCode?.identifier == language }
-}
-
-#endif
-
 // MARK: recorder
-
-let testing = ProcessInfo.processInfo.environment["YOGURT_AUDIO_TEST"] == "1"
 
 final class Recorder {
   let me: Track, them: Track
@@ -733,8 +592,6 @@ final class Recorder {
   var micTries = 0
   /// the microphone the person chose (its UID); nil is Auto, the Mac's default input, followed as it changes
   var micUID: String? = argValue("--mic")
-  /// Apple's live speech per track (macOS 26, when asked for with --speech), as Any so older Macs never see the type
-  var speech: [String: Any] = [:]
 
   init(dir: URL) {
     if args.contains("--paused") { beginPause() }
@@ -744,37 +601,8 @@ final class Recorder {
     sys.onRateChange = { [unowned self] in self.rebuildSystem() }
   }
 
-  /// Apple's speech on both tracks, in the locale asked for; words come out as speech frames beside the pcm
-  func startSpeech(_ wanted: String) {
-    #if compiler(>=6.2)
-    guard #available(macOS 26, *) else { log("speech: needs macOS 26"); send(["t": "speech-off"]); return }
-    Task {
-      guard let locale = speechLocale(wanted, in: await SpeechTranscriber.installedLocales) else { log("speech: \(wanted) is not installed"); send(["t": "speech-off"]); return }
-      var started = 0
-      for track in [me, them] {
-        let live = LiveSpeech(track: track.name, locale: locale)
-        guard await live.start() else { continue }
-        started += 1
-        work.async { [unowned self] in
-          self.speech[track.name] = live
-          track.onPcm16 = { b, ms in live.feed(b, atMs: ms) }
-        }
-      }
-      // one track without it is better than none; none at all means whisper's own readings take over
-      if started == 0 { send(["t": "speech-off"]) } else {
-        log("speech: listening in \(locale.identifier(.bcp47))")
-        work.async { [unowned self] in send(["t": "speech-ready", "tracks": Array(self.speech.keys).sorted()]) }
-      }
-    }
-    #else
-    log("speech: this build uses Whisper for live words")
-    send(["t": "speech-off"])
-    #endif
-  }
-
   func start() {
     me.openWriter(); them.openWriter()
-    if let wanted = argValue("--speech") { startSpeech(wanted) }
     // a remembered mic that isn't here today: Auto, quietly (nothing was lost mid-meeting)
     if let uid = micUID, micDevice(uid: uid) == nil { log("the chosen microphone isn't here: using the Mac's"); micUID = nil }
     mic.device = micUID.flatMap(micDevice)
@@ -907,10 +735,6 @@ final class Recorder {
     case "unmute": if muted { muted = false; me.resync() }
     case "stop": finish()
     case _ where c.hasPrefix("mic "): chooseMic(String(c.dropFirst(4)).trimmingCharacters(in: .whitespaces))
-    // local measurements only (YOGURT_AUDIO_TEST=1): the engine stopped as a configuration change stops it, then
-    // brought back the way an output switch now does (restart) or used to (rebuild)
-    case "test-mic-restart" where testing: work.async { self.mic.engine?.stop(); self.restartMic() }
-    case "test-mic-rebuild" where testing: work.async { self.mic.engine?.stop(); self.rebuildMic() }
     default: log("unknown command: \(c)")
     }
   }
@@ -927,17 +751,6 @@ final class Recorder {
     me.padTo(end); them.padTo(end)
     let g = DispatchGroup()
     me.finish(g); them.finish(g)
-    // Apple's last words, but never holding the exit for more than a few seconds
-    #if compiler(>=6.2)
-    if #available(macOS 26, *), !speech.isEmpty {
-      g.enter()
-      let lives = speech.values.compactMap { $0 as? LiveSpeech }
-      var left = false
-      let leave = { if !left { left = true; g.leave() } }
-      Task { for l in lives { await l.finish() }; work.async { leave() } }
-      work.asyncAfter(deadline: .now() + 4) { leave() }
-    }
-    #endif
     g.notify(queue: .global()) { outQ.async { exit(0) } }
   }
 }
@@ -1052,50 +865,8 @@ func joinParts(_ dir: URL) -> Int32 {
   return failed ? 1 : 0
 }
 
-/// Read-only append offset. Existing parts must be joined successfully before another session starts.
-func inspectAudio(_ dir: URL) {
-  let fm = FileManager.default
-  var duration = 0.0
-  var tracks: [String: [String: Any]] = [:]
-  for name in ["me", "them"] {
-    let parts = partsOf(name, in: dir)
-    guard !parts.contains(where: { $0.0 > 0 }) else { fail("inspect: recording still has unjoined parts") }
-    for (_, url, _) in parts {
-      let asset = AVURLAsset(url: url)
-      let seconds = CMTimeGetSeconds(asset.duration)
-      guard seconds.isFinite && seconds >= 0 && !asset.tracks(withMediaType: .audio).isEmpty else { fail("inspect: unreadable \(url.lastPathComponent)") }
-      duration = max(duration, seconds * 1000)
-      if let track = asset.tracks(withMediaType: .audio).first,
-         let description = track.formatDescriptions.first,
-         let format = playbackAudioFormat(description as! CMAudioFormatDescription) {
-        tracks[name] = ["formatID": format.mFormatID, "sampleRate": format.mSampleRate,
-                        "channels": format.mChannelsPerFrame, "bitsPerSecond": track.estimatedDataRate,
-                        "durationMs": seconds * 1000]
-      }
-    }
-  }
-  guard !((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).contains(where: { $0.hasPrefix("part.") && $0.hasSuffix(".json") }) else { fail("inspect: recording still has part metadata") }
-  let data = try! JSONSerialization.data(withJSONObject: ["durationMs": Int(ceil(duration)), "tracks": tracks])
-  _ = writeAll(data + Data([10]))
-}
-
-/// HE-AAC can expose its AAC-LC core as the basic ASBD. Resolve its cookie-backed format list instead.
-/// Core Media chooses the richest profile this Mac can decode (including HE's SBR sample rate).
-func playbackAudioFormat(_ description: CMAudioFormatDescription) -> AudioStreamBasicDescription? {
-  if let format = CMAudioFormatDescriptionGetRichestDecodableFormat(description) { return format.pointee.mASBD }
-  return CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee
-}
-
-/// Only a known HE-AAC 16 kb/s track can skip migration; all other formats are decoded normally.
-func isCompactAudio(_ url: URL) -> Bool {
-  guard let track = AVURLAsset(url: url).tracks(withMediaType: .audio).first,
-        let description = track.formatDescriptions.first,
-        let format = playbackAudioFormat(description as! CMAudioFormatDescription) else { return false }
-  return format.mFormatID == kAudioFormatMPEG4AAC_HE && track.estimatedDataRate > 0 && track.estimatedDataRate <= 20000
-}
-
 /// Decoding measures audible samples, not just a container header, and handles legacy AAC and HE-AAC alike.
-func decodedAudio(_ url: URL, into out: Track? = nil) -> Double? {
+func decodedAudio(_ url: URL) -> Double? {
   let asset = AVURLAsset(url: url)
   guard let track = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { return nil }
   let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -1109,36 +880,9 @@ func decodedAudio(_ url: URL, into out: Track? = nil) -> Double? {
   while let sample = output.copyNextSampleBuffer() {
     let frames = CMSampleBufferGetNumSamples(sample)
     guard frames > 0 else { continue }
-    if let out {
-      guard let buffer = AVAudioPCMBuffer(pcmFormat: mono48, frameCapacity: AVAudioFrameCount(frames)) else { return nil }
-      buffer.frameLength = AVAudioFrameCount(frames)
-      guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList) == noErr else { return nil }
-      let before = out.pts
-      out.write(buffer)
-      guard out.pts - before == Int64(frames) else { return nil }
-    }
     total += Int64(frames)
   }
   return reader.status == .completed ? Double(total) / 48 : nil
-}
-
-/// Writes only the caller's staging directory. Main validates both results before preserving and replacing files.
-func compactAudio(_ dir: URL, into destination: URL) {
-  guard dir.resolvingSymlinksInPath() != destination.resolvingSymlinksInPath() else { fail("compact: separate output directory required") }
-  let tracks = ["me", "them"]
-  if tracks.allSatisfy({ isCompactAudio(dir.appendingPathComponent("\($0).m4a")) }) { print("null"); return }
-  var result: [String: [String: Double]] = [:]
-  for name in tracks {
-    let source = dir.appendingPathComponent("\(name).m4a"), target = destination.appendingPathComponent("\(name).m4a")
-    let out = Track(name, file: target)
-    out.openWriter()
-    guard out.writer != nil, let sourceMs = decodedAudio(source, into: out), sourceMs > 0 else { out.cancel(); fail("compact: source could not be decoded") }
-    let done = DispatchGroup(); out.finish(done); done.wait()
-    guard out.writerCompleted, let outputMs = decodedAudio(target), abs(outputMs - sourceMs) <= 1000 else { fail("compact: decoded duration mismatch") }
-    result[name] = ["sourceMs": sourceMs, "outputMs": outputMs]
-  }
-  let data = try! JSONSerialization.data(withJSONObject: result)
-  _ = writeAll(data + Data([10]))
 }
 
 // MARK: main
@@ -1147,161 +891,10 @@ func argValue(_ name: String) -> String? {
   guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
   return args[i + 1]
 }
-// CI-only writer probe: feed committed audio through the real recording Track in paced 100 ms chunks.
-// It opens no devices and waits before finishWriting, so a test can inspect/kill a genuinely unfinished file.
-if args.count >= 2, args[1] == "writer-probe" {
-  guard testing, let output = argValue("--dir"), let mic = argValue("--me"), let call = argValue("--them") else { fail("writer-probe requires YOGURT_AUDIO_TEST=1 and fixture paths") }
-  let dir = URL(fileURLWithPath: output)
-  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-  var sources: [(AVAudioFile, Track)] = []
-  for (name, path) in [("me", mic), ("them", call)] {
-    let target = dir.appendingPathComponent("\(name).m4a")
-    guard !FileManager.default.fileExists(atPath: target.path),
-          let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
-          file.processingFormat.sampleRate > 0, Double(file.length) / file.processingFormat.sampleRate <= 60 else { fail("writer-probe requires new output and a short readable fixture") }
-    let track = Track(name, file: target); track.stream = false; track.openWriter()
-    guard track.writer != nil else { fail("writer-probe could not open writer") }
-    sources.append((file, track))
-  }
-  while sources.contains(where: { $0.0.framePosition < $0.0.length }) {
-    for (file, track) in sources where file.framePosition < file.length {
-      let at = file.framePosition
-      let count = AVAudioFrameCount(min(file.length - at, AVAudioFramePosition(file.processingFormat.sampleRate / 10)))
-      guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: count), (try? file.read(into: buffer, frameCount: count)) != nil else { fail("writer-probe fixture read failed") }
-      track.append(buffer, heardMs: Double(at) / file.processingFormat.sampleRate * 1000)
-      guard track.writer?.status == .writing else { fail("writer-probe writer stopped") }
-    }
-    usleep(100_000)
-  }
-  send(["t": "writer-fed", "inputMs": sources.map { Double($0.0.length) / $0.0.processingFormat.sampleRate * 1000 }.max() ?? 0,
-        "fragmentMs": CMTimeGetSeconds(sources[0].1.writer!.movieFragmentInterval) * 1000])
-  // Only an explicit finish finalizes. EOF/kill preserves the same unfinished bytes as a recorder crash.
-  if readLine() == "finish" {
-    let done = DispatchGroup(); for (_, track) in sources { track.finish(done) }; done.wait()
-  }
-  exit(0)
-}
-// Tests: where buffers go on Apple speech's timeline, "ms frames" lines in, one start sample per line out
-if args.count >= 3, args[1] == "speech-clock", let rate = Double(args[2]) {
-  var c = SpeechClock(rate: rate)
-  while let line = readLine() {
-    let p = line.split(separator: " ")
-    guard p.count == 2, let ms = Double(p[0]), let n = Int(p[1]) else { continue }
-    print(c.place(atMs: ms, frames: n))
-  }
-  exit(0)
-}
-// Local measurement only: a 16 kHz mono wav through Apple's speech in LOCALE, final lines as speech frames on stdout
-// A recording made before the speech model was in, transcribed later (#30): the file as 16 kHz mono float32
-// (little-endian) on stdout, nothing else. One converter for the whole file, so its filter carries across buffers.
-if args.count >= 3, args[1] == "decode" {
-  guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: args[2])), let conv = AVAudioConverter(from: f.processingFormat, to: mono16) else { fail("can't read \(args[2])") }
-  let out = FileHandle.standardOutput
-  while let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 48000), (try? f.read(into: b)) != nil, b.frameLength > 0 {
-    autoreleasepool {
-      // the reader gone (Yogurt quit or gave up): stop quietly
-      if let m = convert(conv, b), m.frameLength > 0, (try? out.write(contentsOf: Data(bytes: m.floatChannelData![0], count: Int(m.frameLength) * MemoryLayout<Float>.size))) == nil { exit(0) }
-    }
-  }
-  exit(0)
-}
-if args.count >= 4, args[1] == "speech-file" {
-  #if compiler(>=6.2)
-  guard #available(macOS 26, *) else { fail("speech-file needs macOS 26") }
-  let locale = args[2], file = URL(fileURLWithPath: args[3])
-  let done = DispatchSemaphore(value: 0)
-  Task {
-    guard let loc = speechLocale(locale, in: await SpeechTranscriber.installedLocales) else { fail("\(locale) is not installed") }
-    let live = LiveSpeech(track: "them", locale: loc)
-    guard await live.start() else { fail("speech did not start") }
-    guard let f = try? AVAudioFile(forReading: file) else { fail("can't read \(file.path)") }
-    // --live: the way a recording feeds it, through a track in small 48 kHz buffers like the system's (times with fractions of a ms)
-    if args.contains("--live") {
-      let t = Track("them", file: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("speech-file-live.m4a"))
-      t.stream = false
-      t.onPcm16 = { b, ms in live.feed(b, atMs: ms) }
-      guard let all = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)), (try? f.read(into: all)) != nil,
-            let to48 = AVAudioConverter(from: all.format, to: mono48), let a48 = convert(to48, all) else { fail("can't read \(file.path)") }
-      let n = Int(a48.frameLength), src = a48.floatChannelData![0]
-      var i = 0
-      while i < n {
-        let k = min(512, n - i)
-        guard let b = AVAudioPCMBuffer(pcmFormat: mono48, frameCapacity: AVAudioFrameCount(k)) else { break }
-        b.frameLength = AVAudioFrameCount(k)
-        memcpy(b.floatChannelData![0], src + i, k * MemoryLayout<Float>.size)
-        t.append(b)
-        i += k
-        // --break: one refused buffer 20 s in, to see the analyzer start again
-        if args.contains("--break"), i - k < 48000 * 20, i >= 48000 * 20, let z = AVAudioPCMBuffer(pcmFormat: mono16, frameCapacity: 1600) {
-          z.frameLength = 1600; memset(z.floatChannelData![0], 0, 1600 * MemoryLayout<Float>.size)
-          live.testOverlap(z)
-          // let the stop arrive and the new analyzer start before more audio
-          try? await Task.sleep(nanoseconds: 2_000_000_000)
-        }
-      }
-      await live.finish()
-      done.signal()
-      return
-    }
-    let frames = AVAudioFrameCount(16000)
-    var ms = 0.0
-    while let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: frames), (try? f.read(into: b)) != nil, b.frameLength > 0 {
-      let m = b.format.sampleRate == 16000 && b.format.channelCount == 1 ? b : (AVAudioConverter(from: b.format, to: mono16).flatMap { convert($0, b) } ?? b)
-      live.feed(m, atMs: ms)
-      ms += Double(b.frameLength) / f.processingFormat.sampleRate * 1000
-    }
-    await live.finish()
-    done.signal()
-  }
-  _ = done.wait(timeout: .now() + 600)
-  outQ.sync {}
-  exit(0)
-  #else
-  fail("speech-file needs a build made with Xcode 26 or newer")
-  #endif
-}
-// Apple's speech models: which locales there are and which are on this Mac; installing one downloads it once (no audio involved)
-if args.count >= 2, args[1] == "speech-locales" || args[1] == "speech-install" {
-  #if compiler(>=6.2)
-  guard #available(macOS 26, *) else {
-    print(args[1] == "speech-locales" ? #"{"available":false,"supported":[],"installed":[]}"# : #"{"installed":false}"#)
-    exit(0)
-  }
-  let done = DispatchSemaphore(value: 0)
-  Task {
-    if args[1] == "speech-locales" {
-      let supported = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }.sorted()
-      let installed = await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }.sorted()
-      if let d = try? JSONSerialization.data(withJSONObject: ["available": true, "supported": supported, "installed": installed]) { print(String(data: d, encoding: .utf8)!) }
-    } else {
-      var ok = false
-      if args.count >= 3, let locale = speechLocale(args[2], in: await SpeechTranscriber.supportedLocales) {
-        let t = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange])
-        let had = await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
-        if !had, let req = try? await AssetInventory.assetInstallationRequest(supporting: [t]) { try? await req.downloadAndInstall() }
-        _ = try? await AssetInventory.reserve(locale: locale)
-        ok = await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
-      }
-      print(#"{"installed":"# + (ok ? "true" : "false") + "}")
-    }
-    done.signal()
-  }
-  _ = done.wait(timeout: .now() + 900)
-  exit(0)
-  #else
-  print(args[1] == "speech-locales" ? #"{"available":false,"supported":[],"installed":[]}"# : #"{"installed":false}"#)
-  exit(0)
-  #endif
-}
-guard args.count >= 4, (args[1] == "record" || args[1] == "join" || args[1] == "inspect" || args[1] == "compact"), let dirArg = argValue("--dir") else {
-  fail("usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--speech LOCALE] | join --dir DIR | inspect --dir DIR | compact --dir DIR --out STAGING | speech-locales | speech-install LOCALE")
+guard args.count >= 4, args[1] == "record" || args[1] == "join", let dirArg = argValue("--dir") else {
+  fail("usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--mic UID] [--muted] [--paused] | join --dir DIR")
 }
 let dir = URL(fileURLWithPath: dirArg)
-if args[1] == "inspect" { inspectAudio(dir); exit(0) }
-if args[1] == "compact" {
-  guard let output = argValue("--out") else { fail("compact: --out is required") }
-  compactAudio(dir, into: URL(fileURLWithPath: output)); exit(0)
-}
 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 if args[1] == "join" { exit(joinParts(dir)) }
 if part > 0 {

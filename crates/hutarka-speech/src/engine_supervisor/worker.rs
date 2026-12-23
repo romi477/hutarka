@@ -205,8 +205,6 @@ fn load(path: &Path, backend: Backend) -> Result<(Held, LoadedInfo), String> {
     let bound = model.device().ok();
     let backend_name = model.backend();
     let info = LoadedInfo {
-        arch: model.arch(),
-        variant: model.variant(),
         on_gpu: match &bound {
             Some(device) => matches!(device.device_type, DeviceType::Gpu | DeviceType::Igpu),
             None => !backend_name.is_empty() && !backend_name.eq_ignore_ascii_case("cpu"),
@@ -222,18 +220,7 @@ fn load(path: &Path, backend: Backend) -> Result<(Held, LoadedInfo), String> {
                 }
             })
             .unwrap_or_else(|| "unknown".to_string()),
-        capabilities: if diarize {
-            model.capabilities().ok()
-        } else {
-            Some(
-                model
-                    .capabilities()
-                    .map_err(|e| format!("Failed to read model capabilities: {e}"))?,
-            )
-        },
-        supports_initial_prompt: model.supports(Feature::InitialPrompt),
         supports_long_form: model.supports(Feature::LongForm),
-        supports_vocabulary: model.supports(Feature::Vocabulary),
     };
     Ok((session, info))
 }

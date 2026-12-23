@@ -12,9 +12,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use transcribe_cpp::{
-    Backend, Capabilities, RunOptions, SortformerPreset, SpeakerSegment, Transcript,
-};
+use transcribe_cpp::{Backend, RunOptions, SortformerPreset, SpeakerSegment, Transcript};
 
 /// Refuse frames larger than this: a garbage length must not turn into a
 /// multi-gigabyte allocation. One hour of 16 kHz f32 PCM is ~230 MB.
@@ -54,19 +52,14 @@ pub enum Response {
 /// What the parent needs to know about a loaded model, read once at load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoadedInfo {
-    pub arch: String,
-    pub variant: String,
     pub backend: String,
     /// Label of the device the model actually bound to.
     pub device: String,
     /// Whether that device is a GPU (a crash there may be the GPU's fault).
     pub on_gpu: bool,
-    pub capabilities: Option<Capabilities>,
-    pub supports_initial_prompt: bool,
     /// Whether the model handles audio longer than its native window in one
     /// run (whisper today); other models' long audio is chunked by Hutarka (`engine.rs`).
     pub supports_long_form: bool,
-    pub supports_vocabulary: bool,
 }
 
 /// Encode one frame. Refuses a section the reader would refuse, so an
