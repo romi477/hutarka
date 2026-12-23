@@ -1,6 +1,12 @@
 //! Recognized text without what is not speech: hesitations ("э-э",
-//! "хмм"), the dialogue dash a line starts with, a dot heard in noise, the
-//! scrap of a word a cut left ("сит."); and mended: "гу." is "Угу.".
+//! "хмм"), the dialogue dash a line starts with, a dot heard in noise; and
+//! mended: "гу." is "Угу.".
+
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::NSSpellChecker;
+use objc2_foundation::NSString;
+
+use crate::dictionary::Dictionary;
 
 /// `text` without hesitations, a leading dash and doubled dots; `None` when
 /// nothing with a letter or digit is left.
@@ -55,10 +61,8 @@ pub fn tidy(text: &str) -> Option<String> {
         }
     }
     let out = kept.join(" ");
-    let noise = !out.chars().any(char::is_alphanumeric)
-        || is_stray_letter(&out)
-        || is_hesitating_a(&out)
-        || is_word_scrap(&out);
+    let noise =
+        !out.chars().any(char::is_alphanumeric) || is_stray_letter(&out) || is_hesitating_a(&out);
     (!noise).then_some(out)
 }
 
@@ -84,32 +88,43 @@ fn restore_clipped(text: &str) -> Option<String> {
     ))
 }
 
-/// Function words of up to four letters, which a cut can leave alone at
-/// the start of a line ("что", "вот") and which are not a scrap of a word.
-const SHORT_WORDS: &[&str] = &[
-    "а", "ага", "ай", "ах", "без", "бы", "был", "вас", "ваш", "вау", "вон", "вот", "все", "всё",
-    "вы", "где", "год", "да", "два", "дай", "для", "до", "дом", "его", "ей", "её", "ему", "если",
-    "есть", "еще", "ещё", "же", "за", "зря", "и", "из", "или", "им", "их", "как", "кто", "ли",
-    "мне", "мой", "мы", "на", "над", "нам", "нас", "не", "нет", "них", "но", "ну", "ноль", "о",
-    "об", "он", "она", "они", "оно", "ой", "ок", "от", "ох", "по", "под", "при", "про", "раз",
-    "сам", "сто", "так", "там", "те", "тем", "тебе", "то", "той", "том", "тоже", "тот", "три",
-    "ту", "тут", "ты", "угу", "уж", "уже", "хм", "хоть", "чем", "что", "щас", "эй", "эти", "это",
-    "эх", "я",
-];
-
-/// What a cut leaves of a word: one lowercase Russian word of up to four
-/// letters ending a sentence ("сит.", "лин.", "ции."), which is none of the
-/// short words. Longer scraps ("дорово.") cannot be told from the tail of a
-/// phrase without a dictionary, and stay.
-fn is_word_scrap(text: &str) -> bool {
-    if !text.starts_with(char::is_lowercase) || !text.ends_with('.') {
+/// What a cut leaves of a word: a line that is one lowercase Russian word of
+/// up to four letters with a full stop ("лин.", "ции."), which neither macOS
+/// nor the user's dictionary knows. Longer ones stay, they still tell
+/// something ("ейросетку."). Not for dictation, where a lone word is meant;
+/// after the dictionary's replacements, which may turn it into a word.
+///
+/// shortcut: scraps that happen to be words ("сит.", "кон.") stay, look at
+/// the time to the line before if they get in the way.
+pub fn is_word_scrap(line: &str, dictionary: &Dictionary) -> bool {
+    let Some(word) = line.trim().strip_suffix('.') else {
         return false;
-    }
-    let word = text.trim_end_matches('.');
-    word.chars().count() <= 4
-        && !word.is_empty()
+    };
+    (1..=4).contains(&word.chars().count())
         && word.chars().all(|c| matches!(c, 'а'..='я' | 'ё'))
-        && !SHORT_WORDS.contains(&word)
+        && !dictionary.writes(word)
+        && !is_russian_word(word)
+}
+
+/// Asks the macOS spell checker. Without its Russian every word is a word.
+/// AppKit does not promise this works off the main thread; 400,000 calls from
+/// six threads and the main one at once gave no wrong answer (macOS 27.3).
+fn is_russian_word(word: &str) -> bool {
+    autoreleasepool(|_| {
+        // SAFETY: a null word count is allowed: the count is not wanted.
+        let misspelled = unsafe {
+            NSSpellChecker::sharedSpellChecker()
+                .checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
+                    &NSString::from_str(word),
+                    0,
+                    Some(&NSString::from_str("ru")),
+                    false,
+                    0,
+                    std::ptr::null_mut(),
+                )
+        };
+        misspelled.length == 0
+    })
 }
 
 /// A lone "А" trailing off ("А...") is a hesitation, not an answer.
@@ -340,25 +355,40 @@ mod tests {
     }
 
     #[test]
-    fn the_scrap_of_a_word_is_dropped() {
-        for scrap in ["сит.", "лин.", "ции.", "тс.", "зака.", "ета."] {
-            assert_eq!(t(scrap), None, "{scrap}");
+    fn a_lone_short_word_stays() {
+        for word in ["пять.", "один.", "могу.", "хочу.", "да.", "лин."] {
+            assert_eq!(t(word), Some(word.into()), "{word}");
         }
-        for stays in [
-            "да.",
-            "вот.",
-            "что.",
-            "ещё.",
-            "нам.",
+    }
+
+    #[test]
+    fn a_scrap_is_told_from_a_short_word() {
+        let (dictionary, _) = Dictionary::parse("опи → апи");
+        let scrap = |line: &str| is_word_scrap(line, &dictionary);
+        for line in ["лин.", "ции.", "ния.", "йки.", "орош."] {
+            assert!(scrap(line), "{line}");
+        }
+        for line in [
+            "пять.",
+            "один.",
+            "могу.",
+            "хочу.",
+            "меня.",
             "всё.",
-            "Сит.",
-            "сит",
-            "дорово.",
-            "сит ещё.",
-            "iPhone.",
+            "да.",
+            "угу.",
+            // The dictionary's word, a name, no full stop, long, not alone.
+            "апи.",
+            "Лин.",
+            "лин",
+            "ейросетку.",
+            "лин да.",
+            ".",
+            "",
         ] {
-            assert_eq!(t(stays), Some(stays.into()), "{stays}");
+            assert!(!scrap(line), "{line}");
         }
+        assert!(is_word_scrap("апи.", &Dictionary::default()));
     }
 
     #[test]

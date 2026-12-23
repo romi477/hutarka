@@ -17,6 +17,10 @@ unicode-normalization = "0.1"
 symphonia = { version = "0.5.5", features = ["aac", "alac", "isomp4", "mp3", "aiff"] }
 rubato = "5"
 aec3 = { version = "0.4", default-features = false }
+# The spell checker, to tell a scrap of a word from a word.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSpellChecker"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSRange", "NSString"] }
 
 [dev-dependencies]
 hound = "3"

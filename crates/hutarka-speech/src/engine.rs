@@ -600,8 +600,8 @@ fn short_pieces(pcm: &[f32]) -> Vec<Piece> {
 /// A lone "А" shorter than this is a click or a breath, not an answer.
 const MIN_LONE_A_MS: u64 = 300;
 
-/// Lines without hesitations, a leading dash, a lone dot or the scrap of a
-/// word (see [`tidy`]); a line with nothing left goes, and so does a lone
+/// Lines without hesitations, a leading dash or a lone dot (see [`tidy`]);
+/// a line with nothing left goes, and so does a lone
 /// "А" that lasted a blink.
 fn tidied(segments: Vec<Segment>) -> Vec<Segment> {
     segments

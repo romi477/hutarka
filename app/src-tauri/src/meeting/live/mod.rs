@@ -228,7 +228,11 @@ impl Shared {
 
     fn write(&mut self, track: Track, seg: &Seg, echo: bool, out: &mut Out) {
         // Keep recognition text intact for joining and echo detection.
-        let text = self.dictionary.current().apply(&seg.text);
+        let dictionary = self.dictionary.current();
+        let text = dictionary.apply(&seg.text);
+        if hutarka_speech::is_word_scrap(&text, &dictionary) {
+            return;
+        }
         match self
             .journal
             .append(track, seg.start_ms, seg.end_ms, &text, echo)
@@ -791,6 +795,23 @@ mod tests {
         let lines = read_lines(r.dir.path()).unwrap();
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "complete phrase");
+    }
+
+    #[test]
+    fn a_scrap_of_a_word_is_not_written() {
+        for (heard, lines) in [("лин.", 0), ("пять.", 1)] {
+            let r = run(
+                Fake {
+                    text: Some(heard),
+                    ..Fake::new()
+                },
+                quick(),
+            );
+            say(&r.live, Track::Them, 0, 1000, 2_000);
+            r.live.finish(Duration::from_secs(5));
+            let written = read_lines(r.dir.path()).unwrap_or_default();
+            assert_eq!(written.len(), lines, "{heard}: {written:?}");
+        }
     }
 
     #[test]

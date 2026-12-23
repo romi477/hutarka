@@ -8,7 +8,7 @@ mod decode;
 mod engine;
 mod engine_supervisor;
 mod tidy;
-pub use tidy::{lowercase_single_word, without_final_period};
+pub use tidy::{is_word_scrap, lowercase_single_word, without_final_period};
 mod voices;
 
 pub use aec::{AEC_FRAME, EchoCanceller, cancel_echo};

@@ -160,6 +160,7 @@ pub fn recognize_rows(
             );
         }
         dictionary.apply_segments(&mut segments);
+        segments.retain(|s| !hutarka_speech::is_word_scrap(&s.text, dictionary));
         rows.extend(segments.into_iter().map(|s| (track, s)));
     }
     rows.sort_by_key(|(track, s)| (s.start_ms, *track == Track::Them));
@@ -335,6 +336,19 @@ mod tests {
         let rows = journal::read_file(dir, FILE).unwrap();
         assert_eq!(rows[0].text, "properties.");
         assert_eq!((rows[0].start_ms, rows[0].end_ms), (0, 1000));
+    }
+
+    #[test]
+    fn a_scrap_of_a_word_is_dropped_after_the_dictionary_had_its_say() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        audio(dir, "them.m4a");
+        let dictionary = hutarka_speech::Dictionary::parse("йки → гайки").0;
+        let heard = [(0, "лин."), (5000, "пять."), (10_000, "йки.")];
+        run(dir, &fake(&[&heard]), &dictionary, &|| false, &|_| {}).unwrap();
+        let rows = journal::read_file(dir, FILE).unwrap();
+        let texts: Vec<_> = rows.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["пять.", "гайки."]);
     }
 
     #[test]

@@ -119,6 +119,7 @@ fn run(args: &TranscribeArgs) -> Result<(), String> {
             seconds as f64 / took.max(0.001)
         );
         dictionary.apply_segments(&mut segments);
+        segments.retain(|s| !hutarka_speech::is_word_scrap(&s.text, &dictionary));
         recognized.push((track.speaker, segments));
     }
 
