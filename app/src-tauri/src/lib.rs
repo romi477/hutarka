@@ -150,6 +150,7 @@ pub fn run() {
             live_window::live_pause,
             live_window::live_stop,
             live_window::live_set_muted,
+            waveform::meeting_sound,
             waveform::meeting_waveform,
             live_window::live_set_autostop,
             live_window::meeting_delete,

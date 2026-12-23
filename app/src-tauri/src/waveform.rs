@@ -52,8 +52,26 @@ pub struct Waveform {
     /// Tenth-of-a-second levels from the start of the meeting.
     pub me: Vec<u8>,
     pub them: Vec<u8>,
-    /// The meeting folder's full path, for playing its files.
+}
+
+/// Where a meeting's sound is and which tracks have a file: what playing
+/// needs, known at once, while the levels take seconds for a long meeting.
+#[derive(Serialize)]
+pub struct Sound {
+    /// The meeting folder's full path.
     pub dir: String,
+    pub me: bool,
+    pub them: bool,
+}
+
+#[tauri::command]
+pub fn meeting_sound(app: AppHandle, folder: String) -> Result<Sound, String> {
+    let dir = crate::meeting_history::folder_in(app.state::<Meetings>().root(), &folder)?;
+    Ok(Sound {
+        me: dir.join("me.m4a").is_file(),
+        them: dir.join("them.m4a").is_file(),
+        dir: dir.display().to_string(),
+    })
 }
 
 #[tauri::command]
@@ -62,7 +80,6 @@ pub async fn meeting_waveform(app: AppHandle, folder: String) -> Result<Waveform
     tauri::async_runtime::spawn_blocking(move || Waveform {
         me: track_levels(&dir, "me"),
         them: track_levels(&dir, "them"),
-        dir: dir.display().to_string(),
     })
     .await
     .map_err(|e| e.to_string())

@@ -252,8 +252,9 @@ export const Player = forwardRef<
       // Nothing plays while the meeting records: its files are still growing.
       if (props.current.recording) return;
       if (from !== undefined) cursor.current = Math.max(0, from);
-      // A cursor at the very end starts over.
-      if (cursor.current >= total() - 200) cursor.current = 0;
+      // A cursor at the very end (when it is known) starts over.
+      const end = total();
+      if (end > 0 && cursor.current >= end - 200) cursor.current = 0;
       load();
       // The files of the shown meeting are not known yet (the sources may
       // still be the previous meeting's): wait for them, never play those.
@@ -398,39 +399,47 @@ export const Player = forwardRef<
     return () => cancelAnimationFrame(frame);
   }, [playing, pause, setCursor]);
 
-  /** Reads the saved files' levels; `fresh` (a recording just ended) lets them replace the live ones. */
+  /** Finds the saved files, so they can play at once, then reads their
+   * levels; `fresh` (a recording just ended) lets them replace the live ones. */
   const readSaved = useCallback(
-    (fresh: boolean) => {
+    async (fresh: boolean) => {
       const token = ++readToken.current;
-      live
-        .waveform(folderRef.current)
-        .then((w) => {
-          if (token !== readToken.current) return;
-          dir.current = w.dir;
-          for (const key of ["me", "them"] as const) {
-            const data = levels.current[key];
-            // What came in live while this was read stays, unless the
-            // recording has ended and the file is the whole truth.
-            w[key].forEach((level, i) => {
-              if (fresh || data[i] === undefined) data[i] = level;
-            });
-          }
-          if (!props.current.recording) {
-            present.current = { me: w.me.length > 0, them: w.them.length > 0 };
-          }
-          setAvailable(w.me.length > 0 || w.them.length > 0 || props.current.recording);
-          if (!props.current.recording) {
-            view.current = { start: 0, span: Math.max(total(), MIN_SPAN_MS), follow: false };
-            setFollowing(false);
-          }
-          draw();
-          const pending = pendingFrom.current;
-          pendingFrom.current = null;
-          if (pending !== null && !props.current.recording) play(pending);
-        })
-        .catch(() => {
-          if (token === readToken.current) dir.current = "";
+      const stale = () => token !== readToken.current;
+      const folder = folderRef.current;
+      try {
+        const s = await live.sound(folder);
+        if (stale()) return;
+        dir.current = s.dir;
+        const recording = props.current.recording;
+        if (!recording) {
+          present.current = { me: s.me, them: s.them };
+          view.current = { start: 0, span: Math.max(total(), MIN_SPAN_MS), follow: false };
+          setFollowing(false);
+        }
+        setAvailable(s.me || s.them || recording);
+        draw();
+        const pending = pendingFrom.current;
+        pendingFrom.current = null;
+        if (pending !== null && !recording) play(pending);
+      } catch {
+        if (!stale()) dir.current = "";
+        return;
+      }
+      // Without levels the strips stay flat; the sound plays all the same.
+      const w = await live.waveform(folder).catch(() => null);
+      if (!w || stale()) return;
+      const whole = view.current.span >= Math.max(total(), MIN_SPAN_MS);
+      for (const key of ["me", "them"] as const) {
+        const data = levels.current[key];
+        // What came in live while this was read stays, unless the
+        // recording has ended and the file is the whole truth.
+        w[key].forEach((level, i) => {
+          if (fresh || data[i] === undefined) data[i] = level;
         });
+      }
+      // The length may be known only now: a strip that showed all still does.
+      if (whole && !props.current.recording) view.current.span = Math.max(total(), MIN_SPAN_MS);
+      draw();
     },
     [draw, total, play],
   );

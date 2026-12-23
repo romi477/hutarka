@@ -28,6 +28,7 @@ import {
 } from "@/lib/api";
 import { Icon, IconButton, ToggleButton } from "@/lib/icons";
 import { Player, type PlayerHandle } from "./Player";
+import { lineAt } from "./lineAt";
 import { paragraphs } from "./paragraphs";
 
 /** Meeting language choices and their models (Rust `meeting::live_model`). */
@@ -1062,20 +1063,8 @@ export function Live() {
     [asParagraphs, view],
   );
   // The line at the cursor: none at the very start of a meeting.
-  // Lines of the two sides overlap ("Okay." said over the end of a long
-  // phrase): the cursor stays on the first line still running, so a short
-  // reply does not take it for the rest of that phrase. Between lines it is
-  // on the last one started.
-  let cursorLine: number | null = null;
-  if (cursor.playing || cursor.ms > 0) {
-    let running: number | null = null;
-    for (const l of shown) {
-      if (l.start_ms > cursor.ms) continue;
-      cursorLine = l.n;
-      if (running === null && cursor.ms < l.end_ms) running = l.n;
-    }
-    cursorLine = running ?? cursorLine;
-  }
+  const cursorLine =
+    cursor.playing || cursor.ms > 0 ? lineAt(shown, cursor.ms) : null;
   const markOf = (l: { n: number; members?: number[] }) =>
     cursorLine !== null && (l.members ?? [l.n]).includes(cursorLine)
       ? cursor.playing

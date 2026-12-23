@@ -10,6 +10,7 @@ Step 01 done: the `hutarka` CLI and the `hutarka-llm` crate (`crates/`). Step 02
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 (cd app && npm run build)                 # type-check and build the UI
+(cd app && npm test)                      # UI logic tests (Node's own runner)
 scripts/make-signing-cert.sh              # once per Mac: "Hutarka Local" signing identity
 scripts/app.sh install                    # build, install ~/Applications/Hutarka.app, start it
 scripts/app.sh cli                        # installs ~/.cargo/bin/hutarka

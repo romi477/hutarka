@@ -602,12 +602,15 @@ export const live = {
       "live:level",
       (e) => f(e.payload),
     ),
-  /** How loud each track was in every tenth of a second (0 to 255), read
-   * from the saved audio, and the meeting folder's full path. */
-  waveform: (folder: string) =>
-    invoke<{ me: number[]; them: number[]; dir: string }>("meeting_waveform", {
+  /** The meeting folder's full path and which tracks have a sound file. */
+  sound: (folder: string) =>
+    invoke<{ dir: string; me: boolean; them: boolean }>("meeting_sound", {
       folder,
     }),
+  /** How loud each track was in every tenth of a second (0 to 255), read
+   * from the saved audio: seconds for a long meeting. */
+  waveform: (folder: string) =>
+    invoke<{ me: number[]; them: number[] }>("meeting_waveform", { folder }),
   /** The address the window can play a file of a meeting from. */
   audioUrl: (path: string) => convertFileSrc(path),
   onStatus: (f: (status: LiveStatus) => void): Promise<UnlistenFn> =>
