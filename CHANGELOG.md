@@ -2,6 +2,22 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.3.2 — 2026-12-23
+
+Fixes found by a second review of the whole code, and Replace in more apps.
+
+### Changed
+
+- A meeting whose Transcribe had not finished when Hutarka quit is transcribed at the next start, also when it had failed or was cancelled.
+
+### Fixed
+
+- **Replace** works in apps that report no focused field while the popup holds the keyboard (Claude, for one).
+- Correct and other long answers are no longer cut off after 60 seconds; the limit is 240 again.
+- Short real words said alone («пять.», «хочу.», «меня.») are no longer dropped from recognized text. In meetings and `hutarka transcribe` only scraps that neither the macOS spell checker nor `dictionary.txt` knows («лин.», «ции.») go; dictation keeps every such word.
+- **Play** in the meeting window starts at once, without waiting for the sound strips, which took seconds in a long meeting.
+- A translation or correction cut short while being saved no longer spoils the next one.
+
 ## 1.3.1 — 2026-12-19
 
 Small fixes in the meeting window and the translator popup.
