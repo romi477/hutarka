@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::live::journal::Line;
 use super::live::{Live, LiveWarning, MaxPiece, Transcriber};
 use super::protocol::{Event, Warning, read_events};
-use super::{folders, name};
+use super::{folders, name, transcribe};
 use crate::settings::MeetingLanguage;
 
 use crate::dictionary::DictionaryFile;
@@ -927,8 +927,9 @@ impl Meetings {
         }
     }
 
-    /// Joins the parts left by a quit or crash before their join; a join
-    /// that fails is shown like a meeting's error.
+    /// Picks up at start what a quit or crash cut off: joins the parts left
+    /// before their join (a join that fails is shown like a meeting's error),
+    /// and finishes again the meetings whose Transcribe never ended.
     pub fn rejoin_interrupted(&self) {
         for dir in folders::recent(&self.root, usize::MAX) {
             if folders::has_parts(&dir) {
@@ -950,6 +951,15 @@ impl Meetings {
                         }
                     }
                 }
+            } else if name::language(&dir).is_some()
+                && !dir.join(transcribe::FILE).is_file()
+                && self.lock().state.as_ref().is_none_or(|m| m.dir != dir)
+                && let Some(finished) = &self.on_finished
+            {
+                // Recorded, but the app went before its Transcribe was done.
+                // A meeting without a saved language is older than the
+                // automatic Transcribe and is left alone.
+                finished(&dir);
             }
         }
     }
@@ -2077,6 +2087,30 @@ exit 0
         std::fs::write(dir.join("me.2.m4a"), []).unwrap();
         f.meetings.rejoin_interrupted();
         assert_eq!(finished.recv_timeout(Duration::from_secs(2)).unwrap(), dir);
+    }
+
+    #[test]
+    fn a_meeting_whose_transcribe_was_lost_is_finished_again_at_start_up() {
+        let f = fake(Opts::default());
+        let (tx, finished) = std::sync::mpsc::channel();
+        let f = rebuilt(f, |m| {
+            m.with_finished(Arc::new(move |dir| tx.send(dir.to_owned()).unwrap()))
+        });
+        let meeting = |name: &str| {
+            let dir = f.root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("me.m4a"), []).unwrap();
+            dir
+        };
+        let lost = meeting("2026-12-20_1100");
+        name::set_language(&lost, MeetingLanguage::Russian).unwrap();
+        let done = meeting("2026-12-20_1200");
+        name::set_language(&done, MeetingLanguage::Russian).unwrap();
+        std::fs::write(done.join(transcribe::FILE), []).unwrap();
+        // Older than the automatic Transcribe: no language saved.
+        meeting("2026-11-20_1300");
+        f.meetings.rejoin_interrupted();
+        assert_eq!(finished.try_iter().collect::<Vec<_>>(), [lost]);
     }
 
     #[test]

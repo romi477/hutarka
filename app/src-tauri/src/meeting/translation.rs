@@ -146,11 +146,16 @@ pub(super) fn append_row(dir: &Path, path: &Path, line: &Line, text: &str) -> io
         src: Some(fingerprint(line)),
     })?;
     row.push(b'\n');
-    OpenOptions::new()
+    let mut file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)?
-        .write_all(&row)
+        .read(true)
+        .open(path)?;
+    // A last row cut short (a crash, a full disk) must not swallow this one.
+    if crate::journal::ends_unfinished(&mut file)? {
+        row.insert(0, b'\n');
+    }
+    file.write_all(&row)
 }
 
 /// Translated by Auto: the other side's lines; Essential only those of a
@@ -303,6 +308,17 @@ mod tests {
                 .expect("read")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_row_cut_short_does_not_swallow_the_next() {
+        let d = tempfile::tempdir().unwrap();
+        let l = line(2, Track::Them, "Hello");
+        let path = path_for(d.path(), "live.jsonl", Lang::Ru).unwrap();
+        fs::write(&path, "{\"n\":1,\"te").unwrap();
+        append(d.path(), "live.jsonl", Lang::Ru, &l, "Привет").unwrap();
+        let rows = read_rows(&path, &[l], false).unwrap();
+        assert_eq!(rows, BTreeMap::from([(2, "Привет".to_string())]));
     }
 
     #[test]

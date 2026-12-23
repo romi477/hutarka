@@ -220,7 +220,7 @@ fn append_line(
 }
 
 /// Whether the file is not empty and its last byte is not a newline.
-fn ends_unfinished(file: &mut std::fs::File) -> std::io::Result<bool> {
+pub fn ends_unfinished(file: &mut std::fs::File) -> std::io::Result<bool> {
     use std::io::{Read, Seek, SeekFrom};
     if file.metadata()?.len() == 0 {
         return Ok(false);

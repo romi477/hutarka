@@ -85,10 +85,10 @@ impl Journal {
             let mut file = OpenOptions::new()
                 .create(true)
                 .append(true)
+                .read(true)
                 .open(&self.path)?;
             // A row cut off by a crash is ended, so the next one starts clean.
-            let bytes = std::fs::read(&self.path)?;
-            if bytes.last().is_some_and(|&b| b != b'\n') {
+            if crate::journal::ends_unfinished(&mut file)? {
                 file.write_all(b"\n")?;
             }
             self.file = Some(file);
