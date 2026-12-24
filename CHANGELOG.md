@@ -2,6 +2,12 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.3.3 — 2026-12-24
+
+### Fixed
+
+- Voice labels skip no number. When Find voices merged a minor voice into another, the lines could read Voice 1, 2 and 4 while the icon counted three. A renumbered voice takes its new number's color, and translations of its lines have to be made again.
+
 ## 1.3.2 — 2026-12-23
 
 Fixes found by a second review of the whole code, and Replace in more apps.
