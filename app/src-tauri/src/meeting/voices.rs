@@ -72,8 +72,9 @@ const MINOR_SHARE: u64 = 20;
 /// Folds the minor voices into the others, span by span, into the voice
 /// whose nearest speech is closest in time (the one who was talking when
 /// the blip came). With no voice but minor ones, the one with most speech
-/// stays. The saved spans are left as they are: this runs on every read, so
-/// a change here reaches meetings already found.
+/// stays. The voices left are numbered again from 1, so the labels have no
+/// hole where a minor one was. The saved spans are left as they are: this
+/// runs on every read, so a change here reaches meetings already found.
 pub(crate) fn merge_minor(spans: Vec<VoiceSpan>) -> Vec<VoiceSpan> {
     let mut talk = [0_u64; 5];
     for s in &spans {
@@ -91,6 +92,7 @@ pub(crate) fn merge_minor(spans: Vec<VoiceSpan>) -> Vec<VoiceSpan> {
         return spans;
     }
     let majors: Vec<VoiceSpan> = spans.iter().copied().filter(|s| !minor(s.voice)).collect();
+    let left: std::collections::BTreeSet<u8> = majors.iter().map(|m| m.voice).collect();
     spans
         .into_iter()
         .map(|mut span| {
@@ -104,6 +106,7 @@ pub(crate) fn merge_minor(spans: Vec<VoiceSpan>) -> Vec<VoiceSpan> {
                     span.voice = near.voice;
                 }
             }
+            span.voice = 1 + left.range(..span.voice).count() as u8;
             span
         })
         .collect()
@@ -310,7 +313,8 @@ mod tests {
         let merged = merge_minor(spans.clone());
         assert_eq!(
             merged.iter().map(|s| s.voice).collect::<Vec<_>>(),
-            [1, 1, 3, 3, 1]
+            // Voice 3 is the second one left, so it is Voice 2.
+            [1, 1, 2, 2, 1]
         );
         // The times are as they were.
         assert!(
