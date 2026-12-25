@@ -215,14 +215,26 @@ export function Popup() {
     [snap, draft],
   );
 
+  /** A language, Explain or Check picked: asks again, but text that came with
+   *  Open in Editor and was not sent yet waits for Run. */
+  const pick = useCallback(
+    (to: Lang, style: Style) => {
+      if (snap?.status === "idle" && snap.text) {
+        setMenu(false);
+        popup.choose(to, style);
+      } else run(to, style);
+    },
+    [snap, run],
+  );
+
   // Explain or Check on asks again in that style; off asks again as a plain
   // translation. Explain and Check exclude each other.
   const toggleStyle = useCallback(
     (style: "explain" | "check") => {
       if (!snap) return;
-      run(snap.to, snap.style === style ? "plain" : style);
+      pick(snap.to, snap.style === style ? "plain" : style);
     },
-    [snap, run],
+    [snap, pick],
   );
 
   useEffect(() => {
@@ -275,12 +287,12 @@ export function Popup() {
       } else if (e.metaKey && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         const target = snap.targets[Number(e.key) - 1];
-        if (target) run(target, snap.style);
+        if (target) pick(target, snap.style);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [snap, menu, run, draft, pinned, replace, copy, toggleStyle]);
+  }, [snap, menu, run, pick, draft, pinned, replace, copy, toggleStyle]);
 
   if (!snap) return null;
 
@@ -367,7 +379,7 @@ export function Popup() {
                   <TargetMenu
                     current={snap.to}
                     targets={snap.targets}
-                    onPick={(d) => run(d, snap.style)}
+                    onPick={(d) => pick(d, snap.style)}
                     onEditPrompts={() => popup.openSettings("translator")}
                     maxHeight={menuRoom}
                   />

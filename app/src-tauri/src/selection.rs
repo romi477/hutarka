@@ -163,8 +163,8 @@ impl Target {
 /// The rule of [`Target::takes_no_text`]. Doubt counts as a text field: some
 /// Electron apps and terminals do not report theirs. Only the role is asked:
 /// Chrome reports `AXSelectedTextRange` for a button too.
-/// shortcut: a page that is one whole editor may report `AXWebArea` and get
-/// the panel; ask for more than the role if such an editor turns up.
+/// shortcut: a page that is one whole editor (maybe Mail's message body) may
+/// report `AXWebArea` and get the panel; ask for more than the role if such an editor turns up.
 fn no_text_role(bundle: &str, role: Option<&str>) -> bool {
     if matches!(role, Some("AXTextField" | "AXTextArea" | "AXComboBox")) {
         return false;

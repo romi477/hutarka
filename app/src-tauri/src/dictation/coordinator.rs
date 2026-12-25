@@ -274,12 +274,16 @@ pub fn send(app: &AppHandle, command: Command) {
     }
 }
 
-fn show(app: &AppHandle, state: PanelState) {
-    match &state {
-        // Dictated text stays out of the log.
-        PanelState::NotPasted { mode, .. } => log::info!("dictation panel: not pasted, {mode:?}"),
-        _ => log::info!("dictation panel: {state:?}"),
+/// `state` for the log: dictated text stays out of it.
+fn for_log(state: &PanelState) -> String {
+    match state {
+        PanelState::NotPasted { mode, .. } => format!("NotPasted {{ mode: {mode:?} }}"),
+        _ => format!("{state:?}"),
     }
+}
+
+fn show(app: &AppHandle, state: PanelState) {
+    log::info!("dictation panel: {}", for_log(&state));
     super::feedback::apply(app, &state);
     crate::panel::show(app, state);
 }
@@ -1009,6 +1013,16 @@ mod tests {
         ] {
             assert!(dictation_result(answer).is_err(), "{answer}");
         }
+    }
+
+    #[test]
+    fn dictated_text_stays_out_of_the_log() {
+        let line = for_log(&PanelState::NotPasted {
+            mode: "Russian".into(),
+            text: "secret words".into(),
+        });
+        assert!(line.contains("Russian"));
+        assert!(!line.contains("secret"));
     }
 
     #[test]
