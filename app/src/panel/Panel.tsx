@@ -19,8 +19,17 @@ export function Panel() {
 
   useEffect(() => {
     dictationPanel.snapshot().then(setState).catch(() => {});
-    const off = dictationPanel.onState(setState);
+    // The hidden window keeps the hover of the button clicked last: it lights
+    // nothing until the mouse moves (styles.css).
+    const root = document.documentElement;
+    const moved = () => root.classList.remove("stale-hover");
+    window.addEventListener("pointermove", moved);
+    const off = dictationPanel.onState((s) => {
+      root.classList.add("stale-hover");
+      setState(s);
+    });
     return () => {
+      window.removeEventListener("pointermove", moved);
       off.then((f) => f());
     };
   }, []);

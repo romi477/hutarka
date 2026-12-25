@@ -8,7 +8,7 @@ A dictation with nowhere to go is no longer lost from sight.
 
 ### Added
 
-- When a dictation cannot be pasted (no text field has the cursor, the field changed, or there is no Accessibility permission), a small panel at the bottom of the screen shows its text. **Copy** puts it on the clipboard; **Open in Editor** opens it in the translator popup, where you pick a language, Explain or Check and press **Run**.
+- When a dictation cannot be pasted (no text field has the cursor, the field changed, or there is no Accessibility permission), a small panel at the bottom of the screen shows its text. **Copy** puts it on the clipboard; **Open in Editor** opens it in the translator popup, ready to edit, translate, explain or check.
 
 ### Changed
 

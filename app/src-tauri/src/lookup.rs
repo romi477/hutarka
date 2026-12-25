@@ -138,7 +138,7 @@ impl AppState {
     }
 
     /// Sets the language and Explain of the lookup the popup shows, for a
-    /// popup that has sent nothing yet: the first translation uses them.
+    /// popup with nothing to translate yet: the first translation uses them.
     fn choose(&self, to: Lang, style: Style) -> Option<Snapshot> {
         let mut snap = self.snapshot.lock().ok()?;
         if !self.sessions.is_current(snap.id) {
@@ -271,7 +271,8 @@ fn compose(app: &AppHandle, to: Option<Lang>) {
     open_field(app, to, String::new());
 }
 
-/// Opens the popup with `text` in its source field; nothing is asked until Run.
+/// Opens the popup with `text` in its source field; Run or a picked language,
+/// Explain or Check asks.
 pub fn edit(app: &AppHandle, text: String) {
     open_field(app, None, text);
 }
@@ -508,7 +509,7 @@ pub fn clear_popup(app: AppHandle) {
     state.reset(&app, cleared(&snap, id));
 }
 
-/// A language, Explain or Check picked in a popup that has sent nothing yet.
+/// A language, Explain or Check picked in a popup with no text yet.
 #[tauri::command]
 pub fn choose_target(app: AppHandle, to: Lang, style: Style) {
     remember_style(&app, style);
