@@ -92,13 +92,9 @@ impl Target {
             .and_then(|e| attribute(e, "AXRole"))
             .and_then(|r| r.downcast::<CFString>().ok())
             .map(|r| r.to_string());
-        let has_range = self
-            .element
-            .as_ref()
-            .is_some_and(|e| attribute(e, "AXSelectedTextRange").is_some());
-        let no_text = no_text_role(&self.bundle, role.as_deref(), has_range);
+        let no_text = no_text_role(&self.bundle, role.as_deref());
         log::info!(
-            "paste target: {}, focused {}, text range {has_range}, takes no text {no_text}",
+            "paste target: {}, focused {}, takes no text {no_text}",
             self.bundle,
             role.as_deref().unwrap_or("not reported"),
         );
@@ -164,12 +160,13 @@ impl Target {
     }
 }
 
-/// The rule of [`Target::takes_no_text`]. Doubt counts as a text field: many
-/// browsers, Electron apps and terminals do not report theirs.
-/// shortcut: a web page with no field in focus (`AXWebArea`) is doubt too, add
-/// it when the log shows that real fields never report it.
-fn no_text_role(bundle: &str, role: Option<&str>, has_range: bool) -> bool {
-    if has_range || matches!(role, Some("AXTextField" | "AXTextArea" | "AXComboBox")) {
+/// The rule of [`Target::takes_no_text`]. Doubt counts as a text field: some
+/// Electron apps and terminals do not report theirs. Only the role is asked:
+/// Chrome reports `AXSelectedTextRange` for a button too.
+/// shortcut: a page that is one whole editor may report `AXWebArea` and get
+/// the panel; ask for more than the role if such an editor turns up.
+fn no_text_role(bundle: &str, role: Option<&str>) -> bool {
+    if matches!(role, Some("AXTextField" | "AXTextArea" | "AXComboBox")) {
         return false;
     }
     // Finder takes text only in its fields (search, rename).
@@ -177,7 +174,9 @@ fn no_text_role(bundle: &str, role: Option<&str>, has_range: bool) -> bool {
         || matches!(
             role,
             Some(
-                "AXButton"
+                // The page itself: no field in it has the cursor.
+                "AXWebArea"
+                    | "AXButton"
                     | "AXCheckBox"
                     | "AXRadioButton"
                     | "AXPopUpButton"
@@ -491,22 +490,18 @@ mod tests {
     #[test]
     fn only_a_sure_non_text_element_stops_a_paste() {
         let app = "com.example.app";
-        assert!(no_text_role(app, Some("AXButton"), false));
-        assert!(no_text_role(app, Some("AXOutline"), false));
+        assert!(no_text_role(app, Some("AXButton")));
+        assert!(no_text_role(app, Some("AXOutline")));
+        // Chrome with no field chosen on the page.
+        assert!(no_text_role("com.google.Chrome", Some("AXWebArea")));
         // Finder: the desktop, a file list, nothing in focus.
-        assert!(no_text_role("com.apple.finder", None, false));
-        assert!(no_text_role("com.apple.finder", Some("AXGroup"), false));
-        assert!(!no_text_role(
-            "com.apple.finder",
-            Some("AXTextField"),
-            false
-        ));
+        assert!(no_text_role("com.apple.finder", None));
+        assert!(no_text_role("com.apple.finder", Some("AXGroup")));
+        assert!(!no_text_role("com.apple.finder", Some("AXTextField")));
         // Fields, and anything that may be one.
-        assert!(!no_text_role(app, Some("AXTextArea"), true));
-        assert!(!no_text_role(app, Some("AXList"), true));
-        assert!(!no_text_role(app, Some("AXWebArea"), false));
-        assert!(!no_text_role(app, Some("AXGroup"), false));
-        assert!(!no_text_role(app, None, false));
+        assert!(!no_text_role(app, Some("AXTextArea")));
+        assert!(!no_text_role(app, Some("AXGroup")));
+        assert!(!no_text_role(app, None));
     }
 
     #[test]
