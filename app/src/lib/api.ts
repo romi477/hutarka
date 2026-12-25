@@ -329,7 +329,7 @@ export type PanelState =
   | { state: "transcribing"; mode: string }
   | { state: "correcting"; mode: string }
   | { state: "pasted"; mode: string }
-  | { state: "not_pasted"; mode: string }
+  | { state: "not_pasted"; mode: string; text: string }
   | {
       state: "error";
       mode: string;
@@ -347,6 +347,8 @@ export const dictationPanel = {
   retry: () => invoke("retry_dictation"),
   pasteRaw: () => invoke("paste_raw"),
   copyRaw: () => invoke("copy_raw"),
+  copyNotPasted: () => invoke("copy_not_pasted"),
+  editNotPasted: () => invoke("edit_not_pasted"),
   settings: (section: string) => invoke("panel_settings", { section }),
 };
 

@@ -130,7 +130,7 @@ pub fn tray_title(state: &PanelState, elapsed_secs: u64) -> Option<String> {
         PanelState::Recording { .. } => {
             Some(format!("{}:{:02}", elapsed_secs / 60, elapsed_secs % 60))
         }
-        // Not pasted: menu bar › Open Dictation.
+        // The panel offers the text.
         PanelState::NotPasted { .. } => Some("Not pasted".into()),
         _ => None,
     }
@@ -364,6 +364,7 @@ mod tests {
         assert_eq!(tray_title(&error(), 0), None);
         let not_pasted = PanelState::NotPasted {
             mode: "Russian".into(),
+            text: "x".into(),
         };
         assert_eq!(tray_title(&not_pasted, 0).as_deref(), Some("Not pasted"));
     }

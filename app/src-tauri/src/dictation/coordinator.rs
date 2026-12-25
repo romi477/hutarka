@@ -48,10 +48,11 @@ pub enum PanelState {
     Pasted {
         mode: String,
     },
-    /// Not pasted (the field changed, or no Accessibility): menu bar ›
-    /// Open Dictation pastes it later. Never left on the clipboard.
+    /// Not pasted (no text field, the field changed, or no Accessibility):
+    /// the panel offers the text. Never left on the clipboard by itself.
     NotPasted {
         mode: String,
+        text: String,
     },
     Error {
         mode: String,
@@ -119,6 +120,8 @@ pub enum Command {
     Retry,
     /// Paste raw (`true`) or Copy raw after the prompt failed.
     Raw(bool),
+    /// The text that was not pasted: Open in Editor (`true`) or Copy.
+    NotPasted(bool),
     /// The mode is being deleted: cancel its dictation if one runs.
     CancelMode(String),
     /// Recording `id` reached the five-minute limit.
@@ -272,7 +275,11 @@ pub fn send(app: &AppHandle, command: Command) {
 }
 
 fn show(app: &AppHandle, state: PanelState) {
-    log::info!("dictation panel: {state:?}");
+    match &state {
+        // Dictated text stays out of the log.
+        PanelState::NotPasted { mode, .. } => log::info!("dictation panel: not pasted, {mode:?}"),
+        _ => log::info!("dictation panel: {state:?}"),
+    }
     super::feedback::apply(app, &state);
     crate::panel::show(app, state);
 }
@@ -289,6 +296,7 @@ fn run(app: &AppHandle, command: Command) {
         Command::Key(Action::Cancel) => cancel(app),
         Command::Retry => retry_recognition(app),
         Command::Raw(paste) => use_raw(app, paste),
+        Command::NotPasted(edit) => use_not_pasted(app, edit),
         Command::CancelMode(id) => cancel_mode(app, &id),
         Command::LimitReached(id) | Command::MicLost(id) => {
             let running = app
@@ -558,18 +566,20 @@ fn use_raw(app: &AppHandle, paste: bool) {
         return;
     };
     drop(phase);
-    keys_tap::set_busy(false);
     let delivered = if paste {
         deliver(app, &raw, target.as_ref())
     } else {
         crate::paste::copy_text(app, &raw).map(|()| true)
     };
+    // Whatever panel stays up, Esc closes it.
+    keys_tap::set_busy(!matches!(delivered, Ok(true)));
     match delivered {
         Ok(true) => show(app, PanelState::Hidden),
         Ok(false) => show(
             app,
             PanelState::NotPasted {
                 mode: String::new(),
+                text: raw,
             },
         ),
         Err(e) => {
@@ -585,6 +595,32 @@ fn use_raw(app: &AppHandle, paste: bool) {
                 },
             );
         }
+    }
+}
+
+/// Copy / Open in Editor of the text that was not pasted; the panel closes.
+fn use_not_pasted(app: &AppHandle, edit: bool) {
+    let PanelState::NotPasted { mode, text } = crate::panel::snapshot() else {
+        return;
+    };
+    if !edit && let Err(e) = crate::paste::copy_text(app, &text) {
+        log::error!("dictation: {e}");
+        show(
+            app,
+            PanelState::Error {
+                mode,
+                message: e,
+                retry: false,
+                raw: false,
+                settings: None,
+            },
+        );
+        return;
+    }
+    keys_tap::set_busy(false);
+    show(app, PanelState::Hidden);
+    if edit {
+        crate::lookup::edit(app, text);
     }
 }
 
@@ -606,13 +642,17 @@ fn current(app: &AppHandle, id: u64) -> bool {
 
 /// Pastes `text` when `target` is still where the cursor is; the clipboard
 /// is given back afterwards. True when pasted; otherwise nothing changes
-/// (the text stays in the menu's Open Dictation).
+/// (the panel offers the text, and the menu's Open Dictation keeps it).
 fn deliver(app: &AppHandle, text: &str, target: Option<&Target>) -> Result<bool, String> {
     const MOVED: &str = "the target is no longer in front";
     let now = Target::capture();
     if target.is_some() && selection::accessibility_trusted() && should_paste(target, now.as_ref())
     {
         crate::popup::step_aside(app);
+        // Asked with the popup away: some apps report their field only then.
+        if Target::capture().is_some_and(|now| now.takes_no_text()) {
+            return Ok(false);
+        }
         // Checked again with the clipboard ours: waiting for it (an earlier
         // paste putting the clipboard back) leaves time to switch apps.
         let still_there = || {
@@ -829,7 +869,8 @@ fn process(
         (_, None) => {
             *phase = Phase::Idle;
             drop(phase);
-            keys_tap::set_busy(false);
+            // Not pasted: the panel is up and Esc closes it.
+            keys_tap::set_busy(!pasted);
             show(
                 app,
                 if pasted {
@@ -839,6 +880,7 @@ fn process(
                 } else {
                     PanelState::NotPasted {
                         mode: mode.name.clone(),
+                        text: paste.unwrap_or_default(),
                     }
                 },
             );
@@ -911,6 +953,16 @@ pub fn paste_raw(app: AppHandle) {
 #[tauri::command]
 pub fn copy_raw(app: AppHandle) {
     send(&app, Command::Raw(false));
+}
+
+#[tauri::command]
+pub fn copy_not_pasted(app: AppHandle) {
+    send(&app, Command::NotPasted(false));
+}
+
+#[tauri::command]
+pub fn edit_not_pasted(app: AppHandle) {
+    send(&app, Command::NotPasted(true));
 }
 
 #[cfg(test)]

@@ -268,19 +268,27 @@ fn fresh(id: u64, settings: &Settings, to: Lang, status: Status) -> Snapshot {
 
 /// Opens the popup with an empty source field to type into.
 fn compose(app: &AppHandle, to: Option<Lang>) {
+    open_field(app, to, String::new());
+}
+
+/// Opens the popup with `text` in its source field; nothing is asked until Run.
+pub fn edit(app: &AppHandle, text: String) {
+    open_field(app, None, text);
+}
+
+fn open_field(app: &AppHandle, to: Option<Lang>, text: String) {
     let state = app.state::<AppState>();
     state.abort_task();
     let id = state.sessions.begin();
     let settings = state.settings();
     popup::show_near_cursor(app, None);
+    let to = to.unwrap_or_else(|| settings.default_target());
     state.reset(
         app,
-        fresh(
-            id,
-            &settings,
-            to.unwrap_or_else(|| settings.default_target()),
-            Status::Idle,
-        ),
+        Snapshot {
+            text,
+            ..fresh(id, &settings, to, Status::Idle)
+        },
     );
 }
 

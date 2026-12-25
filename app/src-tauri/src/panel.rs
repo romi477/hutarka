@@ -1,6 +1,6 @@
-//! The dictation error panel: a small non-activating NSPanel at the bottom
+//! The dictation panel: a small non-activating NSPanel at the bottom
 //! center of the screen with the mouse, shown only when a dictation fails
-//! (progress is on the menu bar icon). It never becomes key, so the field
+//! or its text had nowhere to go (progress is on the menu bar icon). It never becomes key, so the field
 //! the text will be pasted into keeps the keyboard; its buttons take clicks
 //! without focusing it. Setup follows `popup.rs` (Handy's `overlay.rs`, MIT).
 
@@ -22,6 +22,8 @@ pub const LABEL: &str = "panel";
 /// Window size: the card plus room for its shadow.
 const WIDTH: f64 = 380.0;
 const HEIGHT: f64 = 132.0;
+/// With the text that was not pasted: up to six lines, then it scrolls.
+const TEXT_HEIGHT: f64 = 190.0;
 /// Distance from the bottom of the work area (above the Dock), in points.
 const GAP: f64 = 80.0;
 
@@ -74,10 +76,13 @@ fn bottom_center(area: (f64, f64, f64, f64), size: (f64, f64), gap: f64) -> (f64
     (x, y)
 }
 
-/// Progress is shown by the menu bar icon; the panel comes up only for an
-/// error, which needs its buttons.
+/// Progress is shown by the menu bar icon; the panel comes up only for
+/// what needs its buttons: an error, or text that was not pasted.
 fn visible(state: &PanelState) -> bool {
-    matches!(state, PanelState::Error { .. })
+    matches!(
+        state,
+        PanelState::Error { .. } | PanelState::NotPasted { .. }
+    )
 }
 
 pub fn snapshot() -> PanelState {
@@ -87,7 +92,7 @@ pub fn snapshot() -> PanelState {
         .unwrap_or(PanelState::Hidden)
 }
 
-/// Shows `state` if it is an error; anything else hides the panel.
+/// Shows `state` if it is a [`visible`] one; anything else hides the panel.
 pub fn show(app: &AppHandle, state: PanelState) {
     let state = if visible(&state) {
         state
@@ -102,7 +107,11 @@ pub fn show(app: &AppHandle, state: PanelState) {
         hide(app);
         return;
     }
-    place(app, HEIGHT);
+    let height = match state {
+        PanelState::NotPasted { .. } => TEXT_HEIGHT,
+        _ => HEIGHT,
+    };
+    place(app, height);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Ok(panel) = handle.get_webview_panel(LABEL) {
@@ -184,12 +193,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_errors_show_the_panel() {
+    fn only_errors_and_unpasted_text_show_the_panel() {
         assert!(!visible(&PanelState::Recording {
             mode: "Russian".into(),
             started_ms: 0
         }));
-        assert!(!visible(&PanelState::NotPasted {
+        assert!(visible(&PanelState::NotPasted {
+            mode: "Russian".into(),
+            text: "x".into()
+        }));
+        assert!(!visible(&PanelState::Pasted {
             mode: "Russian".into()
         }));
         assert!(!visible(&PanelState::Hidden));

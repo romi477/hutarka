@@ -114,6 +114,8 @@ pub fn run() {
             dictation::coordinator::retry_dictation,
             dictation::coordinator::paste_raw,
             dictation::coordinator::copy_raw,
+            dictation::coordinator::copy_not_pasted,
+            dictation::coordinator::edit_not_pasted,
             panel::panel_snapshot,
             panel::panel_settings,
             commands::delete_mode,

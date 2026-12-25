@@ -83,6 +83,28 @@ impl Target {
         &self.bundle
     }
 
+    /// Whether the focused element surely takes no text, so ⌘V would be lost.
+    /// Asked right before a paste; logs what the app reports (never the text).
+    pub fn takes_no_text(&self) -> bool {
+        let role = self
+            .element
+            .as_ref()
+            .and_then(|e| attribute(e, "AXRole"))
+            .and_then(|r| r.downcast::<CFString>().ok())
+            .map(|r| r.to_string());
+        let has_range = self
+            .element
+            .as_ref()
+            .is_some_and(|e| attribute(e, "AXSelectedTextRange").is_some());
+        let no_text = no_text_role(&self.bundle, role.as_deref(), has_range);
+        log::info!(
+            "paste target: {}, focused {}, text range {has_range}, takes no text {no_text}",
+            self.bundle,
+            role.as_deref().unwrap_or("not reported"),
+        );
+        no_text
+    }
+
     /// For the log: what differs when [`Target::same`] says no.
     pub fn mismatch(&self, now: &Target) -> String {
         if self.pid != now.pid {
@@ -140,6 +162,36 @@ impl Target {
             element: ax(element),
         }
     }
+}
+
+/// The rule of [`Target::takes_no_text`]. Doubt counts as a text field: many
+/// browsers, Electron apps and terminals do not report theirs.
+/// shortcut: a web page with no field in focus (`AXWebArea`) is doubt too, add
+/// it when the log shows that real fields never report it.
+fn no_text_role(bundle: &str, role: Option<&str>, has_range: bool) -> bool {
+    if has_range || matches!(role, Some("AXTextField" | "AXTextArea" | "AXComboBox")) {
+        return false;
+    }
+    // Finder takes text only in its fields (search, rename).
+    bundle == "com.apple.finder"
+        || matches!(
+            role,
+            Some(
+                "AXButton"
+                    | "AXCheckBox"
+                    | "AXRadioButton"
+                    | "AXPopUpButton"
+                    | "AXMenuButton"
+                    | "AXDisclosureTriangle"
+                    | "AXSlider"
+                    | "AXLink"
+                    | "AXList"
+                    | "AXOutline"
+                    | "AXBrowser"
+                    | "AXToolbar"
+                    | "AXTabGroup"
+            )
+        )
 }
 
 /// `CFRange`, as `AXSelectedTextRange` encodes it.
@@ -434,6 +486,27 @@ mod tests {
         assert!(!target(10, Some(1), None).same(&target(10, None, None)));
         assert!(!target(10, Some(1), Some(100)).same(&target(10, None, Some(100))));
         assert!(!target(10, None, None).same(&target(10, None, None)));
+    }
+
+    #[test]
+    fn only_a_sure_non_text_element_stops_a_paste() {
+        let app = "com.example.app";
+        assert!(no_text_role(app, Some("AXButton"), false));
+        assert!(no_text_role(app, Some("AXOutline"), false));
+        // Finder: the desktop, a file list, nothing in focus.
+        assert!(no_text_role("com.apple.finder", None, false));
+        assert!(no_text_role("com.apple.finder", Some("AXGroup"), false));
+        assert!(!no_text_role(
+            "com.apple.finder",
+            Some("AXTextField"),
+            false
+        ));
+        // Fields, and anything that may be one.
+        assert!(!no_text_role(app, Some("AXTextArea"), true));
+        assert!(!no_text_role(app, Some("AXList"), true));
+        assert!(!no_text_role(app, Some("AXWebArea"), false));
+        assert!(!no_text_role(app, Some("AXGroup"), false));
+        assert!(!no_text_role(app, None, false));
     }
 
     #[test]
