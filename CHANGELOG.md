@@ -2,6 +2,18 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
+## 1.4.0 — 2026-12-25
+
+A dictation with nowhere to go is no longer lost from sight.
+
+### Added
+
+- When a dictation cannot be pasted (no text field has the cursor, the field changed, or there is no Accessibility permission), a small panel at the bottom of the screen shows its text. **Copy** puts it on the clipboard; **Open in Editor** opens it in the translator popup, where you pick a language, Explain or Check and press **Run**.
+
+### Changed
+
+- With a button, a link, a list or a web page with no field chosen in focus, a dictation is no longer sent into nothing and counted as pasted. An app that does not tell macOS what has the focus gets the paste as before.
+
 ## 1.3.3 — 2026-12-24
 
 ### Fixed
