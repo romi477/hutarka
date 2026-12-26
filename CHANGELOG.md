@@ -13,6 +13,7 @@ A dictation with nowhere to go is no longer lost from sight.
 ### Changed
 
 - With a button, a link, a list or a web page with no field chosen in focus, a dictation is no longer sent into nothing and counted as pasted. An app that does not tell macOS what has the focus gets the paste as before.
+- Picking another language in the translator popup no longer sends a request by itself: **Run**, Explain or Check does, in the language picked.
 
 ## 1.3.3 — 2026-12-24
 

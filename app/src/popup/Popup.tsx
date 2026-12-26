@@ -191,12 +191,14 @@ export function Popup() {
   }, []);
 
   /**
-   * Runs the lookup again into `to`: the edited source text if it changed,
-   * otherwise the same text; with no text yet, only remembers the choice.
+   * Runs the lookup again into the header's language: the edited source text
+   * if it changed, otherwise the same text; with no text yet, only remembers
+   * the style.
    */
   const run = useCallback(
-    (to: Lang, style: Style) => {
+    (style: Style) => {
       if (!snap) return;
+      const to = snap.to;
       setMenu(false);
       const edited = !isBlank(draft) && draft !== snap.text;
       if (edited) {
@@ -215,12 +217,22 @@ export function Popup() {
     [snap, draft],
   );
 
+  /** Another language only changes the header: Run, Explain or Check asks. */
+  const pickTarget = useCallback(
+    (to: Lang) => {
+      if (!snap) return;
+      setMenu(false);
+      popup.choose(to, snap.style);
+    },
+    [snap],
+  );
+
   // Explain or Check on asks again in that style; off asks again as a plain
   // translation. Explain and Check exclude each other.
   const toggleStyle = useCallback(
     (style: "explain" | "check") => {
       if (!snap) return;
-      run(snap.to, snap.style === style ? "plain" : style);
+      run(snap.style === style ? "plain" : style);
     },
     [snap, run],
   );
@@ -233,7 +245,7 @@ export function Popup() {
       // Run, from anywhere in the popup.
       if (e.key === "Enter" && e.metaKey) {
         e.preventDefault();
-        run(snap.to, snap.style);
+        run(snap.style);
         return;
       }
       // Inside the source field, plain keys and ⌘C / ⌘V edit text.
@@ -275,12 +287,12 @@ export function Popup() {
       } else if (e.metaKey && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         const target = snap.targets[Number(e.key) - 1];
-        if (target) run(target, snap.style);
+        if (target) pickTarget(target);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [snap, menu, run, draft, pinned, replace, copy, toggleStyle]);
+  }, [snap, menu, run, draft, pinned, replace, copy, toggleStyle, pickTarget]);
 
   if (!snap) return null;
 
@@ -367,7 +379,7 @@ export function Popup() {
                   <TargetMenu
                     current={snap.to}
                     targets={snap.targets}
-                    onPick={(d) => run(d, snap.style)}
+                    onPick={pickTarget}
                     onEditPrompts={() => popup.openSettings("translator")}
                     maxHeight={menuRoom}
                   />
@@ -440,7 +452,7 @@ export function Popup() {
                 setInputError("");
                 setDraft(t);
               }}
-              onTranslate={() => run(snap.to, snap.style)}
+              onTranslate={() => run(snap.style)}
               onClear={() => {
                 setDraft("");
                 setInputError("");
@@ -458,7 +470,7 @@ export function Popup() {
                 <IconButton
                   icon="retry"
                   label="Retry"
-                  onClick={() => run(snap.to, snap.style)}
+                  onClick={() => run(snap.style)}
                   style={{ color: "var(--accent)" }}
                 />
               </div>
