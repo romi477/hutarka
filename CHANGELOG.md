@@ -2,7 +2,7 @@
 
 Releases of Hutarka, newest first. Each version is a tag `vX.Y.Z` with a GitHub release of the same notes. The current version is shown in the menu bar menu above **Quit Hutarka** and in Settings › General.
 
-## 1.4.0 — 2026-12-25
+## 1.4.0 — 2026-12-26
 
 A dictation with nowhere to go is no longer lost from sight.
 
